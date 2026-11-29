@@ -33,14 +33,12 @@ AI_CUP_2026-1/
 ├── splits/            玩家分折
 ├── tests/             pytest 測試
 ├── tools/             規則檢查：run_checks.sh、check_code_rules.py、doc_rules.py
-├── docs/              現行文件（最終流程、權重清單、分支紀錄、成績來源 final_status.json、新舊路徑對照）
-│   ├── records/       封存紀錄：方法紀錄、實驗登記、計畫、備忘、研究筆記
-│   └── work/          工作檔（YYYY-MM-DD-主題.md）
+├── docs/              現行文件（最終流程、權重清單、成績來源 final_status.json）
 ├── experiments/       封存的實驗程式（以 tag pre-restructure-20261127 的目錄結構執行）
 └── reports/           簡報與報告網頁（go_deck/ 是結案簡報，仍可更新）
 ```
 
-執行期資料夾不進版控：`data/`、`models/`、`repo/`、`tools/katago/`、`logs/`、`.venv/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`，每個檔案的新舊路徑見 [docs/layout_migration.tsv](docs/layout_migration.tsv)。
+執行期資料夾不進版控：`data/`、`models/`、`repo/`、`tools/katago/`、`logs/`、`.venv/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`。
 
 ### 1.2 文件
 
@@ -48,12 +46,8 @@ AI_CUP_2026-1/
 | --- | --- |
 | [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) | 最終提交流程：各階段的程式、指令、權重位置與不在儲存庫內的檔案 |
 | [docs/OFFICIAL_WEIGHTS.md](docs/OFFICIAL_WEIGHTS.md) | 最終流程使用的權重清單與 sha256 |
-| [docs/records/NANO4.md](docs/records/NANO4.md) | 叢集上的操作步驟與各步驟的完整參數 |
-| [docs/records/architecture_v2_2026-11-02.md](docs/records/architecture_v2_2026-11-02.md) | 完整的實驗紀錄：每一項實驗於取得結果前登記的假設、門檻與結果（以 M 加編號稱呼） |
-| [docs/records/REPORT.md](docs/records/REPORT.md)、[docs/records/METHOD_NOTES.md](docs/records/METHOD_NOTES.md) | 資料集與規則、早期的方法紀錄 |
-| [docs/records/ARCHITECTURE.md](docs/records/ARCHITECTURE.md) | 分層架構（開案時） |
 
-`docs/records/` 是封存紀錄，內文的程式路徑是 2026-11-27 整理前的位置（例如 `logs/nano4/m163_pool.py` 現在是 `scripts/m_series/m163_pool.py`）；新舊路徑對照見 [docs/layout_migration.tsv](docs/layout_migration.tsv)。
+比賽期間的紀錄已自 `main` 移除，保存在 tag `report-20261128c` 的 [docs/records/](https://github.com/bkttt0429/AI_CUP_2026-1/tree/report-20261128c/docs/records)：叢集上的操作步驟與各步驟的完整參數（[NANO4.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/NANO4.md)）、完整的實驗紀錄（[architecture_v2_2026-11-02.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/architecture_v2_2026-11-02.md)，每一項實驗於取得結果前登記的假設、門檻與結果，以 M 加編號稱呼）、資料集與規則、早期的方法紀錄、計畫、備忘與研究筆記。本儲存庫的文件與程式註解提到的 `docs/records/`、NANO4 的節號與 M 編號，都指該 tag 裡的檔案。這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `logs/nano4/m163_pool.py` 現在是 `scripts/m_series/m163_pool.py`）；新舊路徑對照見同一 tag 的 [docs/layout_migration.tsv](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/layout_migration.tsv)。
 
 ## 2. 環境
 
@@ -127,7 +121,7 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 ## 4. 重現與核對
 
 - **核對最終提交檔**（僅需標準函式庫）：`python3 -I scripts/verify_final_chain.py submission_rank_ct118e_a2b4.csv`。此程式列出合併層輸出之後每一題的改動（題號、改前、改後、步驟、依據），逐步還原並以 md5 核對每一個中間檔。
-- **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單為 `docs/records/backup_20261118/audit_chain_files.txt` 標記 `pool163` 的列；另見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
+- **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單為 tag `report-20261128c` 的 [docs/records/backup_20261118/audit_chain_files.txt](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/backup_20261118/audit_chain_files.txt) 標記 `pool163` 的列；另見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
 - **從頭重現**：依 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 的順序執行，需要官方資料與 GPU。
 
 ## 5. 權重
