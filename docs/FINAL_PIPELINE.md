@@ -12,15 +12,15 @@
 - Private 的預期（2026-11-21 結案時的計算，M264）：約 0.81（中心 0.80–0.82），八成區間 0.785–0.835，九成區間 0.78–0.84；那 4 題自估只多約 0.001–0.0015。
 - 提交檔本身不放在 repo（見 `.gitignore`）。
 - **核對**：`python3 -I scripts/verify_final_chain.py submission_rank_ct118e_a2b4.csv`（只用標準函式庫）。ct112 之後每一個答案的改動（題號、改前、改後、步驟、出處）都列在這支程式的 STEPS；它先從定案檔逐步還原到 ct118e、ct118d、ct117、ct116、ct112，每一步都要對上建檔時登記的 md5，再從 ct112 依序套用回到定案檔。2026-11-23 在計算節點上全部通過。要從模型輸出開始核對：先在放回本地備份的 repo 裡跑 `python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`（2026-11-18 的檔案稽核用同一個指令重建出與 ct112 逐位元相同的檔），再加上 `--ct112 submission_rank_ctverify.csv`。`--ct116`／`--ct118e` 等選項可以把存著的檔一起比對，`--write DIR` 會寫出還原的中間檔。
-- 每一個實驗（事前登記與結果）都記在 `docs/records/architecture_v2_2026-11-02.md`，以 M 加編號稱呼；下面提到的 M### 都指那份文件裡的條目。
+- 每一個實驗（事前登記與結果）都記在 tag `report-20261128c` 的 [docs/records/architecture_v2_2026-11-02.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/architecture_v2_2026-11-02.md)，以 M 加編號稱呼；下面提到的 M### 都指那份文件裡的條目。
 
 ## 環境
 
 - Python 3.12，套件見 `requirements.txt`；在 nano4 上以 `bash scripts/nano4/setup.sh` 建 `.venv`。
 - KataGo v1.15.0 執行檔放在 `tools/katago/`，Human SL 權重 `b18c384nbt-humanv0` 放在 `models/katago/`（官方釋出檔要先以 KataGo 的 `migrate_defaultdict_to_dict.py` 轉換，見 README 第 2 節）。
 - 比賽資料放在 `data/training/` 與 `data/tests/`（不隨 repo 散布）。
-- 所有計算以 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；8 卡分片用 `bash scripts/nano4/shards.sh 8 <指令>`。前七步的完整參數見 `docs/records/NANO4.md` 的對應小節。
-- 第二到四段的程式與其啟動腳本在 `scripts/m_series/`（檔名沿用實驗登記的 M 編號）；其餘實驗程式封存於 `experiments/`，需以 tag `pre-restructure-20261127` 的目錄結構執行。新舊路徑對照見 `docs/layout_migration.tsv`。
+- 所有計算以 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；8 卡分片用 `bash scripts/nano4/shards.sh 8 <指令>`。前七步的完整參數見 tag `report-20261128c` 的 [docs/records/NANO4.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/NANO4.md) 的對應小節。
+- 第二到四段的程式與其啟動腳本在 `scripts/m_series/`（檔名沿用實驗登記的 M 編號）；其餘實驗程式封存於 `experiments/`，需以 tag `pre-restructure-20261127` 的目錄結構執行。新舊路徑對照見 tag `report-20261128c` 的 [docs/layout_migration.tsv](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/layout_migration.tsv)。
 - `logs/nano4/` 是執行期的日誌資料夾（不進版控，`scripts/nano4/setup.sh` 會建立）。
 - `scripts/m_series/` 的啟動腳本與部分程式含比賽時叢集上的絕對路徑（`/home/u2507115/BK_AICUP_2026-1` 等；`BK_AICUP_2026-1` 是本儲存庫當時的資料夾名稱），在其他環境要改成自己的路徑。
 
@@ -87,5 +87,5 @@
 ## 不在 repo 的檔案
 
 - **認人網路的權重與中間輸出**（共約十餘 GB，單檔多半超過 100 MB）：2026-11-21 起保存在參賽者的本地備份（nano4 上已刪除）；當時的清單、大小與 sha256 在 `docs/nano4_large_files.sha256`，其中最終流程用到的權重另列在 `docs/OFFICIAL_WEIGHTS.md`，需要驗證時可提供。
-- **已刪除的檢查點**：比賽期間為了騰出磁碟配額，一部分較早的認人檢查點（例如 M82 的配對器、M120 的部分網路）已經刪除，紀錄在 `docs/records/backup_20261118/deleted_*.txt`；它們的輸出（上面的 `m84_*.npz` 與 `results/m84_cache/var_*.npz`）仍在，第三、四段可以由這些輸出重算。最後幾層實際讀到的檔案清單見 `docs/records/backup_20261118/audit_chain_files.txt`。
+- **已刪除的檢查點**：比賽期間為了騰出磁碟配額，一部分較早的認人檢查點（例如 M82 的配對器、M120 的部分網路）已經刪除，紀錄在 tag `report-20261128c` 的 [docs/records/backup_20261118/](https://github.com/bkttt0429/AI_CUP_2026-1/tree/report-20261128c/docs/records/backup_20261118)（`deleted_*.txt`）；它們的輸出（上面的 `m84_*.npz` 與 `results/m84_cache/var_*.npz`）仍在，第三、四段可以由這些輸出重算。最後幾層實際讀到的檔案清單見 同一資料夾的 `audit_chain_files.txt`。
 - 比賽資料、評分中間檔、快取與提交檔。
