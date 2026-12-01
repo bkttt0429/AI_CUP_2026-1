@@ -67,26 +67,26 @@ def fold_sequences(hsl_dir, l1b_dir, opp_dir, fold):  # 組出一折各局的步
         raise ValueError(f"fold {fold}: {opp_dir} covers other games than {l1b_dir}")  # 拒絕合併
     csv_sums = l1b_games[[f"sum_{lv}" for lv in LEVELS]].to_numpy(dtype=float)  # csv 記錄的每局 L1b 總和
     blocks, n_steps, base = [], np.zeros(len(keys), dtype=np.int64), np.zeros((len(keys), N_L1B))  # 各局序列、步數與目標玩家的 L1b 對數機率加總（base）
-    for g, key in enumerate(keys):  # 逐局組合序列
+    for game_idx, key in enumerate(keys):  # 逐局組合序列
         th, lh = hsl[key]  # Human SL 的手數索引與對數機率
-        tl, ll = l1b[key]  # L1b 的手數索引與對數機率
-        if len(th) != len(tl) or not np.array_equal(th, tl):  # 兩邊評的手不同
+        l1b_move_idx, ll = l1b[key]  # L1b 的手數索引與對數機率
+        if len(th) != len(l1b_move_idx) or not np.array_equal(th, l1b_move_idx):  # 兩邊評的手不同
             raise ValueError(f"fold {fold}: game {key}: Human SL and L1b arrays describe different moves")  # 拒絕合併
-        base[g] = ll.astype(np.float64).sum(axis=0)  # 以雙精度加總目標玩家的 L1b 對數機率
-        if not np.all(np.abs(base[g] - csv_sums[g]) <= SUM_TOL):  # 與 csv 的總和差太多
-            raise ValueError(f"fold {fold}: game {key}: per-move L1b sums differ from the csv sums by up to {np.abs(base[g] - csv_sums[g]).max():.4f}")  # 回報最大差距
-        tgt = np.zeros((len(tl), STEP_DIM), dtype=np.float32)  # 目標玩家的步驟
-        tgt[:, :N_HSL], tgt[:, N_HSL:N_HSL + N_L1B], tgt[:, COL_TARGET], tgt[:, COL_T] = lh, ll, 1.0, tl / T_SCALE  # 填入 hsl、l1b、目標旗標與縮放後的手數索引 t / T_SCALE
+        base[game_idx] = ll.astype(np.float64).sum(axis=0)  # 以雙精度加總目標玩家的 L1b 對數機率
+        if not np.all(np.abs(base[game_idx] - csv_sums[game_idx]) <= SUM_TOL):  # 與 csv 的總和差太多
+            raise ValueError(f"fold {fold}: game {key}: per-move L1b sums differ from the csv sums by up to {np.abs(base[game_idx] - csv_sums[game_idx]).max():.4f}")  # 回報最大差距
+        tgt = np.zeros((len(l1b_move_idx), STEP_DIM), dtype=np.float32)  # 目標玩家的步驟
+        tgt[:, :N_HSL], tgt[:, N_HSL:N_HSL + N_L1B], tgt[:, COL_TARGET], tgt[:, COL_T] = lh, ll, 1.0, l1b_move_idx / T_SCALE  # 填入 hsl、l1b、目標旗標與縮放後的手數索引 t / T_SCALE
         if opp is not None:  # 有對手的手
             to, lo = opp[key]  # 對手的手數索引與 L1b 對數機率
             op = np.zeros((len(to), STEP_DIM), dtype=np.float32)  # 對手的步驟（hsl 欄為 0）
             op[:, N_HSL:N_HSL + N_L1B], op[:, COL_OPP], op[:, COL_T] = lo, 1.0, to / T_SCALE  # 填入 l1b、對手旗標與縮放後的手數索引（hsl 欄維持 0）
             steps = np.concatenate([tgt, op])  # 合併雙方的步驟
-            steps = steps[np.argsort(np.concatenate([tl, to]), kind="stable")]  # 依著手順序排列
+            steps = steps[np.argsort(np.concatenate([l1b_move_idx, to]), kind="stable")]  # 依著手順序排列
         else:  # 只用目標玩家的手
-            steps = tgt[np.argsort(tl, kind="stable")]  # 依著手順序排列
+            steps = tgt[np.argsort(l1b_move_idx, kind="stable")]  # 依著手順序排列
         blocks.append(steps)  # 收集這一局的序列
-        n_steps[g] = len(steps)  # 記下步數
+        n_steps[game_idx] = len(steps)  # 記下步數
     offsets = np.concatenate([[0], np.cumsum(n_steps)])  # 每一局在 X 中的起點
     X = np.concatenate(blocks) if blocks else np.zeros((0, STEP_DIM), dtype=np.float32)  # 所有步驟接成一個陣列
     return {"game_key": np.asarray(keys, dtype=str), "player_id": l1b_games["player_id"].to_numpy(dtype=str),  # 棋局鍵與玩家

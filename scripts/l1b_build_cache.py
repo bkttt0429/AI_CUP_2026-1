@@ -84,7 +84,7 @@ def build_parts(table, out, shard, nshards, part_size, workers, config, log=prin
     sgfs = load_games([k for _, ks in todo for k in ks])  # 讀入待處理棋局的 SGF 與顏色
     ctx = mp.get_context("fork")  # 以 fork 建立子行程
     with ctx.Pool(workers, initializer=init_worker, initargs=(config,)) as pool:  # 每個子行程各自建立 KataGo 特徵物件
-        for k, part_keys in todo:  # 逐一處理每個分段
+        for part_index, part_keys in todo:  # 逐一處理每個分段
             t0 = time.time()  # 開始計時
             side = {key: (other_colour(sgfs[key][1]) if opponent else sgfs[key][1]) for key in part_keys}  # 要抽取的顏色：對手模式取另一色
             tasks = [(i, sgfs[key][0], side[key]) for i, key in enumerate(part_keys)]  # 每局的 (序號, SGF, 顏色)
@@ -93,8 +93,8 @@ def build_parts(table, out, shard, nshards, part_size, workers, config, log=prin
             games = pd.DataFrame({"game_key": part_keys, "player_id": [info[k_][0] for k_ in part_keys],  # 這個分段的棋局表：鍵與玩家
                                   "rank": [info[k_][1] for k_ in part_keys], "color": [side[k_] for k_ in part_keys],  # 等級與被抽取的顏色
                                   "n_moves": [len(p["target"]) for p in parts]})  # 每局的局面數
-            write_part(out, shard, k, games, parts)  # 寫出這個分段（先寫暫存檔再改名）
-            log(f"part {k}: {len(part_keys)} games, {int(games['n_moves'].sum())} positions, {time.time() - t0:.0f} s", flush=True)  # 回報這個分段的規模與耗時
+            write_part(out, shard, part_index, games, parts)  # 寫出這個分段（先寫暫存檔再改名）
+            log(f"part {part_index}: {len(part_keys)} games, {int(games['n_moves'].sum())} positions, {time.time() - t0:.0f} s", flush=True)  # 回報這個分段的規模與耗時
     return len(todo)  # 回傳寫出的分段數
 
 
@@ -130,40 +130,40 @@ def merge_meta(out):  # 合併各分片的 meta
 
 
 def main(argv=None):  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
-    ap.add_argument("--folds", type=int, nargs="*", default=[])  # 要建快取的折
-    ap.add_argument("--out", required=True)  # 快取資料夾
-    ap.add_argument("--max-games", type=int, default=40)  # 每位玩家最多取幾局
-    ap.add_argument("--min-games", type=int, default=1)  # 局數下限（預設全收）
-    ap.add_argument("--workers", type=int, default=12)  # CPU 行程數
-    ap.add_argument("--part-size", type=int, default=200)  # 每個分段的局數
-    ap.add_argument("--shard", type=int, default=None)  # 本行程的分片編號
-    ap.add_argument("--nshards", type=int, default=1)  # 分片總數
-    ap.add_argument("--model-config", default=DEFAULT_MODEL_CONFIG, help="KataGo config name (katago.train.modelconfigs) for the input features")  # 決定輸入特徵的 KataGo 設定
-    ap.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
-    ap.add_argument("--merge-meta", action="store_true", help="only combine <out>/meta_s*.json into meta.json")  # 只合併各分片的 meta
-    ap.add_argument("--opponent", action="store_true", help="the positions before the opponent's moves (the other colour), labelled with the target player's rank")  # 改抽對手落子前的局面
-    a = ap.parse_args(argv)  # 解析參數
-    out = Path(a.out)  # 快取資料夾
-    if a.merge_meta:  # 只做合併
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
+    parser.add_argument("--folds", type=int, nargs="*", default=[])  # 要建快取的折
+    parser.add_argument("--out", required=True)  # 快取資料夾
+    parser.add_argument("--max-games", type=int, default=40)  # 每位玩家最多取幾局
+    parser.add_argument("--min-games", type=int, default=1)  # 局數下限（預設全收）
+    parser.add_argument("--workers", type=int, default=12)  # CPU 行程數
+    parser.add_argument("--part-size", type=int, default=200)  # 每個分段的局數
+    parser.add_argument("--shard", type=int, default=None)  # 本行程的分片編號
+    parser.add_argument("--nshards", type=int, default=1)  # 分片總數
+    parser.add_argument("--model-config", default=DEFAULT_MODEL_CONFIG, help="KataGo config name (katago.train.modelconfigs) for the input features")  # 決定輸入特徵的 KataGo 設定
+    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
+    parser.add_argument("--merge-meta", action="store_true", help="only combine <out>/meta_s*.json into meta.json")  # 只合併各分片的 meta
+    parser.add_argument("--opponent", action="store_true", help="the positions before the opponent's moves (the other colour), labelled with the target player's rank")  # 改抽對手落子前的局面
+    args = parser.parse_args(argv)  # 解析參數
+    out = Path(args.out)  # 快取資料夾
+    if args.merge_meta:  # 只做合併
         m = merge_meta(out)  # 合併各分片的 meta
         print(f"wrote {out / 'meta.json'}: {m['games']} games, {m['positions']} positions, shards {m['shards']}")  # 回報合併結果
         return 0  # 結束
-    if not a.folds:  # 沒指定折
-        ap.error("--folds is required (unless --merge-meta)")  # 必須指定折
-    if a.nshards > 1 and a.shard is None:  # 多分片卻沒指定編號
-        ap.error("--nshards > 1 needs --shard i")  # 必須指定分片編號
-    shard = a.shard or 0  # 單一行程時為分片 0
+    if not args.folds:  # 沒指定折
+        parser.error("--folds is required (unless --merge-meta)")  # 必須指定折
+    if args.nshards > 1 and args.shard is None:  # 多分片卻沒指定編號
+        parser.error("--nshards > 1 needs --shard i")  # 必須指定分片編號
+    shard = args.shard or 0  # 單一行程時為分片 0
     from katago.train import modelconfigs  # KataGo 的模型設定表
-    config = modelconfigs.config_of_name[a.model_config]  # 輸入特徵的設定
-    table, n_players = select_games(a.folds, a.max_games, a.min_games, a.folds_csv)  # 選局並打亂
-    print(f"{n_players} players, {len(table)} games over folds {sorted(a.folds)} (<= {a.max_games} per player)"  # 回報玩家與棋局數
-          + ("; the OPPONENT's positions, labelled with the target player's rank" if a.opponent else ""), flush=True)  # 對手模式時另外標明
+    config = modelconfigs.config_of_name[args.model_config]  # 輸入特徵的設定
+    table, n_players = select_games(args.folds, args.max_games, args.min_games, args.folds_csv)  # 選局並打亂
+    print(f"{n_players} players, {len(table)} games over folds {sorted(args.folds)} (<= {args.max_games} per player)"  # 回報玩家與棋局數
+          + ("; the OPPONENT's positions, labelled with the target player's rank" if args.opponent else ""), flush=True)  # 對手模式時另外標明
     out.mkdir(parents=True, exist_ok=True)  # 建立快取資料夾
-    build_parts(table, out, shard, a.nshards, a.part_size, a.workers, config, opponent=a.opponent)  # 寫出本分片的分段
-    meta = {**shard_meta(out, shard, table, a.folds, a.max_games, a.min_games, a.nshards, n_players, opponent=a.opponent), "model_input_config": a.model_config}  # 本分片的 meta，補上輸入設定
+    build_parts(table, out, shard, args.nshards, args.part_size, args.workers, config, opponent=args.opponent)  # 寫出本分片的分段
+    meta = {**shard_meta(out, shard, table, args.folds, args.max_games, args.min_games, args.nshards, n_players, opponent=args.opponent), "model_input_config": args.model_config}  # 本分片的 meta，補上輸入設定
     (out / f"meta_s{shard}.json").write_text(to_json(meta, indent=1) + "\n")  # 寫出本分片的 meta
-    if a.nshards == 1:  # 單一行程時
+    if args.nshards == 1:  # 單一行程時
         merged = merge_meta(out)  # 直接合併成 meta.json
         print(f"wrote {out / 'meta.json'}: {merged['games']} games, {merged['positions']} positions")  # 回報結果
     return 0  # 正常結束

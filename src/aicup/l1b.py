@@ -110,17 +110,17 @@ def score_positions(model, heads, bins, globs, legal, target, colors, batch=64):
     out = np.empty((n, heads.n_ranks), dtype=np.float32)  # 輸出 [N, n_ranks]
     rows = neutral_rows()  # 中性的 metadata
     with torch.no_grad():  # 只做推論
-        for i in range(0, n, batch):  # 逐批次
-            j = min(n, i + batch)  # 批次結尾
-            b = torch.as_tensor(np.asarray(bins[i:j]), device=device)  # 盤面平面
-            g = torch.as_tensor(np.asarray(globs[i:j]), device=device)  # 全域特徵
-            c = torch.as_tensor(np.asarray(colors[i:j]), device=device).long()  # 輪到的顏色
+        for batch_start in range(0, n, batch):  # 逐批次
+            j = min(n, batch_start + batch)  # 批次結尾
+            b = torch.as_tensor(np.asarray(bins[batch_start:j]), device=device)  # 盤面平面
+            g = torch.as_tensor(np.asarray(globs[batch_start:j]), device=device)  # 全域特徵
+            c = torch.as_tensor(np.asarray(colors[batch_start:j]), device=device).long()  # 輪到的顏色
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):  # 主幹在 CUDA 上用 bf16
                 trunk, mask, mask_sum_hw, mask_sum = trunk_features(model, b, g, c, rows)  # 主幹特徵
             logits = heads(trunk.float(), mask.float(), mask_sum_hw.float(), mask_sum.float())  # 等級頭以 fp32 計算
-            logp = masked_logp(logits, torch.as_tensor(np.asarray(legal[i:j]), device=device))  # 遮罩後的 log p
-            tgt = torch.as_tensor(np.asarray(target[i:j]), device=device).long()[:, None, None].expand(-1, heads.n_ranks, 1)  # 實際落點，擴展到每個頭
-            out[i:j] = logp.gather(2, tgt)[:, :, 0].float().cpu().numpy()  # 取實際落點的 log p
+            logp = masked_logp(logits, torch.as_tensor(np.asarray(legal[batch_start:j]), device=device))  # 遮罩後的 log p
+            tgt = torch.as_tensor(np.asarray(target[batch_start:j]), device=device).long()[:, None, None].expand(-1, heads.n_ranks, 1)  # 實際落點，擴展到每個頭
+            out[batch_start:j] = logp.gather(2, tgt)[:, :, 0].float().cpu().numpy()  # 取實際落點的 log p
     return out  # 回傳 [N, n_ranks]
 
 

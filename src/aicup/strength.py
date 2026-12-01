@@ -190,8 +190,8 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
     (head with the best inner objective, sidecar meta). init_head: a StrengthHead state_dict to start from (default: a
     copy of model.policy_head). Conventions as l1btrain.train_heads (see the module docstring)."""
     t_start = time.time()  # 開始計時
-    me, world = _dist()  # 本程序的編號與程序數
-    if me != 0:  # 不是主程序
+    proc_index, world = _dist()  # 本程序的編號與程序數
+    if proc_index != 0:  # 不是主程序
         log = lambda *a, **k: None  # noqa: E731  非主程序不輸出紀錄
     games, arrays = read_cache(cache_dir)  # 讀取局面快取
     cache_meta = _cache_meta(cache_dir)  # 快取的 meta.json
@@ -257,7 +257,7 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
         log(f"resumed from {ckpt_path} at step {resumed_from} (epoch {resumed_from / steps_per_epoch:.2f})", flush=True)  # 回報續跑位置
 
     def save_ckpt():  # 寫出檢查點
-        if me == 0:  # 只有主程序寫檔
+        if proc_index == 0:  # 只有主程序寫檔
             ck = {"kind": KIND, "cfg_key": _cfg_key(cfg), "steps_per_epoch": steps_per_epoch, "head": head.state_dict(),  # 種類、設定鍵、步數與頭的權重
                   "opt": opt.state_dict(), "state": state}  # 最佳化器與訓練狀態
             if train_trunk:  # 第二階段
@@ -290,7 +290,7 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
         epoch_i, pos_in_epoch = divmod(step, steps_per_epoch)  # 目前的 epoch 與其中的位置
         order = train_idx[np.random.RandomState(cfg.seed + epoch_i).permutation(len(train_idx))]  # 每個 epoch 以固定種子打亂，續跑時順序相同
         for k in range(pos_in_epoch, steps_per_epoch):  # 從中斷處繼續這個 epoch
-            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][me::world])  # 本程序在這個全域批次中的份額
+            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][proc_index::world])  # 本程序在這個全域批次中的份額
             opt.zero_grad(set_to_none=True)  # 清除梯度
             if len(sel):  # 有分到局面
                 bins, globs, legal, target, rank, color = _to_tensors(arrays, sel, device)  # 取出張量
@@ -354,7 +354,7 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
             "selection": "inner Bradley-Terry loss", "n_trunk_params": int(sum(p.numel() for p in trunk_params)),  # 選模依據與主幹參數量
             "wall_seconds": time.time() - t_start, "cache_dir": str(cache_dir), "cache_meta": cache_meta,  # 耗時與快取資訊
             "head_init": "humanv0_policy_head", **(extra_meta or {})}  # 頭的初始化來源與額外欄位
-    if me == 0:  # 只有主程序存檔
+    if proc_index == 0:  # 只有主程序存檔
         meta = save_strength_head(head, out_pt, meta, model_state=model.state_dict() if train_trunk else None)  # 存下頭（第二階段連同主幹）
     _barrier()  # 等所有程序同步
     return head, meta  # 回傳強度頭與紀錄

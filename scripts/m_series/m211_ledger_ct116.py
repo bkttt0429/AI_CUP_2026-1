@@ -20,13 +20,13 @@ import numpy as np  # 陣列運算
 ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m58_decode as led  # noqa: E402  Public 帳本：上傳紀錄、分數分解與單題計分
-import m208_ledger_probe as m8  # noqa: E402  M208 的聯立求解與單題真值權重（本檔沿用）
+import m208_ledger_probe as ledger_probe_m208  # noqa: E402  M208 的聯立求解與單題真值權重（本檔沿用）
 
 LEV = led.LEVELS  # 等級名稱，取自帳本模組
 PROBES = {"upload_probe/probe_4D5D_locked.csv": 0.8347546, "upload_probe/probe_A2B.csv": 0.8363349, "submission_rank_ct116.csv": 0.8394955}  # 兩個探測檔與 ct116 的 Public 分數
 
 
-solve = m8.solve  # 聯立求解與 M208 相同，直接沿用
+solve = ledger_probe_m208.solve  # 聯立求解與 M208 相同，直接沿用
 
 
 def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯立求解
@@ -47,31 +47,31 @@ def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯�
     c112 = led.decisions("submission_rank_ct112.csv")  # ct112 的答案
     pub = [q for q in c112.index if q.startswith("pub")]  # 全部 Public 題的題號
     cand2 = {q: (cand1[q] if q in cand1 else list(range(10))) for q in pub}  # 各題的候選等級：沒被改過的題以全部等級當候選
-    m2, c2 = solve(pub, cand2, obs1, prior, counts)  # 加上組成等式，對全部 400 題求解
-    print("with the composition as well (all 400 Public questions): " + ("INFEASIBLE or timeout: " + str(m2) if not isinstance(m2, dict) else f"cost {c2:.2f}"), flush=True)  # 印出加上組成後的成本，或不可行／逾時
-    if not isinstance(m2, dict):  # 受約束題目的候選集合（答過的答案上下兩級內）可能太窄，湊不出精確的組成
+    comp_assignment, c2 = solve(pub, cand2, obs1, prior, counts)  # 加上組成等式，對全部 400 題求解
+    print("with the composition as well (all 400 Public questions): " + ("INFEASIBLE or timeout: " + str(comp_assignment) if not isinstance(comp_assignment, dict) else f"cost {c2:.2f}"), flush=True)  # 印出加上組成後的成本，或不可行／逾時
+    if not isinstance(comp_assignment, dict):  # 受約束題目的候選集合（答過的答案上下兩級內）可能太窄，湊不出精確的組成
         cand2 = {q: list(range(10)) for q in pub}  # 所有題目都改以全部等級當候選
-        m2, c2 = solve(pub, cand2, obs1, prior, counts)  # 以放寬後的候選重新求解
-        print("  retried with every level as a candidate everywhere: " + (str(m2) if not isinstance(m2, dict) else f"cost {c2:.2f}"), flush=True)  # 印出重試的結果
+        comp_assignment, c2 = solve(pub, cand2, obs1, prior, counts)  # 以放寬後的候選重新求解
+        print("  retried with every level as a candidate everywhere: " + (str(comp_assignment) if not isinstance(comp_assignment, dict) else f"cost {c2:.2f}"), flush=True)  # 印出重試的結果
     pa = led.decisions("upload_probe/probe_A2B.csv")  # A→B 探測檔的答案
     pl = led.decisions("upload_probe/probe_4D5D_locked.csv")  # 4D→5D 鎖定題探測檔的答案
     groups = {"A -> B probe (7)": [q for q in pub if pa[q] != c112[q]], "4D -> 5D push, pool disagrees (3)": [q for q in pub if pl[q] != c112[q]]}  # 要剖析的題組：A→B 探測與合併層不同意的 4D→5D 推移
 
     def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重
-        return m8.truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在 m208_ledger_probe.py 的 truth_weights（重複函式合併後的共用版本）
+        return ledger_probe_m208.truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在 m208_ledger_probe.py 的 truth_weights（重複函式合併後的共用版本）
     rep = {}  # 報告
     for gname, qg in groups.items():  # 每個題組
         print(f"\n== {gname}: truth weights (ledger + probes | + composition); the answer of ct112; the pooled posterior alone")  # 題組標題
         for q in qg:  # 每一題
             w1 = profile(q, qs1, cand1, obs1, None) if q in cand1 else {}  # 只用帳本與探測的真值權重（題目不受約束時為空）
-            w2 = profile(q, pub, cand2, obs1, counts) if isinstance(m2, dict) else {}  # 再加上組成的真值權重（組成解不可行時為空）
+            w2 = profile(q, pub, cand2, obs1, counts) if isinstance(comp_assignment, dict) else {}  # 再加上組成的真值權重（組成解不可行時為空）
             fmt = lambda w: " ".join(f"{LEV[c]} {v:.2f}" for c, v in sorted(w.items(), key=lambda t: -t[1])[:3] if v >= 0.005) or "-"  # noqa: E731  列出權重最高的三個真值
             pr = prior[q]  # 這一題的先驗（合併後驗）
             top = np.argsort(-pr)[:3]  # 後驗最高的前三個等級
             print(f"  {q}: {fmt(w1):28s} | {fmt(w2):28s} | ct112 {LEV[int(c112[q])]:>2} | posterior " + " ".join(f"{LEV[c]} {pr[c]:.2f}" for c in top), flush=True)  # 印出兩種權重、ct112 的答案與後驗前三名
             rep[q] = {"ledger": {LEV[c]: v for c, v in w1.items()}, "with_composition": {LEV[c]: v for c, v in w2.items()}}  # 兩種真值權重存入報告
-    if isinstance(m2, dict):  # 全部約束下最便宜的真值配置與 ct112 答案不同的地方
-        truth = np.array([m2[q] for q in pub])  # 全部約束下最便宜的真值配置
+    if isinstance(comp_assignment, dict):  # 全部約束下最便宜的真值配置與 ct112 答案不同的地方
+        truth = np.array([comp_assignment[q] for q in pub])  # 全部約束下最便宜的真值配置
         ans = np.array([int(c112[q]) for q in pub])  # ct112 對各 Public 題的答案
         S = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 10 x 10 計分矩陣（答案 × 真值）
         print(f"\ncheapest joint assignment with everything: ct112 would score {float(S[ans, truth].mean()):.4f} on it (obtained 0.8332); it puts the truth away from ct112's answer on {int((truth != ans).sum())} questions ({int((np.abs(truth - ans) == 1).sum())} adjacent)")  # ct112 在這組真值下的分數與不同的題數

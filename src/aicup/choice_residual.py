@@ -38,32 +38,32 @@ def dequantize(q, mu, sd, scale=20.):  # 把 int8 還原成浮點特徵
     return q.astype(np.float32) * (sd / scale) + mu  # quantize 的反運算
 
 
-def check_data(d):  # 檢查一個分段的資料是否自洽
-    n, m = len(d["key"]), len(d["T"])  # 局數與總手數
-    if len(set(d["key"].tolist())) != n:  # 局鍵重複
+def check_data(part_data):  # 檢查一個分段的資料是否自洽
+    n_games, n_plies = len(part_data["key"]), len(part_data["T"])  # 局數與總手數
+    if len(set(part_data["key"].tolist())) != n_games:  # 局鍵重複
         raise ValueError("duplicate game key")  # 拒絕
-    if any(len(d[k]) != n for k in ("LEN", "SUBJ", "BOTH")):  # 每局欄位的長度要等於局數
+    if any(len(part_data[k]) != n_games for k in ("LEN", "SUBJ", "BOTH")):  # 每局欄位的長度要等於局數
         raise ValueError("game metadata length mismatch")  # 拒絕
-    off = d["OFF"]  # 每局在逐手陣列中的起訖位移
-    if len(off) != n + 1 or off[0] != 0 or off[-1] != m or (np.diff(off) < 0).any():  # 位移須從 0 開始、單調不減，最後等於總手數
+    off = part_data["OFF"]  # 每局在逐手陣列中的起訖位移
+    if len(off) != n_games + 1 or off[0] != 0 or off[-1] != n_plies or (np.diff(off) < 0).any():  # 位移須從 0 開始、單調不減，最後等於總手數
         raise ValueError("invalid offsets")  # 拒絕
-    if d["XQ"].shape != (m, 67) or d["XQ"].dtype != np.int8:  # 量化特徵須為 [總手數, 67] 的 int8
+    if part_data["XQ"].shape != (n_plies, 67) or part_data["XQ"].dtype != np.int8:  # 量化特徵須為 [總手數, 67] 的 int8
         raise ValueError("invalid quantized features")  # 拒絕
-    if any(len(d[k]) != m for k in ("MOV", "POS")):  # 逐手欄位的長度要等於總手數
+    if any(len(part_data[k]) != n_plies for k in ("MOV", "POS")):  # 逐手欄位的長度要等於總手數
         raise ValueError("ply metadata length mismatch")  # 拒絕
-    if ((d["LEN"] < 0) | (d["LEN"] > 256)).any() or not np.isin(d["SUBJ"], [0, 1]).all():  # 局長須在 0-256，本人顏色須為 0 或 1
+    if ((part_data["LEN"] < 0) | (part_data["LEN"] > 256)).any() or not np.isin(part_data["SUBJ"], [0, 1]).all():  # 局長須在 0-256，本人顏色須為 0 或 1
         raise ValueError("invalid game length or subject")  # 拒絕
-    if not np.isin(d["MOV"], [0, 1]).all() or ((d["POS"] < 0) | (d["POS"] > 361)).any():  # 行棋方須為 0 或 1，落點須在 0-361
+    if not np.isin(part_data["MOV"], [0, 1]).all() or ((part_data["POS"] < 0) | (part_data["POS"] > 361)).any():  # 行棋方須為 0 或 1，落點須在 0-361
         raise ValueError("invalid mover or position")  # 拒絕
-    for i in range(n):  # 逐局檢查手數對齊
+    for i in range(n_games):  # 逐局檢查手數對齊
         sl = slice(off[i], off[i + 1])  # 這一局的手在逐手陣列中的範圍
-        t = d["T"][sl]  # 這一局各手的原始手數
-        if ((t < 0) | (t >= d["LEN"][i])).any() or (np.diff(t) <= 0).any():  # 原始手數須在局長內且嚴格遞增
+        t = part_data["T"][sl]  # 這一局各手的原始手數
+        if ((t < 0) | (t >= part_data["LEN"][i])).any() or (np.diff(t) <= 0).any():  # 原始手數須在局長內且嚴格遞增
             raise ValueError("invalid original ply alignment")  # 拒絕
-        if d["BOTH"][i]:  # 存雙方落子的局
-            if not np.array_equal(t, np.arange(d["LEN"][i])):  # 每一手都必須存在
+        if part_data["BOTH"][i]:  # 存雙方落子的局
+            if not np.array_equal(t, np.arange(part_data["LEN"][i])):  # 每一手都必須存在
                 raise ValueError("incomplete both-side game")  # 拒絕
-        elif (d["MOV"][sl] != d["SUBJ"][i]).any():  # 只存本人落子的局卻出現對手的手
+        elif (part_data["MOV"][sl] != part_data["SUBJ"][i]).any():  # 只存本人落子的局卻出現對手的手
             raise ValueError("opponent ply in subject-only game")  # 拒絕
 
 

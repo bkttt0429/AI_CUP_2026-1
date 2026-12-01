@@ -45,17 +45,17 @@ def game_positions(sgf, target_color, features, handicap=True):  # 擷取目標�
     with their handicap stones on the board and the actual colours (aicup.sgf.setup_and_moves); False replays the record as
     written (the behaviour before dataset v1.1 made the handicap known)."""
     stones, moves = setup_and_moves(sgf) if handicap else ([], parse_moves(sgf))  # 讓子石與著手序列
-    gs = start_state(stones, replay_rules(sgf))  # 開局狀態
-    bins, globs, legal, target, ts = [], [], [], [], []  # 收集每手的輸入
-    for t, (c, x, y) in enumerate(moves):  # 逐手重播
+    game_state = start_state(stones, replay_rules(sgf))  # 開局狀態
+    bins, globs, legal, target, move_indices = [], [], [], [], []  # 收集每手的輸入
+    for move_index, (c, x, y) in enumerate(moves):  # 逐手重播
         pla = Board.BLACK if c == "B" else Board.WHITE  # 這一手的顏色
-        loc = Board.PASS_LOC if x is None else gs.board.loc(x, y)  # 落點（虛手為 PASS_LOC）
+        loc = Board.PASS_LOC if x is None else game_state.board.loc(x, y)  # 落點（虛手為 PASS_LOC）
         if c == target_color:  # 只記錄目標玩家的手
-            board = gs.board  # 落子前的盤面
-            b, g = gs.get_input_features(features)  # 網路的盤面與全域輸入
+            board = game_state.board  # 落子前的盤面
+            b, g = game_state.get_input_features(features)  # 網路的盤面與全域輸入
             b8 = b[0].astype(np.uint8)  # 二值盤面特徵壓成 uint8
             if not np.array_equal(b8, b[0]):  # 出現非 0/1 的值
-                raise ValueError(f"move {t}: non-binary board feature, cannot pack as uint8")  # 無法無損壓縮，停止
+                raise ValueError(f"move {move_index}: non-binary board feature, cannot pack as uint8")  # 無法無損壓縮，停止
             mask = np.zeros(PASS_POS + 1, dtype=bool)  # 合法步遮罩（含虛手）
             for i in range(PASS_POS):  # 逐一檢查盤上 361 點
                 mask[i] = board.would_be_legal(pla, features.tensor_pos_to_loc(i, board))  # 是否為合法落點
@@ -64,16 +64,16 @@ def game_positions(sgf, target_color, features, handicap=True):  # 擷取目標�
             globs.append(g[0].astype(np.float32))  # 保存全域特徵
             legal.append(mask)  # 保存合法步遮罩
             target.append(PASS_POS if x is None else features.loc_to_tensor_pos(loc, board))  # 實際下出那一手的索引
-            ts.append(t)  # 這一手在整局中的序號
-        gs.play(pla, loc)  # 下這一手，前進到下一個局面
-    n = len(ts)  # 目標玩家的手數
+            move_indices.append(move_index)  # 這一手在整局中的序號
+        game_state.play(pla, loc)  # 下這一手，前進到下一個局面
+    n = len(move_indices)  # 目標玩家的手數
     c_shape = tuple(features.bin_input_shape)  # 盤面特徵的形狀（沒有手時建空陣列用）
     return {  # 每手輸入的陣列字典
         "bins": np.stack(bins) if n else np.zeros((0,) + c_shape, dtype=np.uint8),  # 盤面特徵
         "globs": np.stack(globs) if n else np.zeros((0, features.global_input_shape[0]), dtype=np.float32),  # 全域特徵
         "legal": np.stack(legal) if n else np.zeros((0, PASS_POS + 1), dtype=bool),  # 合法步遮罩
         "target": np.asarray(target, dtype=np.int16),  # 實際落點的索引
-        "t": np.asarray(ts, dtype=np.int16),  # 手序
+        "t": np.asarray(move_indices, dtype=np.int16),  # 手序
         "color": np.full(n, 0 if target_color == "B" else 1, dtype=np.int8),  # 目標顏色（黑 0、白 1）
     }  # 結束字典
 

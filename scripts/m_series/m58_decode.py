@@ -25,7 +25,7 @@ LEDGER = ROOT / "results/trunk_seq/es/public_ledger.json"  # 歷次上傳 Public
 REF = "submission_rank_ct9.csv"  # 解碼的參考檔
 KNOWN_SCORES = {"submission_rank_ct7.csv": 0.7687835, "submission_rank_ct9.csv": 0.7622032, "submission_rank_ct10.csv": 0.7701047, "submission_rank_ct12.csv": 0.7656229,  # 帳本建立前已知的上傳分數
                 "submission_rank_ct13.csv": 0.7748456, "submission_rank_ct14.csv": 0.7732653, "submission_rank_ct15.csv": 0.7676047}  # 已知分數（續）
-PI, P1 = 0.05, 0.8  # 2026-11-08 19:00：在任何後續讀數之前，先驗訊號率 PI 由 0.1 降為 0.05（M61 + 報告〈測試端新訊號來源〉）；P1 是訊號精確率
+PRIOR_SIGNAL_RATE, SIGNAL_PRECISION = 0.05, 0.8  # 2026-11-08 19:00：在任何後續讀數之前，先驗訊號率 PRIOR_SIGNAL_RATE 由 0.1 降為 0.05（M61 + 報告〈測試端新訊號來源〉）；SIGNAL_PRECISION 是訊號精確率
 
 
 def s(d, c):  # 單題的官方得分
@@ -74,37 +74,37 @@ def build(uploads, prior_P, extra_queries=()):  # 建立聯合解碼的問題
     return qs, cand, obs  # 回傳題目、可能真值與觀測
 
 
-def solve(qs, cand, obs, prior_P, fix=None, forbid=None, time_limit=None):  # 以 MILP 求 MAP 真值
+def solve(questions, cand, obs, prior_P, fix=None, forbid=None, time_limit=None):  # 以 MILP 求 MAP 真值
     """MAP truth assignment (dict q -> class) or None if infeasible. fix: (q, c) forced; forbid: (q, c) excluded."""
-    var = [(q, c) for q in qs for c in cand[q]]  # 每個（題目, 等級）一個 0/1 變數
+    var = [(q, c) for q in questions for c in cand[q]]  # 每個（題目, 等級）一個 0/1 變數
     idx = {v: i for i, v in enumerate(var)}  # 變數的索引
     cost = np.array([-math.log(max(prior_P[q][c], 1e-6)) for q, c in var])  # 目標函數：負對數先驗
-    n_rows = len(qs) + 2 * len(obs)  # 每題一條 one-hot 限制，每次上傳兩條
-    A = lil_matrix((n_rows, len(var)))  # 稀疏的限制矩陣：每條限制一列、每個變數一欄
-    lo = np.zeros(n_rows)  # 各限制的下界
-    hi = np.zeros(n_rows)  # 各限制的上界
-    for r, q in enumerate(qs):  # one-hot 限制
-        for c in cand[q]:  # 這題的每個可能等級
-            A[r, idx[(q, c)]] = 1  # 係數為 1
-        lo[r] = hi[r] = 1  # 恰好選一個等級
-    for k, o in enumerate(obs):  # 每次上傳的 X、Y 等式
-        rx, ry = len(qs) + 2 * k, len(qs) + 2 * k + 1  # 這次上傳的兩列
-        for q, (d0, d1) in o["moves"].items():  # 這次上傳改動的題
-            for c in cand[q]:  # 每個可能的真值
-                x, y = xy(d0, d1, c)  # 真值為 c 時的貢獻
+    n_rows = len(questions) + 2 * len(obs)  # 每題一條 one-hot 限制，每次上傳兩條
+    constraint_matrix = lil_matrix((n_rows, len(var)))  # 稀疏的限制矩陣：每條限制一列、每個變數一欄
+    constraint_lower = np.zeros(n_rows)  # 各限制的下界
+    constraint_upper = np.zeros(n_rows)  # 各限制的上界
+    for r, question in enumerate(questions):  # one-hot 限制
+        for level in cand[question]:  # 這題的每個可能等級
+            constraint_matrix[r, idx[(question, level)]] = 1  # 係數為 1
+        constraint_lower[r] = constraint_upper[r] = 1  # 恰好選一個等級
+    for k, observation in enumerate(obs):  # 每次上傳的 X、Y 等式
+        rx, ry = len(questions) + 2 * k, len(questions) + 2 * k + 1  # 這次上傳的兩列
+        for question, (d0, d1) in observation["moves"].items():  # 這次上傳改動的題
+            for level in cand[question]:  # 每個可能的真值
+                x, y = xy(d0, d1, level)  # 真值為 level 時的貢獻
                 if x:  # 對 X 有貢獻
-                    A[rx, idx[(q, c)]] = x  # 填入 X 列
+                    constraint_matrix[rx, idx[(question, level)]] = x  # 填入 X 列
                 if y:  # 對 Y 有貢獻
-                    A[ry, idx[(q, c)]] = y  # 填入 Y 列
-        lo[rx] = hi[rx] = o["X"]  # X 列設成等式：恰等於解出的 X
-        lo[ry] = hi[ry] = o["Y"]  # Y 列設成等式：恰等於解出的 Y
+                    constraint_matrix[ry, idx[(question, level)]] = y  # 填入 Y 列
+        constraint_lower[rx] = constraint_upper[rx] = observation["X"]  # X 列設成等式：恰等於解出的 X
+        constraint_lower[ry] = constraint_upper[ry] = observation["Y"]  # Y 列設成等式：恰等於解出的 Y
     lb = np.zeros(len(var))  # 變數範圍的下界 0
     ub = np.ones(len(var))  # 變數範圍的上界 1
     if fix:  # 要強制某題取某等級
         lb[idx[fix]] = 1  # 下界設為 1
     if forbid:  # 要排除某題的某等級
         ub[idx[forbid]] = 0  # 上界設為 0
-    res = milp(cost, constraints=LinearConstraint(A.tocsr(), lo, hi), integrality=np.ones(len(var)), bounds=Bounds(lb, ub),  # 求解 0/1 整數規劃
+    res = milp(cost, constraints=LinearConstraint(constraint_matrix.tocsr(), constraint_lower, constraint_upper), integrality=np.ones(len(var)), bounds=Bounds(lb, ub),  # 求解 0/1 整數規劃
                options={"time_limit": time_limit} if time_limit else None)  # 可選的時間上限
     if res.status == 1:  # 碰到時間上限：結果未知
         return "timeout"  # 回傳逾時標記
@@ -136,8 +136,8 @@ def prior_from_ct9():  # 以 ct9 的測試後驗當先驗
 
 
 def keep_rule(right, wrong, p0):  # 單一推移探測的保留判定
-    lr = (P1 / p0) ** right * ((1 - P1) / (1 - p0)) ** wrong  # 訊號對虛無的似然比
-    post = PI * lr / (PI * lr + 1 - PI)  # 推移是訊號的後驗機率
+    lr = (SIGNAL_PRECISION / p0) ** right * ((1 - SIGNAL_PRECISION) / (1 - p0)) ** wrong  # 訊號對虛無的似然比
+    post = PRIOR_SIGNAL_RATE * lr / (PRIOR_SIGNAL_RATE * lr + 1 - PRIOR_SIGNAL_RATE)  # 推移是訊號的後驗機率
     return post  # 回傳後驗
 
 
@@ -156,10 +156,10 @@ def report():  # 解碼所有已記錄的上傳並寫出結果
     for o in obs:  # 逐次上傳
         print(f"  {o['name']:28s} vs ct9: X {o['X']:+d} Y {o['Y']:+d} over {len(o['moves'])} changes")  # 印出 X、Y 與改動題數
     print("single-push probes vs ct13 (right = truth is the target, wrong = truth is the source; ? = not determined):")  # 探測表的標題
-    for f in uploads:  # 逐一上傳
-        if f in KNOWN_SCORES or f == REF:  # 只列帳本中的上傳：寫死分數的檔案（含 M53 的探測 ct14、ct15）與參考檔略過
+    for file_name in uploads:  # 逐一上傳
+        if file_name in KNOWN_SCORES or file_name == REF:  # 只列帳本中的上傳：寫死分數的檔案（含 M53 的探測 ct14、ct15）與參考檔略過
             continue  # 略過
-        d = decisions(f)  # 這次上傳的決策
+        d = decisions(file_name)  # 這次上傳的決策
         ch = [q for q in d.index if q.startswith("pub") and d[q] != base13[q]]  # 相對 ct13 改動的 Public 題
         if not ch:  # 沒有改動
             continue  # 略過
@@ -168,7 +168,7 @@ def report():  # 解碼所有已記錄的上傳並寫出結果
         wrong = sum(1 for q in ch if mapa[q] == base13[q])  # 改錯的題數：MAP 真值等於 ct13 的原答案
         undet = sum(1 for q in ch if len(fsets[q]) > 1)  # 未決定的題數：可行等級不只一個
         p0 = 0.4  # 虛無精確率 P0
-        print(f"  {f:28s} {dict(moves)}: right {right}, wrong {wrong}, other {len(ch) - right - wrong}, undetermined {undet}; "  # 印出對錯統計
+        print(f"  {file_name:28s} {dict(moves)}: right {right}, wrong {wrong}, other {len(ch) - right - wrong}, undetermined {undet}; "  # 印出對錯統計
               f"P(push is signal) {keep_rule(right, wrong, p0):.2f} -> {'KEEP' if keep_rule(right, wrong, p0) > 0.5 else 'drop'}")  # 以及保留判定
     out = {"map": {q: LEVELS[c] for q, c in mapa.items()}, "feasible": {q: [LEVELS[c] for c in fs] for q, fs in fsets.items()}, "determined": det}  # 解碼結果
     Path(ROOT / "results/trunk_seq/es/public_ledger_decoded.json").write_text(json.dumps(out, indent=1))  # 寫出解碼結果

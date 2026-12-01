@@ -41,14 +41,14 @@ def main():  # 主流程：七題的局部精確更新並建出 ct118（--best �
     post = {str(q): np.maximum(p / p.sum(), 1e-6) for q, p in zip(z["qid"], z["learned"].astype(float))}  # 各題的合併後驗：正規化並設下限 1e-6
     old = json.load(open(ROOT / "results/r_variants/m210_profiles.json"))  # 讀入 M210 的真值權重
     prior = {}  # 七題各自的先驗與來源
-    for q in seven:  # 每一題
-        if q in old:  # 有 M210 權重時
-            w = np.array([old[q].get(l, 0.0) for l in LEV])  # 用 M210 的權重，依等級順序排成陣列
+    for question in seven:  # 每一題
+        if question in old:  # 有 M210 權重時
+            weights = np.array([old[question].get(l, 0.0) for l in LEV])  # 用 M210 的權重，依等級順序排成陣列
             src = "M210 weights"  # 記下先驗來源為 M210 權重
         else:  # 沒有時
-            w = post[q].copy()  # 改用這題的合併後驗
+            weights = post[question].copy()  # 改用這題的合併後驗
             src = "pooled posterior"  # 記下先驗來源為合併後驗
-        prior[q] = (w / w.sum(), src)  # 正規化並記下來源
+        prior[question] = (weights / weights.sum(), src)  # 正規化並記下來源
     inc = [led.xy(LEV.index("C"), LEV.index("B"), c) for c in range(10)]  # 一題由 C 改成 B 時，依真值對 (x, y) 兩個計數的增量
 
     def dist(qs):  # 一組題目兩個計數加總的分布（動態規劃）
@@ -63,41 +63,41 @@ def main():  # 主流程：七題的局部精確更新並建出 ct118（--best �
         return d  # 回傳分布
     p_obs = dist(seven).get((X_OBS, Y_OBS), 0.0)  # 先驗下七題湊出這個讀數的機率
     print(f"probability of the reading (+2, -1) under the priors of the seven questions: {p_obs:.4f}")  # 印出這個讀數在先驗下的機率
-    S = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：答案 a 對真值 c 的得分
+    score_matrix = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：答案 a 對真值 c 的得分
     postw = {}  # 各題更新後的權重，稍後逐題填入
-    for q in seven:  # 每一題
-        rest = dist([r for r in seven if r != q])  # 其餘六題兩個計數加總的分布
-        w = np.array([prior[q][0][c] * rest.get((X_OBS - inc[c][0], Y_OBS - inc[c][1]), 0.0) for c in range(10)])  # 這題真值的先驗乘上其餘六題湊足讀數的機率：精確的條件化
-        w = w / w.sum()  # 正規化成更新後的權重
-        postw[q] = w  # 存入這一題更新後的權重
-        es = S @ w  # 各答案的期望分數
-        top = np.argsort(-w)[:4]  # 更新後權重最高的四個真值
-        pt = np.argsort(-prior[q][0])[:3]  # 先驗最高的三個真值
-        print(f"  {q}: prior ({prior[q][1]}) " + " ".join(f"{LEV[c]} {prior[q][0][c]:.2f}" for c in pt) + " | after the reading " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005)  # 印出先驗與更新後的權重
-              + f" | expected score C {es[1]:.3f}, B {es[2]:.3f}, A {es[3]:.3f}, D {es[0]:.3f}; ct117 answers {a117[q]}")  # 接上各答案的期望分數與 ct117 的答案
+    for question in seven:  # 每一題
+        rest = dist([r for r in seven if r != question])  # 其餘六題兩個計數加總的分布
+        weights = np.array([prior[question][0][c] * rest.get((X_OBS - inc[c][0], Y_OBS - inc[c][1]), 0.0) for c in range(10)])  # 這題真值的先驗乘上其餘六題湊足讀數的機率：精確的條件化
+        weights = weights / weights.sum()  # 正規化成更新後的權重
+        postw[question] = weights  # 存入這一題更新後的權重
+        expected_scores = score_matrix @ weights  # 各答案的期望分數
+        top = np.argsort(-weights)[:4]  # 更新後權重最高的四個真值
+        pt = np.argsort(-prior[question][0])[:3]  # 先驗最高的三個真值
+        print(f"  {question}: prior ({prior[question][1]}) " + " ".join(f"{LEV[c]} {prior[question][0][c]:.2f}" for c in pt) + " | after the reading " + " ".join(f"{LEV[c]} {weights[c]:.2f}" for c in top if weights[c] >= 0.005)  # 印出先驗與更新後的權重
+              + f" | expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A {expected_scores[3]:.3f}, D {expected_scores[0]:.3f}; ct117 answers {a117[question]}")  # 接上各答案的期望分數與 ct117 的答案
     out = dict(a117)  # 從 ct117 的答案出發
     why = {q: "ct117 edit kept" for q in a116 if a117[q] != a116[q]}  # ct117 相對於 ct116 的改動，理由記為保留
-    q0 = "pub_q_0286"  # 要個別決定答案的題：pub_q_0286
-    es = S @ postw[q0]  # 這題在更新後權重下各答案的期望分數
-    best = max(("C", "A", "B", "D"), key=lambda l: es[LEV.index(l)])  # 在 C、A、B、D 中取期望分數最高的答案
-    out[q0] = best  # 寫入 pub_q_0286 的答案
-    why[q0] = f"local update: expected score C {es[1]:.3f}, B {es[2]:.3f}, A {es[3]:.3f} -> {best}"  # 記下理由與各答案的期望分數
+    focus_question = "pub_q_0286"  # 要個別決定答案的題：pub_q_0286
+    expected_scores = score_matrix @ postw[focus_question]  # 這題在更新後權重下各答案的期望分數
+    best = max(("C", "A", "B", "D"), key=lambda l: expected_scores[LEV.index(l)])  # 在 C、A、B、D 中取期望分數最高的答案
+    out[focus_question] = best  # 寫入 pub_q_0286 的答案
+    why[focus_question] = f"local update: expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A {expected_scores[3]:.3f} -> {best}"  # 記下理由與各答案的期望分數
     best_mode = "--best" in sys.argv  # 2026-11-18 01:5x 的修訂：其餘六題各自取局部更新下期望分數最高的答案
-    for q in seven:  # 七題之中
-        if q != q0:  # 其餘六題
-            e_ = S @ postw[q]  # 這題在更新後權重下各答案的期望分數
+    for question in seven:  # 七題之中
+        if question != focus_question:  # 其餘六題
+            e_ = score_matrix @ postw[question]  # 這題在更新後權重下各答案的期望分數
             lv = max(("C", "B", "A", "D"), key=lambda l: e_[LEV.index(l)]) if best_mode else "B"  # --best 時取期望分數最高者，否則一律改成 B
-            out[q] = lv  # 寫入這題的答案
-            why[q] = (f"local update: expected score C {e_[1]:.3f}, B {e_[2]:.3f}, D {e_[0]:.3f} -> {lv}" if best_mode else "probe_C2B (the six together are positive for every truth of pub_q_0286)")  # 寫入理由：局部更新的期望分數，或 probe_C2B 的整體判斷
-    six = [q for q in seven if q != q0]  # pub_q_0286 以外的六題
-    e6 = sum(float((S @ postw[q])[2] - (S @ postw[q])[1]) for q in six)  # 六題由 C 改成 B 的期望增益合計
+            out[question] = lv  # 寫入這題的答案
+            why[question] = (f"local update: expected score C {e_[1]:.3f}, B {e_[2]:.3f}, D {e_[0]:.3f} -> {lv}" if best_mode else "probe_C2B (the six together are positive for every truth of pub_q_0286)")  # 寫入理由：局部更新的期望分數，或 probe_C2B 的整體判斷
+    six = [q for q in seven if q != focus_question]  # pub_q_0286 以外的六題
+    e6 = sum(float((score_matrix @ postw[q])[2] - (score_matrix @ postw[q])[1]) for q in six)  # 六題由 C 改成 B 的期望增益合計
     worst = min(0.8964 - ((1 - led.E1) * x + led.E1 * y) for x, y in set(inc))  # 不論 pub_q_0286 的真值為何，六題改 B 至少保證的點數
-    print(f"the six other questions -> B: expected {e6 * 1:+.3f} points under the local update; guaranteed minimum over the truths of {q0}: {worst:+.3f} points")  # 印出六題改 B 的期望增益與保證下限
+    print(f"the six other questions -> B: expected {e6 * 1:+.3f} points under the local update; guaranteed minimum over the truths of {focus_question}: {worst:+.3f} points")  # 印出六題改 B 的期望增益與保證下限
     assert all(out[q] == a116[q] for q in a116 if not q.startswith("pub")), "a Private row changed"  # Private 列必須與 ct116 完全相同
     ch = [q for q in a116 if out[q] != a116[q]]  # 答案與 ct116 不同的題
     print(f"\n== {'ct118d' if best_mode else 'ct118'}: {len(ch)} Public answers differ from ct116; Private rows identical")  # 印出與 ct116 不同的 Public 題數（Private 列相同）
-    for q in sorted(set(ch) | set(why)):  # 所有相關的題
-        print(f"  {q}: ct116 {a116[q]:>2} | ct117 {a117[q]:>2} | ct118 {out[q]:>2}   {why.get(q, '')}")  # 印出三個檔的答案與理由
+    for question in sorted(set(ch) | set(why)):  # 所有相關的題
+        print(f"  {question}: ct116 {a116[question]:>2} | ct117 {a117[question]:>2} | ct118 {out[question]:>2}   {why.get(question, '')}")  # 印出三個檔的答案與理由
     buf = io.StringIO(newline="")  # 記憶體中的文字緩衝區，用來重寫 ct116
     wr = csv.writer(buf, lineterminator="\n")  # 與輸出檔相同寫法的 CSV 寫入器（只用 LF 換行）
     wr.writerow(["question_id", "pred_rank"])  # 寫入表頭

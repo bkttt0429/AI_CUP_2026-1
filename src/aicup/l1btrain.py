@@ -291,8 +291,8 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
     (folds_csv), so the sidecar's train_folds is the caches' union minus them. See the module docstring; under
     torch.distributed only rank 0 logs and writes, and every rank returns the same heads."""
     t_start = time.time()  # 計時起點
-    me, world = _dist()  # 本行程的編號與總行程數
-    if me != 0:  # 不是 rank 0
+    process_index, world = _dist()  # 本行程的編號與總行程數
+    if process_index != 0:  # 不是 rank 0
         log = lambda *a, **k: None  # noqa: E731  只有 rank 0 輸出 log
     dirs = cache_dirs_of(cache_dir)  # 快取資料夾清單
     cache_meta = caches_meta(dirs, exclude_folds)  # 合併並核對快取的 meta
@@ -362,7 +362,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         log(f"resumed from {ckpt_path} at step {resumed_from} (epoch {resumed_from / steps_per_epoch:.2f})", flush=True)  # 記錄續跑
 
     def save_ckpt():  # 寫入檢查點
-        if me == 0:  # 只有 rank 0 寫檔
+        if process_index == 0:  # 只有 rank 0 寫檔
             ck = {"cfg_key": _cfg_key(cfg), "steps_per_epoch": steps_per_epoch, "train_folds": cache_meta["folds"],  # 續跑時比對用的設定
                   "heads": heads.state_dict(), "opt": opt.state_dict(), "state": state}  # 權重、最佳化器與訓練狀態
             if train_trunk:  # 第二階段
@@ -398,7 +398,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         epoch_i, pos_in_epoch = divmod(step, steps_per_epoch)  # 目前的 epoch 與 epoch 內的位置
         order = train_idx[np.random.RandomState(cfg.seed + epoch_i).permutation(len(train_idx))]  # 每個 epoch 以固定種子打亂，續跑時順序相同
         for k in range(pos_in_epoch, steps_per_epoch):  # 從中斷處繼續這個 epoch
-            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][me::world])  # 本行程在全域批次中分到的局面
+            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][process_index::world])  # 本行程在全域批次中分到的局面
             opt.zero_grad(set_to_none=True)  # 清除梯度
             if len(sel):  # 這個行程有局面
                 bins, globs, legal, target, rank, color = _to_tensors(arrays, sel, device)  # 解壓成張量
@@ -467,7 +467,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
             "cache_dirs": [str(d) for d in dirs], "excluded_folds": sorted({int(f) for f in exclude_folds}), "cache_meta": cache_meta,  # 快取清單、排除的折與合併後的 meta
             "n_games": int(len(games)), "n_players": int(games["player_id"].nunique()),  # 局數與玩家數
             "head_init": "humanv0_policy_head", **(extra_meta or {})}  # 等級頭起點的標記與呼叫端附加的資訊
-    if me == 0:  # 只有 rank 0 寫檔
+    if process_index == 0:  # 只有 rank 0 寫檔
         meta = save_heads(heads, out_pt, meta, model_state=model.state_dict() if train_trunk else None)  # 儲存等級頭與側檔；第二階段另存微調後的主幹
     _barrier()  # 等所有行程
     return heads, meta  # 回傳等級頭與 meta

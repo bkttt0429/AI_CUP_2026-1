@@ -56,7 +56,7 @@ def part_paths(cache_dir, shard, k):  # 一個分段的兩個檔案路徑
     return cache_dir / f"cache_s{shard}_p{k:03d}.npz", cache_dir / f"games_s{shard}_p{k:03d}.csv"  # 依分片與分段編號命名
 
 
-def write_part(cache_dir, shard, k, games, parts):  # 寫入一個分段
+def write_part(cache_dir, shard, part_index, games, parts):  # 寫入一個分段
     """Write one part: `games` (game_key, player_id, rank, color, n_moves) and the packed positions of each game
     in the same order. Both files go to .tmp names first, the npz is renamed before the csv."""
     games = pd.DataFrame(games)[["game_key", "player_id", "rank", "color", "n_moves"]].reset_index(drop=True)  # 固定欄位與順序
@@ -69,7 +69,7 @@ def write_part(cache_dir, shard, k, games, parts):  # 寫入一個分段
     arrays["game_row"] = np.repeat(np.arange(len(games), dtype=np.int32), counts) if parts else np.zeros((0,), dtype=np.int32)  # 每個局面指向局表的列
     if sum(counts) == 0:  # 整個分段沒有任何局面
         arrays = _empty_arrays()  # 改用形狀正確的空陣列
-    npz, csv = part_paths(cache_dir, shard, k)  # 正式檔名
+    npz, csv = part_paths(cache_dir, shard, part_index)  # 正式檔名
     npz.parent.mkdir(parents=True, exist_ok=True)  # 建立快取資料夾
     npz_tmp, csv_tmp = npz.with_name(npz.name + ".tmp"), csv.with_name(csv.name + ".tmp")  # 暫存檔名
     with open(npz_tmp, "wb") as fh:  # 以檔案物件寫入，np.savez 才不會自動加上 .npz

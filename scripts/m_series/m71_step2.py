@@ -32,11 +32,11 @@ def fit(z, tr):  # 以訓練查詢校準證據模型
     edges = {True: np.quantile(z["imp_m"][tr & z["target_black"]], QS), False: np.quantile(z["imp_m"][tr & ~z["target_black"]], QS)}  # 依模型顏色取冒充者分位當帶界
     nominal = np.diff(np.concatenate([[0.0], QS, [1.0]]))  # 各帶的名目占比
     band = np.where(z["target_black"], np.searchsorted(edges[False], z["opp_m"]), np.searchsorted(edges[True], z["opp_m"]))  # 對手執另一色
-    g = group_of(z["hd"], z["target_black"])  # 每個查詢的分組
+    query_group = group_of(z["hd"], z["target_black"])  # 每個查詢的分組
     d = z["opp_lab"] - z["y"]  # 標籤差 d = 候選人標籤減本人標籤
     cal = {}  # 各分組的校準表
-    for k in (0, 1, 2):  # 逐分組校準
-        s = tr & (g == k)  # 本組的訓練查詢
+    for group_id in (0, 1, 2):  # 逐分組校準
+        s = tr & (query_group == group_id)  # 本組的訓練查詢
         nb = len(QS) + 1  # 帶數（帶界數加 1）
         share = np.array([(s & (band == b)).sum() for b in range(nb)]) / max(s.sum(), 1)  # 對手查詢落在各帶的占比
         a = np.clip(1 - nominal / np.maximum(share, 1e-9), 0, 0.98)  # a_b = 1 - 冒充者占比 / 對手占比
@@ -46,8 +46,8 @@ def fit(z, tr):  # 以訓練查詢校準證據模型
         a_top = float(np.clip(1 - nominal[5:].sum() / max(top.sum() / max(s.sum(), 1), 1e-9), 0, 0.98))  # 合併帶的權重：1 - 冒充者占比 / 對手占比，截在 [0, 0.98]
         K = np.clip(hist(top) - (1 - a_top) * P0, 0, None)  # 尖峰核 K：合併帶的分布扣除背景後截 0
         K = K / K.sum()  # 正規化成總和為 1 的分布
-        cal[k] = {"a": a, "ratio": np.minimum(K / P0, 30.0), "share": share, "a_top": a_top, "K": K, "P0": P0}  # 存下本組的校準
-    return edges, cal, band, g  # 回傳帶界、校準表、帶與分組
+        cal[group_id] = {"a": a, "ratio": np.minimum(K / P0, 30.0), "share": share, "a_top": a_top, "K": K, "P0": P0}  # 存下本組的校準
+    return edges, cal, band, query_group  # 回傳帶界、校準表、帶與分組
 
 
 def evidence_per_query(z, v):  # 第 v 折各查詢的對數證據
@@ -67,34 +67,34 @@ def evidence_per_query(z, v):  # 第 v 折各查詢的對數證據
 
 
 def run(name, seeds, z, rep):  # 以一組種子做交叉擬合評估
-    S_new, S_old, pf, ys, ns, pids, changed, total = [], [], [], [], [], [], 0, 0  # 收集結果與改動計數
+    S_new, S_old, fold_diffs, fold_truths, fold_n_games, pids, changed, total = [], [], [], [], [], [], 0, 0  # 收集結果與改動計數
     for v in FOLDS:  # 逐一驗證折
-        y, n, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
-        P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+        truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
+        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in STD for s in seeds], axis=0)  # 標準成員的折外機率平均
         te, logE, cal = evidence_per_query(z, v)  # 本折查詢的對數證據與校準
         key_row = {k: i for i, k in enumerate(z["key"][te])}  # 棋局鍵對應到證據的列
-        L = np.zeros_like(P)  # 每題的對數證據
-        for i, gk in enumerate(q["game_keys"]):  # 逐題
+        L = np.zeros_like(base_proba)  # 每題的對數證據
+        for i, gk in enumerate(questions["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
             if rows:  # 有錨點證據
                 L[i] = logE[rows].sum(axis=0)  # 各局證據相乘（對數相加）
-        Pf = P * np.exp(L - L.max(axis=1, keepdims=True))  # 集成後驗乘上證據（先減最大值避免溢位）
+        Pf = base_proba * np.exp(L - L.max(axis=1, keepdims=True))  # 集成後驗乘上證據（先減最大值避免溢位）
         Pf = Pf / Pf.sum(axis=1, keepdims=True)  # 正規化成題目後驗
-        so, sn = evaluate(P, y, q, sizes=SIZES)[1], evaluate(Pf, y, q, sizes=SIZES)[1]  # 加證據前後的逐題得分
-        changed += int((np.abs(sn - so) > 1e-12).sum())  # 累計得分改變的題數
-        total += len(y)  # 累計全部題數
-        S_new.append(sn)  # 收集加證據後的逐題得分
-        S_old.append(so)  # 收集加證據前的逐題得分
-        ys.append(y)  # 收集本折的真值
-        ns.append(n)  # 收集本折的局數
+        base_scores, fused_scores = evaluate(base_proba, truth, questions, sizes=SIZES)[1], evaluate(Pf, truth, questions, sizes=SIZES)[1]  # 加證據前後的逐題得分
+        changed += int((np.abs(fused_scores - base_scores) > 1e-12).sum())  # 累計得分改變的題數
+        total += len(truth)  # 累計全部題數
+        S_new.append(fused_scores)  # 收集加證據後的逐題得分
+        S_old.append(base_scores)  # 收集加證據前的逐題得分
+        fold_truths.append(truth)  # 收集本折的真值
+        fold_n_games.append(n_games)  # 收集本折的局數
         pids.append(pid)  # 收集本折的玩家
-        pf.append(balanced_mean_over_n(sn, y, n, sizes=SIZES) - balanced_mean_over_n(so, y, n, sizes=SIZES))  # 本折加證據前後的類別平衡分數差
-    y, n, pid = np.concatenate(ys), np.concatenate(ns), np.concatenate(pids)  # 合併四折的真值、局數與玩家
-    sn, so = np.concatenate(S_new), np.concatenate(S_old)  # 合併四折加證據前後的逐題得分
-    d = paired_diff(sn, so, y, pid, n, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap
-    cond = {"1_ci_lower_gt_0": bool(d["ci95"][0] > 0), "2_folds_3of4": bool(sum(e > 0 for e in pf) >= 3), "3_diff_ge_0.0025": bool(d["diff"] >= 0.0025)}  # M37 規則的三個條件
-    rep[name] = {**d, "per_fold": pf, "base": float(balanced_mean_over_n(so, y, n, sizes=SIZES)), "questions_with_changed_score": changed, "questions": total, "conditions": cond, "pass": all(cond.values())}  # 記錄結果
-    print(f"{name:22s} base {rep[name]['base']:.4f}  diff {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 印出基礎集成的分數、差值與各折
+        fold_diffs.append(balanced_mean_over_n(fused_scores, truth, n_games, sizes=SIZES) - balanced_mean_over_n(base_scores, truth, n_games, sizes=SIZES))  # 本折加證據前後的類別平衡分數差
+    truth, n_games, pid = np.concatenate(fold_truths), np.concatenate(fold_n_games), np.concatenate(pids)  # 合併四折的真值、局數與玩家
+    fused_scores, base_scores = np.concatenate(S_new), np.concatenate(S_old)  # 合併四折加證據前後的逐題得分
+    d = paired_diff(fused_scores, base_scores, truth, pid, n_games, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap
+    cond = {"1_ci_lower_gt_0": bool(d["ci95"][0] > 0), "2_folds_3of4": bool(sum(e > 0 for e in fold_diffs) >= 3), "3_diff_ge_0.0025": bool(d["diff"] >= 0.0025)}  # M37 規則的三個條件
+    rep[name] = {**d, "per_fold": fold_diffs, "base": float(balanced_mean_over_n(base_scores, truth, n_games, sizes=SIZES)), "questions_with_changed_score": changed, "questions": total, "conditions": cond, "pass": all(cond.values())}  # 記錄結果
+    print(f"{name:22s} base {rep[name]['base']:.4f}  diff {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in fold_diffs)  # 印出基礎集成的分數、差值與各折
           + "  by n " + " ".join(f"{m}: {val:+.4f}" for m, val in d["by_n"].items()) + f"  score changed on {changed}/{total} questions -> {'PASS' if all(cond.values()) else 'no'}")  # 再印依局數的差與判定
     return all(cond.values())  # 回傳是否通過
 

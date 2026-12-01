@@ -41,7 +41,7 @@ def count_cols(rep):  # 局長消融要歸零的 token 欄
 def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 把題目打包成集合模型的輸入
     """Questions -> padded game sets over the vectors in `vec` (see the module docstring).
 
-    Returns tokens float32 [Q, max_games, D + 1] (the game's `rep` vector, D = 300 staged or 75
+    Returns tokens float32 [Q, max_games, vector_dim + 1] (the game's `rep` vector, vector_dim = 300 staged or 75
     whole, then log1p(n_moves_g); padding rows are 0), mask bool [Q, max_games] (True = a game),
     qglob float32 [Q, 6] aligned with QGLOB_NAMES (log m, log n and log1p of each stage's total
     target moves, always from the staged n_eff), y int64 [Q] (-1 without a rank), idx (per question
@@ -51,9 +51,9 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
     if rep not in REPS:  # 不認得的表示
         raise ValueError(f"rep must be one of {list(REPS)}, got {rep!r}")  # 拒絕
     feats = vec[rep]  # 每局的向量
-    D = len(vec_names(REPS[rep]))  # 向量維度
-    if feats.shape[1] != D:  # 向量檔與欄名定義不一致
-        raise ValueError(f"vec[{rep!r}] has {feats.shape[1]} columns, expected {D}")  # 拒絕
+    vector_dim = len(vec_names(REPS[rep]))  # 向量維度
+    if feats.shape[1] != vector_dim:  # 向量檔與欄名定義不一致
+        raise ValueError(f"vec[{rep!r}] has {feats.shape[1]} columns, expected {vector_dim}")  # 拒絕
     keys = vec["game_key"].tolist()  # 向量檔中各局的鍵
     row = {k: i for i, k in enumerate(keys)}  # 棋局鍵轉列號
     if len(row) != len(keys):  # 有重複的鍵
@@ -71,13 +71,13 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
         raise ValueError("n_games column differs from the number of game_keys")  # 拒絕
 
     n_moves, seg = vec["n_moves"], vec["staged"][:, SEG_N_EFF].astype(np.float64)  # 每局目標手數與各段手數
-    tokens = np.zeros((len(idx), max_games, D + 1), dtype=np.float32)  # 補齊到 max_games 的 token
+    tokens = np.zeros((len(idx), max_games, vector_dim + 1), dtype=np.float32)  # 補齊到 max_games 的 token
     mask = np.zeros((len(idx), max_games), dtype=bool)  # 哪些位置是真的棋局
     qglob = np.zeros((len(idx), len(QGLOB_NAMES)))  # 題目層全域輸入
     for q, ix in enumerate(idx):  # 逐題填入
         m = len(ix)  # 該題局數
-        tokens[q, :m, :D] = feats[ix]  # 前 D 欄放每局向量
-        tokens[q, :m, D] = np.log1p(n_moves[ix])  # 最後一欄放 log1p(手數)
+        tokens[q, :m, :vector_dim] = feats[ix]  # 前 vector_dim 欄放每局向量
+        tokens[q, :m, vector_dim] = np.log1p(n_moves[ix])  # 最後一欄放 log1p(手數)
         mask[q, :m] = True  # 標記有效的局
         qglob[q] = [np.log(m), np.log(max(n_moves[ix].sum(), 1)), *np.log1p(seg[ix].sum(axis=0))]  # log m、log n 與各段總手數的 log1p
     if not counts:  # 局長消融

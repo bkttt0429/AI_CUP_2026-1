@@ -31,33 +31,33 @@ def auc(pos, neg):  # 兩組分數的 AUC
     return float((pos > neg).mean() + 0.5 * (pos == neg).mean())  # 平手算一半
 
 
-def fit_thresholds(s, y, n_classes=10, weights=None):  # 以動態規劃擬合單調門檻
+def fit_thresholds(s, true_classes, n_classes=10, weights=None):  # 以動態規劃擬合單調門檻
     """Monotone cut points on statistic s maximising the (weighted) mean official score (exact DP).
 
     Equal s values always land in the same class. Returns cuts [n_classes - 1] with
     class = number of cuts strictly below s (see apply_thresholds); unused classes get
     collapsed cuts (+inf above the highest used class, -inf below the lowest).
     """
-    s, y = np.asarray(s, dtype=float), np.asarray(y, dtype=int)  # 統計量與真實類別
-    w = np.ones(len(y)) if weights is None else np.asarray(weights, dtype=float)  # 未給權重時每題權重為 1
+    s, true_classes = np.asarray(s, dtype=float), np.asarray(true_classes, dtype=int)  # 統計量與真實類別
+    w = np.ones(len(true_classes)) if weights is None else np.asarray(weights, dtype=float)  # 未給權重時每題權重為 1
     values, inverse = np.unique(s, return_inverse=True)  # 不重複的 s 值與每題對應的位置
     gain = np.zeros((len(values), n_classes))  # 每個 s 值判成每一類時的總得分
-    for c in range(n_classes):  # 逐類計算
-        gain[:, c] = np.bincount(inverse, weights=[score(c, t) * wi for t, wi in zip(y, w)], minlength=len(values))  # 同一 s 值之題目的加權得分加總
-    best = np.empty_like(gain)  # best[b, c]：第 b 個值判成 c 時，前 b + 1 個值的最佳總分
+    for class_idx in range(n_classes):  # 逐類計算
+        gain[:, class_idx] = np.bincount(inverse, weights=[score(class_idx, t) * wi for t, wi in zip(true_classes, w)], minlength=len(values))  # 同一 s 值之題目的加權得分加總
+    best = np.empty_like(gain)  # best[value_idx, class_idx]：第 value_idx 個值判成 class_idx 時，前 value_idx + 1 個值的最佳總分
     back = np.zeros(gain.shape, dtype=int)  # 回溯用：前一個值的類別
     best[0] = gain[0]  # 第一個值可判成任一類
-    for b in range(1, len(values)):  # 依 s 由小到大推進
-        run_arg = 0  # 前一個值在類別 <= c 中的最佳類別
-        for c in range(n_classes):  # 逐類更新
-            if best[b - 1, c] > best[b - 1, run_arg]:  # 類別 c 更好
-                run_arg = c  # 更新最佳類別
-            back[b, c] = run_arg  # 記下回溯來源
-            best[b, c] = best[b - 1, run_arg] + gain[b, c]  # 類別不遞減限制下的最佳總分
+    for value_idx in range(1, len(values)):  # 依 s 由小到大推進
+        run_arg = 0  # 前一個值在類別 <= class_idx 中的最佳類別
+        for class_idx in range(n_classes):  # 逐類更新
+            if best[value_idx - 1, class_idx] > best[value_idx - 1, run_arg]:  # 類別 class_idx 更好
+                run_arg = class_idx  # 更新最佳類別
+            back[value_idx, class_idx] = run_arg  # 記下回溯來源
+            best[value_idx, class_idx] = best[value_idx - 1, run_arg] + gain[value_idx, class_idx]  # 類別不遞減限制下的最佳總分
     cls = np.empty(len(values), dtype=int)  # 每個 s 值的類別
     cls[-1] = int(np.argmax(best[-1]))  # 最後一個值取最佳類別
-    for b in range(len(values) - 1, 0, -1):  # 由後往前回溯
-        cls[b - 1] = back[b, cls[b]]  # 前一個值的類別
+    for value_idx in range(len(values) - 1, 0, -1):  # 由後往前回溯
+        cls[value_idx - 1] = back[value_idx, cls[value_idx]]  # 前一個值的類別
     cuts = np.empty(n_classes - 1)  # 切點
     for j in range(1, n_classes):  # 第 j 個切點分開類別 < j 與 >= j
         below, above = values[cls < j], values[cls >= j]  # 切點兩側的 s 值

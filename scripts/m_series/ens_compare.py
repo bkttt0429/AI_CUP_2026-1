@@ -45,44 +45,44 @@ def main():  # 命令列進入點
     ap.add_argument("--out", required=True)  # 報告 JSON 的輸出路徑
     ap.add_argument("--n-boot", type=int, default=5000)  # 玩家 bootstrap 的次數
     ap.add_argument("--folds", type=int, nargs="+", default=list(FOLDS), help="validation folds (default 1 2 3 4)")  # 使用的驗證折
-    a = ap.parse_args()  # 解析參數
-    new_seeds = a.new_seeds or a.seeds  # 未指定時新臂沿用舊臂的種子
-    sizes = tuple(a.sizes) if a.sizes else SIZES  # 參與評估的題目局數（預設 5、10、20）
-    k, kn = len(a.seeds), len(new_seeds)  # 舊臂與新臂各自的種子數
-    sets = {f"{kn * len(a.new)}_new": [(arm, s) for arm in a.new for s in new_seeds], f"{k * len(a.old)}_old": [(arm, s) for arm in a.old for s in a.seeds]}  # 新、舊兩個合併集成的成員清單
-    pairs = [(f"{kn * len(a.new)}_new", f"{k * len(a.old)}_old")]  # 一定檢定的一對：新集成對舊集成
-    if len(a.old) == len(a.new) and new_seeds == a.seeds:  # 臂數與種子相同時才逐臂比較
-        for n_arm, o_arm in zip(a.new, a.old):  # 依清單位置配對新舊臂
-            sets[f"{k}_{n_arm}"], sets[f"{k}_{o_arm}"] = [(n_arm, s) for s in a.seeds], [(o_arm, s) for s in a.seeds]  # 單臂集成的成員
+    args = ap.parse_args()  # 解析參數
+    new_seeds = args.new_seeds or args.seeds  # 未指定時新臂沿用舊臂的種子
+    sizes = tuple(args.sizes) if args.sizes else SIZES  # 參與評估的題目局數（預設 5、10、20）
+    k, kn = len(args.seeds), len(new_seeds)  # 舊臂與新臂各自的種子數
+    sets = {f"{kn * len(args.new)}_new": [(arm, s) for arm in args.new for s in new_seeds], f"{k * len(args.old)}_old": [(arm, s) for arm in args.old for s in args.seeds]}  # 新、舊兩個合併集成的成員清單
+    pairs = [(f"{kn * len(args.new)}_new", f"{k * len(args.old)}_old")]  # 一定檢定的一對：新集成對舊集成
+    if len(args.old) == len(args.new) and new_seeds == args.seeds:  # 臂數與種子相同時才逐臂比較
+        for n_arm, o_arm in zip(args.new, args.old):  # 依清單位置配對新舊臂
+            sets[f"{k}_{n_arm}"], sets[f"{k}_{o_arm}"] = [(n_arm, s) for s in args.seeds], [(o_arm, s) for s in args.seeds]  # 單臂集成的成員
             pairs.append((f"{k}_{n_arm}", f"{k}_{o_arm}"))  # 加入單臂對單臂的比較
-    S, per_fold, ys, ns, pids = {x: [] for x in sets}, {x: [] for x in sets}, [], [], []  # 收集逐題分數、各折分數與題目資訊
-    for v in a.folds:  # 逐一處理驗證折
-        y, n, pid, q = load_fold(v)  # 該折的標籤、每題局數、玩家 id 與題目表
-        ys.append(y)  # 收集本折的標籤，留待跨折合併
-        ns.append(n)  # 收集本折每題的局數，留待跨折合併
+    question_scores, per_fold, labels_by_fold, n_games_by_fold, pids = {x: [] for x in sets}, {x: [] for x in sets}, [], [], []  # 收集逐題分數、各折分數與題目資訊
+    for v in args.folds:  # 逐一處理驗證折
+        labels, n_games, pid, q = load_fold(v)  # 該折的標籤、每題局數、玩家 id 與題目表
+        labels_by_fold.append(labels)  # 收集本折的標籤，留待跨折合併
+        n_games_by_fold.append(n_games)  # 收集本折每題的局數，留待跨折合併
         pids.append(pid)  # 收集本折每題的玩家 id，留待跨折合併後做成對檢定
-        for x, members in sets.items():  # 每個集成各評一次
-            s = ensemble_scores(v, members, y, q, sizes)  # 該集成在此折的逐題分數
-            S[x].append(s)  # 保存逐題分數供成對檢定
-            per_fold[x].append(balanced_mean_over_n(s, y, n, sizes=sizes))  # 該折分數：各局數內類別平衡，再對局數平均
-    y, n, pid = np.concatenate(ys), np.concatenate(ns), np.concatenate(pids)  # 合併各折的題目資訊
-    rep = {"old": a.old, "new": a.new, "seeds": a.seeds, "new_seeds": new_seeds, "sizes": list(sizes), "ensembles": {}, "pairs": {}}  # 報告的基本設定
-    for x in sets:  # 彙整每個集成的分數
-        s = np.concatenate(S[x])  # 跨折的逐題分數
-        rep["ensembles"][x] = {"members": sets[x], "score": float(np.mean(per_fold[x])), "per_fold": per_fold[x],  # 成員、各折平均與各折分數
-                               "by_n": {str(m): balanced_mean_over_n(s, y, n, sizes=(m,)) for m in sizes}}  # 各局數的類別平衡分數
-        print(f"{x:16s} {rep['ensembles'][x]['score']:.4f}  folds {[round(e, 4) for e in per_fold[x]]}  by n " + " ".join(f"{m}: {rep['ensembles'][x]['by_n'][str(m)]:.4f}" for m in sizes))  # 印出集成分數摘要
-    for x, z in pairs:  # 逐一檢定每一對
-        d = paired_diff(np.concatenate(S[x]), np.concatenate(S[z]), y, pid, n, sizes=sizes, n=a.n_boot)  # 成對差與玩家 bootstrap 信賴區間
-        pf = [p - q for p, q in zip(per_fold[x], per_fold[z])]  # 各折的分數差
-        cond = {"1": bool(d["ci95"][0] > 0), "3": bool(sum(e > 0 for e in pf) >= max(1, len(a.folds) - 1)), "4": bool(d["diff"] >= 0.005)}  # 採用條件 (1)(3)(4)
-        rep["pairs"][f"{x} vs {z}"] = {**d, "per_fold_diff": pf, "conditions": cond, "pass": all(cond.values())}  # 記錄比較結果與是否通過
-        print(f"{x} vs {z}: {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 印出差值、區間與各折差
+        for ensemble, members in sets.items():  # 每個集成各評一次
+            s = ensemble_scores(v, members, labels, q, sizes)  # 該集成在此折的逐題分數
+            question_scores[ensemble].append(s)  # 保存逐題分數供成對檢定
+            per_fold[ensemble].append(balanced_mean_over_n(s, labels, n_games, sizes=sizes))  # 該折分數：各局數內類別平衡，再對局數平均
+    labels, n_games, pid = np.concatenate(labels_by_fold), np.concatenate(n_games_by_fold), np.concatenate(pids)  # 合併各折的題目資訊
+    rep = {"old": args.old, "new": args.new, "seeds": args.seeds, "new_seeds": new_seeds, "sizes": list(sizes), "ensembles": {}, "pairs": {}}  # 報告的基本設定
+    for ensemble in sets:  # 彙整每個集成的分數
+        s = np.concatenate(question_scores[ensemble])  # 跨折的逐題分數
+        rep["ensembles"][ensemble] = {"members": sets[ensemble], "score": float(np.mean(per_fold[ensemble])), "per_fold": per_fold[ensemble],  # 成員、各折平均與各折分數
+                               "by_n": {str(m): balanced_mean_over_n(s, labels, n_games, sizes=(m,)) for m in sizes}}  # 各局數的類別平衡分數
+        print(f"{ensemble:16s} {rep['ensembles'][ensemble]['score']:.4f}  folds {[round(e, 4) for e in per_fold[ensemble]]}  by n " + " ".join(f"{m}: {rep['ensembles'][ensemble]['by_n'][str(m)]:.4f}" for m in sizes))  # 印出集成分數摘要
+    for ensemble, z in pairs:  # 逐一檢定每一對
+        d = paired_diff(np.concatenate(question_scores[ensemble]), np.concatenate(question_scores[z]), labels, pid, n_games, sizes=sizes, n=args.n_boot)  # 成對差與玩家 bootstrap 信賴區間
+        pf = [p - q for p, q in zip(per_fold[ensemble], per_fold[z])]  # 各折的分數差
+        cond = {"1": bool(d["ci95"][0] > 0), "3": bool(sum(e > 0 for e in pf) >= max(1, len(args.folds) - 1)), "4": bool(d["diff"] >= 0.005)}  # 採用條件 (1)(3)(4)
+        rep["pairs"][f"{ensemble} vs {z}"] = {**d, "per_fold_diff": pf, "conditions": cond, "pass": all(cond.values())}  # 記錄比較結果與是否通過
+        print(f"{ensemble} vs {z}: {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 印出差值、區間與各折差
               + "  by n " + " ".join(f"{m}: {val:+.4f}" for m, val in d["by_n"].items()) + f"  -> {'PASS' if all(cond.values()) else 'no'}")  # 接著印各局數的差與判定
     if sizes != SIZES:  # 只評部分局數時
         print(f"evaluated on questions of {sizes} games only")  # 提醒評估範圍
-    Path(a.out).write_text(json.dumps(rep, indent=1, default=float))  # 寫出報告 JSON
-    print("written", a.out)  # 回報輸出位置
+    Path(args.out).write_text(json.dumps(rep, indent=1, default=float))  # 寫出報告 JSON
+    print("written", args.out)  # 回報輸出位置
 
 
 if __name__ == "__main__":  # 直接執行時

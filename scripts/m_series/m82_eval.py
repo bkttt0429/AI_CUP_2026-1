@@ -20,17 +20,17 @@ OUT = ROOT / "results/m82"  # M82 的輸出資料夾
 FUS = ("5", "6", "5e", "7")  # 四種融合的名稱
 meta = np.load(OUT / "meta.npz")  # 讀入分片 0 寫出的 meta 檔
 players, plab = meta["players"], meta["plab"]  # 候選人與其等級標籤
-Q, H, T = int(meta["Q"]), int(meta["H"]), int(meta["T"])  # 驗證、留出、測試三類查詢數
+N_VAL, H, T = int(meta["Q"]), int(meta["H"]), int(meta["T"])  # 驗證、留出、測試三類查詢數
 parts = [np.load(p) for p in sorted(OUT.glob("part*of*.npz"))]  # 讀入全部分片
 idx = np.concatenate([p["idx"] for p in parts])  # 各分片的查詢索引接在一起
 order = np.argsort(idx)  # 依查詢索引排序的順序
-assert len(idx) == 2 * Q + 2 * T and np.array_equal(idx[order], np.concatenate([np.arange(2 * Q), np.arange(2 * Q + H, 2 * Q + H + 2 * T)])), "shards do not cover the queries"  # 分片必須剛好涵蓋全部驗證與測試查詢
+assert len(idx) == 2 * N_VAL + 2 * T and np.array_equal(idx[order], np.concatenate([np.arange(2 * N_VAL), np.arange(2 * N_VAL + H, 2 * N_VAL + H + 2 * T)])), "shards do not cover the queries"  # 分片必須剛好涵蓋全部驗證與測試查詢
 col = {k: np.concatenate([p[k] for p in parts])[order] for k in parts[0].files if k != "idx"}  # 合併各欄位（b5、m5 等）
-o, t_, to, tt = slice(0, Q), slice(Q, 2 * Q), slice(2 * Q, 2 * Q + T), slice(2 * Q + T, 2 * Q + 2 * T)  # 驗證對手側、驗證本人側、測試對手側、測試本人側的範圍
+o, t_, to, tt = slice(0, N_VAL), slice(N_VAL, 2 * N_VAL), slice(2 * N_VAL, 2 * N_VAL + T), slice(2 * N_VAL + T, 2 * N_VAL + 2 * T)  # 驗證對手側、驗證本人側、測試對手側、測試本人側的範圍
 d73 = dict(np.load(ROOT / "results/r_variants/m73_val.npz"))  # 讀入 M73 的驗證查詢表
 t73 = dict(np.load(ROOT / "results/r_variants/m73_test.npz"))  # 讀入 M73 的測試查詢表
 base = {k: d73[k] for k in ("key", "pid", "fold", "y", "hd", "target_black")}  # 沿用 M73 驗證查詢表的基本欄位
-assert len(base["key"]) == Q and len(t73["qid"]) == T  # 查詢數必須與 M73 相同
+assert len(base["key"]) == N_VAL and len(t73["qid"]) == T  # 查詢數必須與 M73 相同
 val, tst = dict(base), dict(qid=t73["qid"], hd=t73["hd"], target_black=t73["target_black"])  # 驗證與測試輸出的基本欄位
 for f in FUS:  # 逐一融合
     b, m = col[f"b{f}"], col[f"m{f}"]  # top-1 候選人與 margin
@@ -47,8 +47,8 @@ for name, w in r["weights"].items():  # 逐一融合
     print(f"weights ({name}): " + " ".join(f"{k} {v:.2f}" for k, v in w.items()))  # 印出融合權重
 print("held-out own games, top-1 / top-5 / top-20: " + "; ".join(f"{k} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k, v in r["heldout_accuracy"].items()))  # 印出各成分與融合的認人準度
 print(f"same top candidate as M73's five-component run (different held-out games): validation opponent side {float((val['f5_opp_best'] == d73['f_opp_best']).mean()):.3f}")  # 驗證對手側與 M73 五成分 top-1 候選人的一致率（兩者的留出局不同，只看相近程度）
-Z = {f: {**base, "opp_lab": val[f"f{f}_opp_lab"], "opp_m": val[f"f{f}_opp_m"], "imp_m": val[f"f{f}_imp_m"], "imp_lab": val[f"f{f}_imp_lab"]} for f in FUS}  # 每種融合的錨點查詢表
-for name, z in Z.items():  # 逐一融合報告帶的統計
+ANCHOR_TABLES = {f: {**base, "opp_lab": val[f"f{f}_opp_lab"], "opp_m": val[f"f{f}_opp_m"], "imp_m": val[f"f{f}_imp_m"], "imp_lab": val[f"f{f}_imp_lab"]} for f in FUS}  # 每種融合的錨點查詢表
+for name, z in ANCHOR_TABLES.items():  # 逐一融合報告帶的統計
     edges, cal, band, g = s2.fit(z, np.ones(len(z["y"]), bool))  # 以全部查詢校準，得到帶的邊界、校準結果、帶與分組
     s = g == 0  # HD0 組的查詢
     ib = np.where(z["target_black"], np.searchsorted(edges[True], z["imp_m"]), np.searchsorted(edges[False], z["imp_m"]))  # 冒充者查詢的帶
@@ -62,18 +62,18 @@ for name, z in Z.items():  # 逐一融合報告帶的統計
 def scores_for(z, seeds):  # 一種錨點來源在各折的逐題得分
     out = []  # 每折一筆
     for v in FOLDS:  # 逐一驗證折
-        y, n, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
-        P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+        truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
+        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
         te, logE, _ = s2.evidence_per_query(z, v)  # 交叉擬合的查詢證據：本折查詢與其對數證據
         key_row = {k: i for i, k in enumerate(z["key"][te])}  # 棋局鍵對應查詢列
-        L = np.zeros_like(P)  # 每題的對數證據，先填 0
-        for i, gk in enumerate(q["game_keys"]):  # 逐題
+        L = np.zeros_like(base_proba)  # 每題的對數證據，先填 0
+        for i, gk in enumerate(questions["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
             if rows:  # 有錨點證據
                 L[i] = logE[rows].sum(axis=0)  # 各局證據相乘（對數相加）
-        Pf = P * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減最大值避免溢位）
+        Pf = base_proba * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減最大值避免溢位）
         Pf /= Pf.sum(axis=1, keepdims=True)  # 正規化成機率
-        out.append((evaluate(Pf, y, q, sizes=SIZES)[1], evaluate(P, y, q, sizes=SIZES)[1], y, n, pid))  # 加證據與不加的得分、真值、局數、玩家
+        out.append((evaluate(Pf, truth, questions, sizes=SIZES)[1], evaluate(base_proba, truth, questions, sizes=SIZES)[1], truth, n_games, pid))  # 加證據與不加的得分、真值、局數、玩家
     return out  # 回傳四折結果
 
 
@@ -93,7 +93,7 @@ ok, sane = [], []  # 兩組種子的判定與合理性檢查結果
 print(f"M81 adopted the six-component identifier: {'yes' if six else 'no'} -> primary = {prim[0]} vs {prim[1]}")  # 印出主比較
 for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
     print(f"seeds {seeds}:")  # 印出這組種子
-    S = {f: scores_for(Z[f], seeds) for f in FUS}  # 四種融合的逐題得分
+    S = {f: scores_for(ANCHOR_TABLES[f], seeds) for f in FUS}  # 四種融合的逐題得分
     res = {f"{f}_vs_base": compare(S[f], None, f"{f} anchors vs base") for f in FUS}  # 各融合對基礎集成
     res["5e_vs_5"] = compare(S["5e"], S["5"], "five + matcher vs five" + (" (PRIMARY)" if not six else ""))  # 加配對器的比較：五成分加配對器對五成分
     res["7_vs_6"] = compare(S["7"], S["6"], "seven vs six" + (" (PRIMARY)" if six else ""))  # 七成分對六成分的比較

@@ -61,35 +61,35 @@ def vec_names(segments=SEGMENTS):  # 向量各欄的名稱
 
 def _part_vectors(games, moves, label):  # 一個分段的向量（先做一致性檢查）
     """Vectors of one finished part after checking its per-move scores against the CSV."""
-    n = len(games)  # 局數
-    logp, row, t = moves["logp"], moves["game_row"].astype(np.int64), moves["t"]  # 逐手分數、所屬的局與手數索引
+    n_games = len(games)  # 局數
+    logp, row, move_idx = moves["logp"], moves["game_row"].astype(np.int64), moves["t"]  # 逐手分數、所屬的局與手數索引
     if not np.isfinite(logp).all():  # 有非有限值
         raise ValueError(f"{label}: non-finite log p in the per-move scores")  # 拒絕
-    if len(row) and (row.min() < 0 or row.max() >= n):  # 局列號超出 CSV 的範圍
-        raise ValueError(f"{label}: game_row outside the {n} games of the CSV")  # 拒絕
-    ll = logp.astype(np.float64)  # 以 float64 計算
-    count = np.bincount(row, minlength=n)  # 每局實際評分的手數
+    if len(row) and (row.min() < 0 or row.max() >= n_games):  # 局列號超出 CSV 的範圍
+        raise ValueError(f"{label}: game_row outside the {n_games} games of the CSV")  # 拒絕
+    move_loglik = logp.astype(np.float64)  # 以 float64 計算
+    count = np.bincount(row, minlength=n_games)  # 每局實際評分的手數
     if not np.array_equal(count, games["n_moves"].to_numpy()):  # 須與 CSV 的 n_moves 相同
         bad = int(np.flatnonzero(count != games["n_moves"].to_numpy())[0])  # 第一個不符的局
         raise ValueError(f"{label}: game {games['game_key'][bad]} has {count[bad]} scored moves, "  # 拒絕並指出是哪一局
                          f"n_moves says {games['n_moves'][bad]}")  # 錯誤訊息的後半
     csv_sums = games[SUM_COLS].to_numpy(dtype=float)  # CSV 記錄的各剖面總和
-    sums = np.zeros((n, len(PROFILES)))  # 由逐手分數重算的總和
-    np.add.at(sums, row, ll)  # 依局累加
+    sums = np.zeros((n_games, len(PROFILES)))  # 由逐手分數重算的總和
+    np.add.at(sums, row, move_loglik)  # 依局累加
     off = ~(np.abs(sums - csv_sums) <= CSV_TOL)  # 差超過容許值者（也會抓到 CSV 中的 NaN）
     if off.any():  # 有不一致
-        g, p = (int(i[0]) for i in np.nonzero(off))  # 第一個不一致的局與剖面
+        game_idx, p = (int(i[0]) for i in np.nonzero(off))  # 第一個不一致的局與剖面
         raise ValueError(f"{label}: {int(off.any(axis=1).sum())} games differ from the CSV sums, e.g. game "  # 拒絕並報告局數
-                         f"{games['game_key'][g]} {SUM_COLS[p]}: per-move sum {sums[g, p]:.4f} vs CSV {csv_sums[g, p]:.4f}")  # 舉出一個例子
+                         f"{games['game_key'][game_idx]} {SUM_COLS[p]}: per-move sum {sums[game_idx, p]:.4f} vs CSV {csv_sums[game_idx, p]:.4f}")  # 舉出一個例子
     order = np.argsort(row, kind="stable")  # 依局排序，同一局內維持原本的順序
-    ll, t = ll[order], t[order]  # 重排逐手資料
-    bounds = np.searchsorted(row[order], np.arange(n + 1))  # 每局在排序後的起訖位置
-    staged = np.zeros((n, SEG_DIM * len(SEGMENTS)), dtype=np.float32)  # 分段向量 [n, 300]
-    whole = np.zeros((n, SEG_DIM * len(WHOLE)), dtype=np.float32)  # 整局向量 [n, 75]
-    for g in range(n):  # 逐局計算
-        sl = slice(bounds[g], bounds[g + 1])  # 這一局的手
-        staged[g] = game_vector(ll[sl], t[sl], SEGMENTS)  # 四個階段的向量
-        whole[g] = game_vector(ll[sl], t[sl], WHOLE)  # 整局的向量
+    move_loglik, move_idx = move_loglik[order], move_idx[order]  # 重排逐手資料
+    bounds = np.searchsorted(row[order], np.arange(n_games + 1))  # 每局在排序後的起訖位置
+    staged = np.zeros((n_games, SEG_DIM * len(SEGMENTS)), dtype=np.float32)  # 分段向量 [n_games, 300]
+    whole = np.zeros((n_games, SEG_DIM * len(WHOLE)), dtype=np.float32)  # 整局向量 [n_games, 75]
+    for game_idx in range(n_games):  # 逐局計算
+        sl = slice(bounds[game_idx], bounds[game_idx + 1])  # 這一局的手
+        staged[game_idx] = game_vector(move_loglik[sl], move_idx[sl], SEGMENTS)  # 四個階段的向量
+        whole[game_idx] = game_vector(move_loglik[sl], move_idx[sl], WHOLE)  # 整局的向量
     return staged, whole, csv_sums  # 回傳兩種向量與 CSV 總和
 
 

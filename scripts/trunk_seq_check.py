@@ -162,12 +162,12 @@ AI_DIRS = {"base": ROOT / "results/ai_state/base", 40: ROOT / "results/ai_state/
 D_TOKEN = 64 + 64 + N_SCORES + N_AI + 4  # 每手 token 寬度：主幹 g、l、分數欄、狀態欄，再加 is_target、mover、t / T、pass
 
 
-def ai_columns(ai, mover, game_row):  # 強網狀態檔轉成 8 個 token 欄
+def ai_columns(ai_state, mover, game_row):  # 強網狀態檔轉成 8 個 token 欄
     """[plies, 8] from ai_state_extract's [plies, 6] (side to move): win, slog(lead), slog(point loss), win loss, log p played,
     log p played - best, entropy, agreement. The loss of a move = the mover's lead before it minus the mover's lead before the next
     ply of the same game (0 on a game's last ply); slog(x) = sign(x) log1p(|x|)."""
-    ai = ai.astype(np.float32)  # 狀態檔轉成 float32
-    win, lead = ai[:, 4], ai[:, 5]  # 第 4、5 欄是輪到下的一方的勝率與領先
+    ai_state = ai_state.astype(np.float32)  # 狀態檔轉成 float32
+    win, lead = ai_state[:, 4], ai_state[:, 5]  # 第 4、5 欄是輪到下的一方的勝率與領先
     nxt = np.zeros(len(win), bool)  # 「下一手同一局」的旗標，先全設為否
     nxt[:-1] = game_row[1:] == game_row[:-1]  # 下一手是否屬於同一局，最後一列維持否
     same = np.zeros(len(win), bool)  # 「下一手同一方」的旗標，先全設為否
@@ -176,7 +176,7 @@ def ai_columns(ai, mover, game_row):  # 強網狀態檔轉成 8 個 token 欄
     pl = np.where(nxt, lead - np.where(same, lead_n, -lead_n), 0.0)  # 換成落子方視角後的目數損失，每局最後一手為 0
     wl = np.where(nxt, win - np.where(same, win_n, 1.0 - win_n), 0.0)  # 換成落子方視角後的勝率損失，每局最後一手為 0
     slog = lambda x: np.sign(x) * np.log1p(np.abs(x))  # noqa: E731  帶正負號的對數壓縮
-    return np.stack([win, slog(lead), slog(pl), wl, ai[:, 0], ai[:, 3], ai[:, 2], ai[:, 1]], axis=1)  # 依說明的順序排成 8 欄
+    return np.stack([win, slog(lead), slog(pl), wl, ai_state[:, 0], ai_state[:, 3], ai_state[:, 2], ai_state[:, 1]], axis=1)  # 依說明的順序排成 8 欄
 HIDDEN = {"C": 110, "T": 64, "S": 192}  # 各臂的隱藏寬度；S（section 4M M21，2026-11-05）：對一局各手的 4 層 pre-norm transformer，全注意力
 GAME_DIM, Q_DIM = 64, 32  # 每局向量與每題向量的維度
 ARMS = ("R0", "C", "T", "S")  # 所有的臂（compare 的預設）
@@ -188,77 +188,77 @@ def centred(logp):  # log p 轉成水準加置中值
     return np.hstack([level, logp - level])  # 第一欄為水準，其後為各欄減去水準
 
 
-def build(a):  # build 子命令：寫出每折的逐手分數陣列
+def build(args):  # build 子命令：寫出每折的逐手分數陣列
     """One [plies, 30] fp16 array per fold, in the order of the trunk-vector parts, checked ply by ply."""
-    out = Path(a.cache)  # 分數陣列寫到快取目錄
+    out = Path(args.cache)  # 分數陣列寫到快取目錄
     out.mkdir(parents=True, exist_ok=True)  # 確保目錄存在
-    vec_dir = Path(getattr(a, "vec_dir", VEC))  # 分數陣列依這個主幹向量目錄的分段檔順序排列
-    extra = extra_level(a)  # 額外棋局等級；非 0 時 vec_dir 是額外棋局的向量目錄
-    dirs = L1B_SETS[l1b_set_of(a)]  # 使用的 L1b 組
-    oh = opp_hsl_level(a) > 0  # 是否在對手手填入對手的 Human SL
+    vec_dir = Path(getattr(args, "vec_dir", VEC))  # 分數陣列依這個主幹向量目錄的分段檔順序排列
+    extra = extra_level(args)  # 額外棋局等級；非 0 時 vec_dir 是額外棋局的向量目錄
+    dirs = L1B_SETS[l1b_set_of(args)]  # 使用的 L1b 組
+    with_opp_hsl = opp_hsl_level(args) > 0  # 是否在對手手填入對手的 Human SL
     if extra:  # 只處理「一個」額外向量目錄的分數陣列：等級由目錄名稱決定（trunk_vec_x40 / trunk_vec_x80）
         k = 80 if str(vec_dir).endswith("_x80") else 40  # 由目錄名稱判斷等級
         l1b_dirs, opp_dirs = set_dirs_for(dirs, k)  # 該級的 L1b 本人側與對手側目錄
         hsl_dir = EXTRAS[k]["hsl"]  # 該級的 Human SL 目錄
-        oh_dir = opp_hsl_dir(k) if oh else None  # 該級的對手 HSL 目錄
+        oh_dir = opp_hsl_dir(k) if with_opp_hsl else None  # 該級的對手 HSL 目錄
     else:  # 20 局樣本
         l1b_dirs, opp_dirs, hsl_dir = dirs["l1b"], dirs["opp"], HSL  # 基礎目錄
-        oh_dir = OPP_HSL if oh else None  # 基礎的對手 HSL 目錄
+        oh_dir = OPP_HSL if with_opp_hsl else None  # 基礎的對手 HSL 目錄
     k_ai = (80 if str(vec_dir).endswith("_x80") else 40) if extra else "base"  # 強網狀態檔的目錄鍵
-    for f in (getattr(a, "build_folds", None) or FOLDS):  # 逐折處理（預設第 1-4 折）
-        fold_dir = vec_dir / f"fold{f}"  # 該折的主幹向量目錄
-        tgt, opp, hsl = (_part_moves(ROOT / "results/l1b" / l1b_dirs[f] / f"fold{f}"), _part_moves(ROOT / "results/l1b" / opp_dirs[f] / f"fold{f}"), _part_moves(hsl_dir / f"fold{f}"))  # 本人側 L1b、對手側 L1b、Human SL：{局鍵: (表列, log p, 手數編號)}
-        ohsl = _part_moves(oh_dir / f"fold{f}") if oh else None  # section 4M M14：對手手在 18 個剖面下的分數
+    for fold in (getattr(args, "build_folds", None) or FOLDS):  # 逐折處理（預設第 1-4 折）
+        fold_dir = vec_dir / f"fold{fold}"  # 該折的主幹向量目錄
+        tgt, opp, hsl = (_part_moves(ROOT / "results/l1b" / l1b_dirs[fold] / f"fold{fold}"), _part_moves(ROOT / "results/l1b" / opp_dirs[fold] / f"fold{fold}"), _part_moves(hsl_dir / f"fold{fold}"))  # 本人側 L1b、對手側 L1b、Human SL：{局鍵: (表列, log p, 手數編號)}
+        ohsl = _part_moves(oh_dir / f"fold{fold}") if with_opp_hsl else None  # section 4M M14：對手手在 18 個剖面下的分數
         blocks, bad = [], 0  # 各分段檔的分數區塊與對不上的局數
         for s, k in completed_parts(fold_dir):  # 依主幹向量分段檔的順序
             csv_path, npz_path = part_paths(fold_dir, s, k)  # 這個分段檔的棋局表與向量檔
             games = pd.read_csv(csv_path, usecols=["game_key"])["game_key"].tolist()  # 分段檔內各局的鍵，順序即 game_row
             with np.load(npz_path) as z:  # 開啟向量檔
-                row, t, target = z["game_row"], z["t"], z["target"]  # 每手所屬的局、手數編號、是否為本人手
-            sc = np.zeros((len(t), N_SCORES + N_AI), np.float32)  # 這個分段檔的分數，預設為零
+                row, ply_index, target = z["game_row"], z["t"], z["target"]  # 每手所屬的局、手數編號、是否為本人手
+            scores = np.zeros((len(ply_index), N_SCORES + N_AI), np.float32)  # 這個分段檔的分數，預設為零
             if AI_TAG:  # section 4M M74：強網狀態欄，同一個分段檔、同樣的手順序
                 with np.load(npz_path) as z:  # 再開啟一次向量檔，取落子方欄
                     mover_ = z["mover"]  # 每手的落子方
-                ai = np.load(AI_DIRS[k_ai] / f"fold{f}" / f"ai_s{s}_p{k:03d}.npy")  # 對應這個分段檔的狀態檔
-                if len(ai) != len(t):  # 手數必須相同
-                    raise ValueError(f"{npz_path}: {len(t)} plies, the state file holds {len(ai)}")  # 對不上就停止
-                sc[:, N_SCORES:] = ai_columns(ai, mover_, row)  # 填入 8 個狀態欄
+                ai = np.load(AI_DIRS[k_ai] / f"fold{fold}" / f"ai_s{s}_p{k:03d}.npy")  # 對應這個分段檔的狀態檔
+                if len(ai) != len(ply_index):  # 手數必須相同
+                    raise ValueError(f"{npz_path}: {len(ply_index)} plies, the state file holds {len(ai)}")  # 對不上就停止
+                scores[:, N_SCORES:] = ai_columns(ai, mover_, row)  # 填入 8 個狀態欄
             for g, key in enumerate(games):  # 逐局核對並填入分數
                 idx = np.flatnonzero(row == g)  # 這一局在分段檔內的位置
-                plies_t, plies_o = t[idx][target[idx]], t[idx][~target[idx]]  # 本人手與對手手的手數編號
+                plies_t, plies_o = ply_index[idx][target[idx]], ply_index[idx][~target[idx]]  # 本人手與對手手的手數編號
                 if (not (np.array_equal(plies_t, tgt[key][2]) and np.array_equal(plies_o, opp[key][2]) and np.array_equal(plies_t, hsl[key][2]))  # 三份評分的手數編號都要與向量檔一致
-                        or (oh and not (key in ohsl and np.array_equal(plies_o, ohsl[key][2])))):  # 用對手 HSL 時，這一局也要有對手評分且手數一致
+                        or (with_opp_hsl and not (key in ohsl and np.array_equal(plies_o, ohsl[key][2])))):  # 用對手 HSL 時，這一局也要有對手評分且手數一致
                     bad += 1  # 記一局對不上
                     continue  # 跳過，最後整折報錯
-                sc[idx[target[idx]], :11] = centred(tgt[key][1])  # 本人手：本人側 L1b 的水準＋10 個置中值
-                sc[idx[~target[idx]], :11] = centred(opp[key][1])  # 對手手：對手側 L1b 的分數
-                sc[idx[target[idx]], 11:N_SCORES] = centred(hsl[key][1])  # 本人手：Human SL 的水準＋18 個置中值
-                if oh:  # 對手手的 Human SL 區塊（一般的陣列裡為零）
-                    sc[idx[~target[idx]], 11:N_SCORES] = centred(ohsl[key][1])  # 填入對手的 Human SL 分數
-            blocks.append(sc.astype(np.float16))  # 以 fp16 保存
+                scores[idx[target[idx]], :11] = centred(tgt[key][1])  # 本人手：本人側 L1b 的水準＋10 個置中值
+                scores[idx[~target[idx]], :11] = centred(opp[key][1])  # 對手手：對手側 L1b 的分數
+                scores[idx[target[idx]], 11:N_SCORES] = centred(hsl[key][1])  # 本人手：Human SL 的水準＋18 個置中值
+                if with_opp_hsl:  # 對手手的 Human SL 區塊（一般的陣列裡為零）
+                    scores[idx[~target[idx]], 11:N_SCORES] = centred(ohsl[key][1])  # 填入對手的 Human SL 分數
+            blocks.append(scores.astype(np.float16))  # 以 fp16 保存
         if bad:  # 有任何一局對不上
-            raise ValueError(f"fold {f}: {bad} games whose plies do not line up with the stored scores")  # 整折停止，不寫出不完整的陣列
+            raise ValueError(f"fold {fold}: {bad} games whose plies do not line up with the stored scores")  # 整折停止，不寫出不完整的陣列
         arr = np.concatenate(blocks)  # 依分段檔順序接起來
-        path = scores_path(out, f, vec_dir, l1b_set_of(a), oh)  # 依設定決定檔名
+        path = scores_path(out, fold, vec_dir, l1b_set_of(args), with_opp_hsl)  # 依設定決定檔名
         np.save(path, arr)  # 寫出分數陣列
-        print(f"fold {f}: {len(arr)} plies, every game lined up ({path.name})", flush=True)  # 回報手數與檔名
+        print(f"fold {fold}: {len(arr)} plies, every game lined up ({path.name})", flush=True)  # 回報手數與檔名
 
 
 _QUANT8 = {}  # int8 主幹向量的統計快取：{折目錄: (mu, sd)}
 
 
-def part_gl(z, fold_dir):  # 從已開啟的分段檔取出主幹向量 g、l
+def part_gl(part_npz, fold_dir):  # 從已開啟的分段檔取出主幹向量 g、l
     """(g, l) [plies, 64] of an opened trunk-vector part: stored as fp16, or (section 4M M135, trunk_extract.py --quant8) as int8 in
     units of sd / 20 around mu (keys gq, lq; the statistics in <fold dir>/quant8.npz), restored here to fp16."""
-    if "g" in z.files:  # fp16 儲存的分段檔
-        return z["g"], z["l"]  # 直接回傳
+    if "g" in part_npz.files:  # fp16 儲存的分段檔
+        return part_npz["g"], part_npz["l"]  # 直接回傳
     key = str(fold_dir)  # 快取鍵
     if key not in _QUANT8:  # 這個目錄的統計還沒讀過
         st = np.load(Path(fold_dir) / "quant8.npz")  # 讀量化統計
         _QUANT8[key] = (st["mu"].astype(np.float32), st["sd"].astype(np.float32))  # 存進快取
     mu, sd = _QUANT8[key]  # 平均與標準差（前段屬於 g，後段屬於 l）
-    n = z["gq"].shape[1]  # g 的欄數
-    return (z["gq"].astype(np.float32) / 20.0 * sd[:n] + mu[:n]).astype(np.float16), (z["lq"].astype(np.float32) / 20.0 * sd[n:] + mu[n:]).astype(np.float16)  # 以 sd / 20 為單位還原 g 與 l
+    n = part_npz["gq"].shape[1]  # g 的欄數
+    return (part_npz["gq"].astype(np.float32) / 20.0 * sd[:n] + mu[:n]).astype(np.float16), (part_npz["lq"].astype(np.float32) / 20.0 * sd[n:] + mu[n:]).astype(np.float16)  # 以 sd / 20 為單位還原 g 與 l
 
 
 EXT_FOLD = 9  # section 4M M135：外部玩家集合的假折號
@@ -280,42 +280,42 @@ def ext_rank_order(r):  # 外部段位名稱的排序鍵
     return -int(r[:-1]) if r.endswith("k") else int(r[:-1]) - 1  # 級位取負（18k 最小），段位從 0 起算
 
 
-def ext_build(a):  # build --ext：外部集合的分數陣列、索引與棋局表
+def ext_build(args):  # build --ext：外部集合的分數陣列、索引與棋局表
     """`build --ext ROOT`: the external set's [plies, 30] fp16 score array (the -oh layout: L1b level + 10 centred, Human SL level + 18
     centred, on the target's and on the opponent's plies), game after game in sorted key order, with its index (key, start, n,
     and every ply's is-target flag) and the three game tables R reads (games_hsl / l1b / opp.csv). It does not need the trunk
     vectors: a game's plies are the union of its scored target and opponent moves, which must be 0 .. n - 1 exactly, and the
     Human SL and L1b passes must have scored the same moves. ext_tokens checks the trunk parts against the index when it loads."""
-    e = ext_dirs(a.ext)  # 檔案位置
-    tgt, opp, hsl, ohsl = (_part_moves(e[k]) for k in ("l1b", "opp", "hsl", "ohsl"))  # 四份評分的 {局鍵: (表列, log p, 手數編號)}
+    ext_paths = ext_dirs(args.ext)  # 檔案位置
+    tgt, opp, hsl, ohsl = (_part_moves(ext_paths[k]) for k in ("l1b", "opp", "hsl", "ohsl"))  # 四份評分的 {局鍵: (表列, log p, 手數編號)}
     if not (set(tgt) == set(opp) == set(hsl) == set(ohsl)):  # 四份評分必須是同一批棋局
-        raise ValueError(f"external set {a.ext}: the four scored directories hold different games ({len(tgt)} / {len(opp)} / {len(hsl)} / {len(ohsl)})")  # 回報各份的局數
+        raise ValueError(f"external set {args.ext}: the four scored directories hold different games ({len(tgt)} / {len(opp)} / {len(hsl)} / {len(ohsl)})")  # 回報各份的局數
     keys = sorted(hsl)  # 依局鍵排序，決定陣列中的棋局順序
     blocks, flags, lens, bad = [], [], [], []  # 分數區塊、本人手旗標、各局手數、對不上的局
     for key in keys:  # 逐局處理
         tt, to = tgt[key][2].astype(np.int64), opp[key][2].astype(np.int64)  # 本人手與對手手的手數編號
-        n = len(tt) + len(to)  # 這一局的總手數
-        if not (np.array_equal(tt, hsl[key][2]) and np.array_equal(to, ohsl[key][2]) and np.array_equal(np.sort(np.r_[tt, to]), np.arange(n))):  # Human SL 與 L1b 評到同樣的手，且兩側合起來剛好是 0 .. n - 1
+        n_plies = len(tt) + len(to)  # 這一局的總手數
+        if not (np.array_equal(tt, hsl[key][2]) and np.array_equal(to, ohsl[key][2]) and np.array_equal(np.sort(np.r_[tt, to]), np.arange(n_plies))):  # Human SL 與 L1b 評到同樣的手，且兩側合起來剛好是 0 .. n_plies - 1
             bad.append(key)  # 記下這一局
             continue  # 跳過
-        sc = np.zeros((n, N_SCORES), np.float32)  # 這一局的分數
+        sc = np.zeros((n_plies, N_SCORES), np.float32)  # 這一局的分數
         sc[tt, :11], sc[to, :11] = centred(tgt[key][1]), centred(opp[key][1])  # L1b：本人手放本人側、對手手放對手側
         sc[tt, 11:N_SCORES], sc[to, 11:N_SCORES] = centred(hsl[key][1]), centred(ohsl[key][1])  # Human SL：兩側都填（-oh 的配置）
-        fl = np.zeros(n, bool)  # 每手是否為本人手
+        fl = np.zeros(n_plies, bool)  # 每手是否為本人手
         fl[tt] = True  # 標記本人手
         blocks.append(sc.astype(np.float16))  # 收集這一局的分數區塊，轉成 float16
         flags.append(fl)  # 收集這一局的本人手旗標
-        lens.append(n)  # 收集這一局的手數
+        lens.append(n_plies)  # 收集這一局的手數
     if bad:  # 有對不上的局
-        raise ValueError(f"external set {a.ext}: {len(bad)} of {len(keys)} games whose scored moves do not line up, e.g. {bad[:3]}")  # 停止並列出範例
+        raise ValueError(f"external set {args.ext}: {len(bad)} of {len(keys)} games whose scored moves do not line up, e.g. {bad[:3]}")  # 停止並列出範例
     arr, lens = np.concatenate(blocks), np.asarray(lens, dtype=np.int64)  # 整份分數陣列與各局手數
     if not np.isfinite(arr).all():  # 檢查 NaN 與無限大
-        raise ValueError(f"external set {a.ext}: non-finite scores")  # 有就停止
-    np.save(e["scores"], arr)  # 寫出分數陣列
-    np.savez(e["index"], key=np.array(keys), start=np.cumsum(lens) - lens, n=lens, target=np.concatenate(flags))  # 寫出索引：局鍵、起點、手數與每手的本人手旗標
+        raise ValueError(f"external set {args.ext}: non-finite scores")  # 有就停止
+    np.save(ext_paths["scores"], arr)  # 寫出分數陣列
+    np.savez(ext_paths["index"], key=np.array(keys), start=np.cumsum(lens) - lens, n=lens, target=np.concatenate(flags))  # 寫出索引：局鍵、起點、手數與每手的本人手旗標
     for name, src in (("hsl", "hsl"), ("l1b", "l1b"), ("opp", "opp")):  # R 要讀的三張棋局表
-        read_scored_games(e[src]).to_csv(e["games"][name], index=False)  # 合併各評分分段檔的棋局表後寫成 CSV
-    print(f"external set: {len(keys)} games, {len(arr)} plies, every game lined up ({e['scores']}, index and game tables written)", flush=True)  # 回報局數與手數
+        read_scored_games(ext_paths[src]).to_csv(ext_paths["games"][name], index=False)  # 合併各評分分段檔的棋局表後寫成 CSV
+    print(f"external set: {len(keys)} games, {len(arr)} plies, every game lined up ({ext_paths['scores']}, index and game tables written)", flush=True)  # 回報局數與手數
     return 0  # 成功
 
 
@@ -323,16 +323,16 @@ def ext_tokens(root, device, stats, drop=None):  # 載入外部集合的 token
     """Section 4M M135: the external set's tokens (standardised with `stats`, fp16, in device memory) and its game table. The trunk
     parts come in their own order; each game's scores are gathered from the score array through its index, and its ply count and
     is-target flags must agree with the index (ValueError otherwise). Flags as raw_tokens."""
-    e = ext_dirs(root)  # 檔案位置
-    ix = np.load(e["index"])  # ext_build 寫出的索引
-    sc, tflag = np.load(e["scores"]), ix["target"]  # 分數陣列與每手的本人手旗標
+    ext_paths = ext_dirs(root)  # 檔案位置
+    ix = np.load(ext_paths["index"])  # ext_build 寫出的索引
+    scores, tflag = np.load(ext_paths["scores"]), ix["target"]  # 分數陣列與每手的本人手旗標
     where = {k: (int(s), int(n)) for k, s, n in zip(ix["key"].astype(str), ix["start"], ix["n"])}  # 局鍵 -> (起點, 手數)
     out, offsets, start = [], {}, 0  # token 區塊、局表與目前的起點
-    for s, k in completed_parts(e["vec"]):  # 依主幹向量分段檔自己的順序
-        csv_path, npz_path = part_paths(e["vec"], s, k)  # 分段檔的棋局表與向量檔
+    for s, k in completed_parts(ext_paths["vec"]):  # 依主幹向量分段檔自己的順序
+        csv_path, npz_path = part_paths(ext_paths["vec"], s, k)  # 分段檔的棋局表與向量檔
         tab = pd.read_csv(csv_path, usecols=["game_key", "n_plies"], dtype={"game_key": str}, keep_default_na=False)  # 局鍵（保留為字串）與手數
         with np.load(npz_path) as z:  # 開啟向量檔
-            (g, l), pos, mover, target, t = part_gl(z, e["vec"]), z["pos"], z["mover"], z["target"], z["t"]  # 主幹向量、落點、落子方、本人手旗標、手數編號
+            (global_vec, local_vec), pos, mover, target, t = part_gl(z, ext_paths["vec"]), z["pos"], z["mover"], z["target"], z["t"]  # 主幹向量、落點、落子方、本人手旗標、手數編號
         lens = tab["n_plies"].to_numpy()  # 各局手數
         missing = [key for key in tab["game_key"] if key not in where]  # 分數陣列中沒有的局
         if missing:  # 有主幹向量卻沒有分數
@@ -342,12 +342,12 @@ def ext_tokens(root, device, stats, drop=None):  # 載入外部集合的 token
             raise ValueError(f"{npz_path}: the plies of its games do not line up with the external score array")  # 對不上就停止
         T = np.repeat(lens, lens).astype(np.float32)  # 每手所屬局的總手數
         fl = np.stack([target.astype(np.float32), mover.astype(np.float32), t / T, (pos == 361).astype(np.float32)], axis=1)  # 四個旗標：本人手、落子方、t / T、pass（落點 361）
-        out.append(np.hstack([g, l, sc[rows], fl.astype(np.float16)]))  # 這個分段檔的 token
+        out.append(np.hstack([global_vec, local_vec, scores[rows], fl.astype(np.float16)]))  # 這個分段檔的 token
         for key, n in zip(tab["game_key"], lens):  # 記錄每局在 token 陣列中的位置
             offsets[key] = (start, int(n))  # (起點, 手數)
             start += int(n)  # 下一局的起點
     if not out:  # 沒有任何完成的分段檔
-        raise FileNotFoundError(f"no finished trunk-vector parts in {e['vec']}")  # 停止
+        raise FileNotFoundError(f"no finished trunk-vector parts in {ext_paths['vec']}")  # 停止
     return torch.as_tensor(standardise_tokens(np.concatenate(out), stats, drop), device=device), offsets  # 以傳入的統計標準化後放上裝置
 
 
@@ -368,18 +368,18 @@ def ext_questions(root, pool=0, per_unit=32):  # 外部集合的訓練題與 R �
     hd = read_hd_table(e["hd"])  # 外部集合的讓子表
     hd = hd[hd["game_key"].isin(set(hsl["game_key"]))]  # 只留評分過的棋局
     players = hsl.groupby(["rank", "player_id"], sort=True)["game_key"].apply(list).reset_index().rename(columns={"game_key": "game_keys"})  # 每個單位（段位, 帳號）的棋局清單
-    q = sample_questions(players, per_unit, np.random.RandomState(l1b_cv.TRAIN_SEED + 9000 + 1000 * pool), sizes=range(5, 21))  # 與比賽訓練題同法抽題，種子另外錯開
-    X, _, _, _ = hd_check.features(hsl, l1b, opp, hd, q)  # 用同一個函式算 R 特徵
-    ranks = sorted(set(q["rank"]), key=ext_rank_order)  # 出現的段位，最弱的在前
-    y = q["rank"].map({r: i for i, r in enumerate(ranks)}).to_numpy(dtype=np.int64)  # 段位索引作為標籤
+    questions = sample_questions(players, per_unit, np.random.RandomState(l1b_cv.TRAIN_SEED + 9000 + 1000 * pool), sizes=range(5, 21))  # 與比賽訓練題同法抽題，種子另外錯開
+    feature_sets, _, _, _ = hd_check.features(hsl, l1b, opp, hd, questions)  # 用同一個函式算 R 特徵
+    ranks = sorted(set(questions["rank"]), key=ext_rank_order)  # 出現的段位，最弱的在前
+    y = questions["rank"].map({r: i for i, r in enumerate(ranks)}).to_numpy(dtype=np.int64)  # 段位索引作為標籤
     cols = ["player_id", "rank", "n_games", "game_keys"]  # 存進快取的題目欄位
     tmp = root / f"r_ext_p{pool}.tmp{os.getpid()}.npz"  # 先寫暫存檔（帶行程編號，避免同時執行時互相覆蓋）
-    np.savez(tmp, X=X["fused_opp_diff_hd"], y=y)  # 寫入 64 個 R 特徵與標籤
+    np.savez(tmp, X=feature_sets["fused_opp_diff_hd"], y=y)  # 寫入 64 個 R 特徵與標籤
     os.replace(tmp, path)  # 原子替換成正式快取
     tmpj = root / f"r_ext_p{pool}.tmp{os.getpid()}.json"  # 題目表的暫存檔
-    tmpj.write_text(json.dumps({"questions": q[cols].to_dict("list"), "ranks": ranks}))  # 寫入題目表與段位名稱
+    tmpj.write_text(json.dumps({"questions": questions[cols].to_dict("list"), "ranks": ranks}))  # 寫入題目表與段位名稱
     os.replace(tmpj, meta_path)  # 原子替換
-    return X["fused_opp_diff_hd"], y, q[cols], ranks  # 回傳特徵、標籤、題目表與段位名稱
+    return feature_sets["fused_opp_diff_hd"], y, questions[cols], ranks  # 回傳特徵、標籤、題目表與段位名稱
 
 
 def raw_tokens(parts):  # 讀出未標準化的 token 與局表
@@ -388,8 +388,8 @@ def raw_tokens(parts):  # 讀出未標準化的 token 與局表
     score array in the ply order of completed_parts(vec_dir) (what build and scripts/trunk_predict.py write)."""
     out, offsets, start = [], {}, 0  # token 區塊、局表與目前的起點
     for fold_dir, sc_path in parts:  # 逐一處理（向量目錄, 分數陣列）
-        sc = np.load(sc_path, mmap_mode="r")  # 以記憶體映射讀分數陣列，不整份載入
-        o = 0  # 分數陣列中目前的位置
+        scores = np.load(sc_path, mmap_mode="r")  # 以記憶體映射讀分數陣列，不整份載入
+        score_offset = 0  # 分數陣列中目前的位置
         for s, k in completed_parts(fold_dir):  # 依分段檔的順序
             csv_path, npz_path = part_paths(fold_dir, s, k)  # 分段檔的棋局表與向量檔
             tab = pd.read_csv(csv_path, usecols=["game_key", "n_plies"], dtype={"game_key": str}, keep_default_na=False)  # 局鍵（保留為字串）與手數
@@ -398,13 +398,13 @@ def raw_tokens(parts):  # 讀出未標準化的 token 與局表
             lens = tab["n_plies"].to_numpy()  # 各局手數
             T = np.repeat(lens, lens).astype(np.float32)  # 每手所屬局的總手數
             flags = np.stack([target.astype(np.float32), mover.astype(np.float32), t / T, (pos == 361).astype(np.float32)], axis=1)  # 四個旗標：本人手、落子方、t / T、pass（落點 361）
-            out.append(np.hstack([g, l, np.asarray(sc[o:o + len(t)]), flags.astype(np.float16)]))  # 接上這個分段檔對應的分數列
+            out.append(np.hstack([g, l, np.asarray(scores[score_offset:score_offset + len(t)]), flags.astype(np.float16)]))  # 接上這個分段檔對應的分數列
             for key, n in zip(tab["game_key"], lens):  # 記錄每局的位置
                 offsets[key] = (start, int(n))  # (起點, 手數)
                 start += int(n)  # 下一局的起點
-            o += len(t)  # 分數陣列往後移
-        if o != len(sc):  # 分數陣列的手數必須剛好用完
-            raise ValueError(f"{sc_path}: {len(sc)} plies, the parts of {fold_dir} hold {o}")  # 對不上代表陣列與向量目錄不配套
+            score_offset += len(t)  # 分數陣列往後移
+        if score_offset != len(scores):  # 分數陣列的手數必須剛好用完
+            raise ValueError(f"{sc_path}: {len(scores)} plies, the parts of {fold_dir} hold {score_offset}")  # 對不上代表陣列與向量目錄不配套
     return np.concatenate(out), offsets  # 回傳整份 token 與局表
 
 
@@ -446,22 +446,22 @@ def fold_code(v):  # 抽樣種子用的折編號（all 為 5）
     return 5 if v == "all" else int(v)  # "all" 用 5，其餘為驗證折編號
 
 
-def training_folds(v, n_train=0, with_fold0=False):  # 哪些折的玩家參與訓練
-    """The folds whose players train for validation fold v: every other fold, or (section 4M M1) only n_train of them, dropping
-    fold (v mod 4) + 1 first, so that over v = 1..4 every fold is dropped once. "all": every fold, plus fold 0 with with_fold0
+def training_folds(val_fold, n_train=0, with_fold0=False):  # 哪些折的玩家參與訓練
+    """The folds whose players train for validation fold val_fold: every other fold, or (section 4M M1) only n_train of them, dropping
+    fold (val_fold mod 4) + 1 first, so that over val_fold = 1..4 every fold is dropped once. "all": every fold, plus fold 0 with with_fold0
     (section 4M M8, the submission's models only)."""
-    if v == "all":  # 提交用的模型
+    if val_fold == "all":  # 提交用的模型
         if n_train:  # all 不能只用部分的折
             raise SystemExit("--train-folds applies to a validation fold, not to 'all'")  # 停止
         return ([0] if with_fold0 else []) + list(FOLDS)  # 四折全訓，with_fold0 時再加上第 0 折
-    others = [f for f in FOLDS if f != int(v)]  # 驗證折以外的各折
-    if with_fold0:  # section 4M M20（2026-11-05）：正式配方的交叉驗證——第 0 折參與訓練，留出第 v 折（tag -f0）
+    others = [f for f in FOLDS if f != int(val_fold)]  # 驗證折以外的各折
+    if with_fold0:  # section 4M M20（2026-11-05）：正式配方的交叉驗證——第 0 折參與訓練，留出第 val_fold 折（tag -f0）
         others = [0] + others  # 第 0 折也參與訓練
     if not n_train or n_train >= len(others):  # 沒有限制折數，或限制不小於可用的折數
         return others  # 全部使用
     if n_train < 1:  # 不合理的折數（負值）
         raise SystemExit("--train-folds takes 1-3")  # 停止
-    drop = int(v) % 4 + 1  # 固定先丟掉第 (v mod 4) + 1 折：v = 1..4 時每一折各被丟一次
+    drop = int(val_fold) % 4 + 1  # 固定先丟掉第 (val_fold mod 4) + 1 折：val_fold = 1..4 時每一折各被丟一次
     out = [f for f in others if f != drop]  # 去掉該折
     return out[:n_train]  # 取前 n_train 折
 
@@ -477,24 +477,24 @@ def cap_games(players, n_games, seed=4242):  # 限制每位玩家可用的評分
     return out  # 回傳限制後的表
 
 
-def data_segments(a):  # 組出 tag 中描述訓練資料的各段
+def data_segments(args):  # 組出 tag 中描述訓練資料的各段
     """The training-data part of a run's tag, as segments (sections 4L.4 and 4M): f<train folds>, g<games per player>[s<min>-<max>],
     s<min>-<max> (question sizes), mix<pct>. Joined with "-" in the arm tag and with "_" in the R cache tag."""
-    n_train, games, sizes = int(getattr(a, "train_folds", 0) or 0), int(getattr(a, "train_games", 0) or 0), getattr(a, "train_sizes", None)  # 訓練折數、每人局數上限、題目大小範圍
-    mix = float(getattr(a, "mix", 0.0) or 0.0)  # 混人題比例
+    n_train, games, sizes = int(getattr(args, "train_folds", 0) or 0), int(getattr(args, "train_games", 0) or 0), getattr(args, "train_sizes", None)  # 訓練折數、每人局數上限、題目大小範圍
+    mix = float(getattr(args, "mix", 0.0) or 0.0)  # 混人題比例
     seg = []  # 收集各段
-    if getattr(a, "with_fold0", False):  # 第 0 折參與訓練
+    if getattr(args, "with_fold0", False):  # 第 0 折參與訓練
         seg.append("f0")  # tag 段 -f0
     if n_train:  # 只用部分的折訓練
         seg.append(f"f{n_train}")  # -f<折數>
-    if int(getattr(a, "l1b_set", 3) or 3) != 3:  # 非預設的 L1b 組
-        seg.append(f"h{int(a.l1b_set)}")  # -h<組>
+    if int(getattr(args, "l1b_set", 3) or 3) != 3:  # 非預設的 L1b 組
+        seg.append(f"h{int(args.l1b_set)}")  # -h<組>
     if games or sizes:  # 限制局數或題目大小
         seg.append((f"g{games}" if games else "") + (f"s{sizes[0]}-{sizes[1]}" if sizes else ""))  # -g<n>s<min>-<max>，或其中一段
-    if int(getattr(a, "extra_games", 0) or 0):  # 用了額外棋局
-        seg.append(f"x{int(a.extra_games)}")  # 額外棋局等級：-x40 / -x80
-    if opp_hsl_level(a):  # section 4M M14：用了對手 HSL
-        seg.append("oh" if opp_hsl_level(a) == 1 else "ohr")  # -oh 或 -ohr
+    if int(getattr(args, "extra_games", 0) or 0):  # 用了額外棋局
+        seg.append(f"x{int(args.extra_games)}")  # 額外棋局等級：-x40 / -x80
+    if opp_hsl_level(args):  # section 4M M14：用了對手 HSL
+        seg.append("oh" if opp_hsl_level(args) == 1 else "ohr")  # -oh 或 -ohr
     if mix > 0:  # 有混人題
         seg.append(f"mix{round(mix * 100)}")  # -mix<百分比>
     if HSL_TAG:  # section 4M M27：另一種重播設定的 Human SL 表
@@ -681,29 +681,29 @@ class Model(torch.nn.Module):  # R0、C、T、S 四個臂共用的網路；基�
         self.q_embed = None  # M33：上一次訓練前向的題目嵌入
         self.game_vecs = self.game_owner = None  # M134：上一次訓練前向的每局向量及其所屬題目（局層輔助損失用）
         if arm != "R0":  # 有 token 的臂
-            d = HIDDEN[arm]  # 這個臂的隱藏寬度
+            hidden_dim = HIDDEN[arm]  # 這個臂的隱藏寬度
             kernel = 3 if arm == "T" else 1  # T 用 kernel 3，C 用 kernel 1（逐手）
             if self.token_enc == "linear":  # 預設：一個線性投影
-                self.proj = torch.nn.Linear(D_TOKEN, d)  # 每手 token -> d
-            else:  # M30：盤面塔與分數塔，再把它們的輸出與 4 個旗標投影到 d
+                self.proj = torch.nn.Linear(D_TOKEN, hidden_dim)  # 每手 token -> hidden_dim
+            else:  # M30：盤面塔與分數塔，再把它們的輸出與 4 個旗標投影到 hidden_dim
                 hb, hs = DUAL_H  # 兩座塔的寬度
                 self.board, self.score = Tower(128, hb), Tower(N_SCORES, hs)  # 盤面塔輸入主幹的 128 欄，分數塔輸入 30 個分數欄
-                self.proj = torch.nn.Linear(hb + hs + 4, d)  # 兩座塔的輸出加 4 個旗標 -> d
+                self.proj = torch.nn.Linear(hb + hs + 4, hidden_dim)  # 兩座塔的輸出加 4 個旗標 -> hidden_dim
                 if self.token_enc == "clip":  # CLIP 式對齊頭（只用於訓練損失）與可學習的溫度
                     self.clip_board, self.clip_score = torch.nn.Linear(hb, CLIP_DIM), torch.nn.Linear(hs, CLIP_DIM)  # 兩座塔各自的對齊投影
                     self.logit_scale = torch.nn.Parameter(torch.tensor(math.log(1 / 0.07)))  # 可學習的溫度：存的是 log(1 / 溫度)，起始溫度 0.07（同 CLIP）
             if arm == "S":  # section 4M M21：對一局各手的全自注意力，加上學習的手位置嵌入
-                self.pos = torch.nn.Embedding(S_MAX_PLIES, d)  # 手位置嵌入
-                self.blocks = torch.nn.ModuleList([torch.nn.TransformerEncoderLayer(d, S_HEADS, dim_feedforward=4 * d, dropout=dropout, batch_first=True, norm_first=True)  # pre-norm 的 transformer 編碼層
+                self.pos = torch.nn.Embedding(S_MAX_PLIES, hidden_dim)  # 手位置嵌入
+                self.blocks = torch.nn.ModuleList([torch.nn.TransformerEncoderLayer(hidden_dim, S_HEADS, dim_feedforward=4 * hidden_dim, dropout=dropout, batch_first=True, norm_first=True)  # pre-norm 的 transformer 編碼層
                                                    for _ in range(S_LAYERS)])  # 共 S_LAYERS 層
-                self.final_norm = torch.nn.LayerNorm(d)  # 最後的正規化
+                self.final_norm = torch.nn.LayerNorm(hidden_dim)  # 最後的正規化
             else:  # C 或 T 臂
-                self.blocks = torch.nn.ModuleList([Block(d, kernel, 2 ** k if arm == "T" else 1, dropout) for k in range(5)])  # 五個殘差區塊；T 的擴張率為 1、2、4、8、16
-            self.game = torch.nn.Linear(4 * d, GAME_DIM)  # 本人手與對手手各自的 mean/std（4d）-> 每局向量
+                self.blocks = torch.nn.ModuleList([Block(hidden_dim, kernel, 2 ** k if arm == "T" else 1, dropout) for k in range(5)])  # 五個殘差區塊；T 的擴張率為 1、2、4、8、16
+            self.game = torch.nn.Linear(4 * hidden_dim, GAME_DIM)  # 本人手與對手手各自的 mean/std（4d）-> 每局向量
             self.question = torch.nn.Linear(2 * GAME_DIM, Q_DIM)  # 各局向量的 mean/std -> 每題向量
             self.drop = torch.nn.Dropout(dropout)  # 題目向量的 dropout
             if pool == "pma":  # section 4M M4：4 個種子對一局的各手（-> 4d，與兩組 mean/std 同形），2 個種子對一題的各局（-> 2 * GAME_DIM）
-                self.game_pool = PMA(d, 4, 2, dropout)  # 局內：4 個種子、2 個注意力頭
+                self.game_pool = PMA(hidden_dim, 4, 2, dropout)  # 局內：4 個種子、2 個注意力頭
                 self.q_pool = PMA(GAME_DIM, 2, 2, dropout)  # 題內：2 個種子、2 個注意力頭
             if pool == "sumll":  # section 4M M134：每局給出一個各等級的對數概似向量；一題加上 a * n^b * (它們的平均)：b = 1 是獨立證據相加，b = 0 是平均
                 self.game_ll = torch.nn.Linear(GAME_DIM, 10)  # 每局向量 -> 10 級對數概似
@@ -733,59 +733,59 @@ class Model(torch.nn.Module):  # R0、C、T、S 四個臂共用的網路；基�
         return 0.5 * (torch.nn.functional.cross_entropy(logits, target) + torch.nn.functional.cross_entropy(logits.T, target))  # 兩個方向的交叉熵平均（對稱）
 
     def encode_games(self, tokens, mask):  # 把每局的各手編碼成每局向量
-        h, views = self.embed(tokens)  # 每手的投影（雙塔時另有兩塔輸出）
-        h = h * mask  # 填充的位置歸零
+        hidden, views = self.embed(tokens)  # 每手的投影（雙塔時另有兩塔輸出）
+        hidden = hidden * mask  # 填充的位置歸零
         self.aux_loss = self.clip_loss(views, mask) if (self.token_enc == "clip" and self.training) else None  # 只在訓練時計算 CLIP 輔助損失
         if self.arm == "S":  # transformer 臂
             L = tokens.shape[1]  # 這一批的最大手數
-            h = h + self.pos(torch.arange(L, device=tokens.device).clamp(max=S_MAX_PLIES - 1))[None]  # 加上手位置嵌入（超過上限的手共用最後一個位置）
+            hidden = hidden + self.pos(torch.arange(L, device=tokens.device).clamp(max=S_MAX_PLIES - 1))[None]  # 加上手位置嵌入（超過上限的手共用最後一個位置）
             pad = ~mask[:, :, 0].bool()  # 注意力要忽略的填充位置
             for b in self.blocks:  # 逐層
-                h = b(h, src_key_padding_mask=pad)  # 全注意力編碼
-            h = self.final_norm(h) * mask  # 最後正規化並清掉填充
+                hidden = b(hidden, src_key_padding_mask=pad)  # 全注意力編碼
+            hidden = self.final_norm(hidden) * mask  # 最後正規化並清掉填充
         else:  # C 或 T 臂
             for b in self.blocks:  # 逐個殘差區塊
-                h = b(h, mask)  # 卷積區塊
+                hidden = b(hidden, mask)  # 卷積區塊
         if self.pool == "pma":  # 注意力池化
-            return torch.relu(self.game(self.game_pool(h, ~mask[:, :, 0].bool())))  # 4 個種子對各手做注意力，再轉成每局向量
+            return torch.relu(self.game(self.game_pool(hidden, ~mask[:, :, 0].bool())))  # 4 個種子對各手做注意力，再轉成每局向量
         target = tokens[:, :, D_TOKEN - 4:D_TOKEN - 3] * mask  # 本人手的權重（is_target 旗標，未標準化）
         other = (1.0 - tokens[:, :, D_TOKEN - 4:D_TOKEN - 3]) * mask  # 對手手的權重
-        tm, ts = masked_mean_std(h, target, 1)  # 本人手的平均與標準差
-        om, os_ = masked_mean_std(h, other, 1)  # 對手手的平均與標準差
+        tm, ts = masked_mean_std(hidden, target, 1)  # 本人手的平均與標準差
+        om, os_ = masked_mean_std(hidden, other, 1)  # 對手手的平均與標準差
         return torch.relu(self.game(torch.cat([tm, ts, om, os_], dim=1)))  # 接起來轉成每局向量 [G, GAME_DIM]
 
-    def pool_games(self, v, game_of, B):  # 把各局向量池化成每題的表示
-        """[B, 2 * GAME_DIM]: the mean and std of each question's game vectors, or (pma) two seeds' attention over them."""
+    def pool_games(self, game_vecs, game_of, n_questions):  # 把各局向量池化成每題的表示
+        """[n_questions, 2 * GAME_DIM]: the mean and std of each question's game vectors, or (pma) two seeds' attention over them."""
         owner = game_of[:, 0]  # 每局屬於批次中的哪一題
         if self.pool == "pma":  # 注意力池化
-            counts = torch.bincount(owner, minlength=B)  # 每題的局數
+            counts = torch.bincount(owner, minlength=n_questions)  # 每題的局數
             first = torch.cumsum(counts, 0) - counts  # 每題第一局的位置
-            pos = torch.arange(owner.shape[0], device=v.device) - first[owner]  # 每局在題內的序號；一題的各局在 game_of 中是連續的
-            padded = torch.zeros(B, int(counts.max()), v.shape[1], device=v.device, dtype=v.dtype)  # [B, 最多局數, GAME_DIM] 的填充張量
-            padded[owner, pos] = v  # 放入各局向量
-            pad = torch.arange(padded.shape[1], device=v.device)[None, :] >= counts[:, None]  # 超出該題局數的位置是填充
+            pos = torch.arange(owner.shape[0], device=game_vecs.device) - first[owner]  # 每局在題內的序號；一題的各局在 game_of 中是連續的
+            padded = torch.zeros(n_questions, int(counts.max()), game_vecs.shape[1], device=game_vecs.device, dtype=game_vecs.dtype)  # [n_questions, 最多局數, GAME_DIM] 的填充張量
+            padded[owner, pos] = game_vecs  # 放入各局向量
+            pad = torch.arange(padded.shape[1], device=game_vecs.device)[None, :] >= counts[:, None]  # 超出該題局數的位置是填充
             return self.q_pool(padded, pad)  # 2 個種子對各局做注意力
-        w = torch.zeros(B, owner.shape[0], device=v.device)  # 題目 × 局 的歸屬矩陣
-        w[owner, torch.arange(owner.shape[0], device=v.device)] = 1.0  # 每局在所屬題目的位置為 1
+        w = torch.zeros(n_questions, owner.shape[0], device=game_vecs.device)  # 題目 × 局 的歸屬矩陣
+        w[owner, torch.arange(owner.shape[0], device=game_vecs.device)] = 1.0  # 每局在所屬題目的位置為 1
         n = w.sum(dim=1, keepdim=True).clamp(min=1.0)  # 每題的局數
-        m = (w @ v) / n  # 每題各局向量的平均
-        s = ((w @ (v ** 2)) / n - m ** 2).clamp(min=0.0).add(1e-6).sqrt()  # 每題各局向量的標準差
-        return torch.cat([m, s], dim=1)  # 平均與標準差接成 [B, 2 * GAME_DIM]
+        m = (w @ game_vecs) / n  # 每題各局向量的平均
+        s = ((w @ (game_vecs ** 2)) / n - m ** 2).clamp(min=0.0).add(1e-6).sqrt()  # 每題各局向量的標準差
+        return torch.cat([m, s], dim=1)  # 平均與標準差接成 [n_questions, 2 * GAME_DIM]
 
     def forward(self, r, tokens=None, mask=None, game_of=None):  # 前向：R 特徵加上（可選的）token
         if self.arm == "R0":  # 只用 R 特徵
             return self.mlp(r)  # 直接進 MLP
-        v = self.encode_games(tokens, mask)  # 每局向量 [G, 64]
-        self.game_vecs, self.game_owner = (v, game_of[:, 0]) if self.training else (None, None)  # section 4M M134：供局層輔助損失使用
-        zq = torch.relu(self.question(self.pool_games(v if self.pool != "sumll" else v, game_of, r.shape[0])))  # 各局向量池化後轉成每題向量
+        game_vecs = self.encode_games(tokens, mask)  # 每局向量 [G, 64]
+        self.game_vecs, self.game_owner = (game_vecs, game_of[:, 0]) if self.training else (None, None)  # section 4M M134：供局層輔助損失使用
+        zq = torch.relu(self.question(self.pool_games(game_vecs if self.pool != "sumll" else game_vecs, game_of, r.shape[0])))  # 各局向量池化後轉成每題向量
         self.q_embed = zq if self.training else None  # section 4M M33：dropout 之前的題目嵌入，供玩家對比損失使用
         z = self.drop(zq)  # 題目向量的 dropout
         out = self.mlp(torch.cat([r, z], dim=1))  # R 特徵接上題目向量後進 MLP，得到 10 級 logits
         if self.pool == "sumll":  # M134 的對數概似相加通道
             owner = game_of[:, 0]  # 每局所屬的題目
-            ll = self.game_ll(v)  # 每局的 10 級對數概似
-            n = torch.zeros(r.shape[0], device=v.device).index_add_(0, owner, torch.ones(owner.shape[0], device=v.device)).clamp(min=1.0)  # 每題的局數
-            mean_ll = torch.zeros(r.shape[0], 10, device=v.device, dtype=ll.dtype).index_add_(0, owner, ll) / n[:, None]  # 每題各局對數概似的平均
+            ll = self.game_ll(game_vecs)  # 每局的 10 級對數概似
+            n = torch.zeros(r.shape[0], device=game_vecs.device).index_add_(0, owner, torch.ones(owner.shape[0], device=game_vecs.device)).clamp(min=1.0)  # 每題的局數
+            mean_ll = torch.zeros(r.shape[0], 10, device=game_vecs.device, dtype=ll.dtype).index_add_(0, owner, ll) / n[:, None]  # 每題各局對數概似的平均
             out = out + torch.exp(self.ll_log_a) * n[:, None] ** torch.sigmoid(self.ll_b) * mean_ll  # logits 加上 a × n^b × 平均
         return out  # 回傳 10 級 logits
 
@@ -803,18 +803,18 @@ def swa_average(eval_states, best_step, k):  # 以最佳評估點為中心平均
     return avg  # 回傳平均後的 state dict
 
 
-def batch_tokens(X, offsets, questions, device):  # 組出一批題目的填充 token
+def batch_tokens(all_tokens, offsets, questions, device):  # 組出一批題目的填充 token
     """Padded tokens of the games of a batch of questions; game_of[:, 0] is each game's question (a game may repeat across questions)."""
     keys, owner = [], []  # 各局的鍵與所屬題目
     for i, ks in enumerate(questions):  # 逐題
         keys += list(ks)  # 這一題的各局
         owner += [i] * len(ks)  # 都屬於第 i 題
-    starts = torch.tensor([offsets[k][0] for k in keys], device=device)  # 各局在 X 中的起點
+    starts = torch.tensor([offsets[k][0] for k in keys], device=device)  # 各局在 all_tokens 中的起點
     lens = torch.tensor([offsets[k][1] for k in keys], device=device)  # 各局的手數
     L = int(lens.max())  # 這一批的最大手數
-    idx = starts[:, None] + torch.arange(L, device=device)[None]  # 每局每個位置在 X 中的列
+    idx = starts[:, None] + torch.arange(L, device=device)[None]  # 每局每個位置在 all_tokens 中的列
     mask = (torch.arange(L, device=device)[None] < lens[:, None])  # 真實的手為 True
-    tokens = X[idx.clamp(max=X.shape[0] - 1)].float() * mask[:, :, None]  # 取出 token（索引截在範圍內），填充處歸零
+    tokens = all_tokens[idx.clamp(max=all_tokens.shape[0] - 1)].float() * mask[:, :, None]  # 取出 token（索引截在範圍內），填充處歸零
     return tokens, mask[:, :, None].float(), torch.tensor(owner, device=device)[:, None]  # token [G, L, D]、遮罩 [G, L, 1]、所屬題目 [G, 1]
 
 
@@ -846,11 +846,11 @@ def mixed_questions(train_q, data, train_folds, v, mix, inner_frac):  # 把部�
         for r in data[f]["players"].itertuples():  # 逐位玩家
             if str(r.player_id) not in held:  # 排除 inner 留出玩家
                 pool.setdefault(r.rank, []).append((str(r.player_id), list(r.game_keys)))  # 依等級收集
-    q = train_q.reset_index(drop=True).copy()  # 複製題目表
-    keys_col = [list(k) for k in q["game_keys"].tolist()]  # 各題的棋局清單（可改寫）
-    mixed = np.zeros(len(q), dtype=bool)  # 哪些題目改成了混人題
-    pick = np.flatnonzero(rng.rand(len(q)) < mix)  # 以比例 mix 抽出要改的題目
-    pids, ranks = q["player_id"].to_numpy(dtype=str), q["rank"].to_numpy(dtype=str)  # 各題的玩家與等級
+    questions = train_q.reset_index(drop=True).copy()  # 複製題目表
+    keys_col = [list(k) for k in questions["game_keys"].tolist()]  # 各題的棋局清單（可改寫）
+    mixed = np.zeros(len(questions), dtype=bool)  # 哪些題目改成了混人題
+    pick = np.flatnonzero(rng.rand(len(questions)) < mix)  # 以比例 mix 抽出要改的題目
+    pids, ranks = questions["player_id"].to_numpy(dtype=str), questions["rank"].to_numpy(dtype=str)  # 各題的玩家與等級
     for i in pick:  # 逐一改寫
         if pids[i] in held:  # 留出玩家的題目維持原樣：它們是 inner 集合，絕不當訓練資料
             continue  # 不改
@@ -861,45 +861,45 @@ def mixed_questions(train_q, data, train_folds, v, mix, inner_frac):  # 把部�
         chosen = rng.choice(len(cands), n, replace=False)  # 抽 n 位不同的玩家
         keys_col[i] = [cands[j][1][rng.randint(len(cands[j][1]))] for j in chosen]  # 每人隨機取一局
         mixed[i] = True  # 標記為混人題
-    q["game_keys"] = keys_col  # 寫回棋局清單
-    q["mixed"] = mixed  # 加上標記欄
-    return q  # 回傳新的題目表
+    questions["game_keys"] = keys_col  # 寫回棋局清單
+    questions["mixed"] = mixed  # 加上標記欄
+    return questions  # 回傳新的題目表
 
 
-def extra_tables(f, base, folds_df, hd_all, dirs=None, level=40):  # 把額外棋局併入第 f 折的訓練表
-    """Section 4M M8 / x80: fold f's training tables with the players' games 21-40 (and 41-80 at level 80) appended to the 20-game
+def extra_tables(fold, base, folds_df, hd_all, dirs=None, level=40):  # 把額外棋局併入第 fold 折的訓練表
+    """Section 4M M8 / x80: fold `fold`'s training tables with the players' games 21-40 (and 41-80 at level 80) appended to the 20-game
     sample; the players' game_keys come back in fold_players' order over up to `level` games. ValueError when a game is scored
     twice or an extra directory is incomplete (players_from_scores checks every player's count against the selection)."""
     dirs = dirs or L1B_SETS[3]  # 預設第 3 組 L1b
     hsl, l1b, opp, ohsl = base["hsl"], base["l1b"], base["opp"], base.get("opp_hsl")  # 20 局樣本的各張表
     for k in extra_sets(level):  # 逐一加入各級額外棋局
         l1b_map, opp_map = set_dirs_for(dirs, k)  # 該級的 L1b 目錄
-        hsl_x, l1b_x = l1b_cv.load_fold(EXTRAS[k]["hsl"], ROOT / "results/l1b" / l1b_map[f], f)  # 額外棋局的 Human SL 與本人側 L1b
-        opp_x = read_scored_games(ROOT / "results/l1b" / opp_map[f] / f"fold{f}")  # 額外棋局的對手側 L1b
+        hsl_x, l1b_x = l1b_cv.load_fold(EXTRAS[k]["hsl"], ROOT / "results/l1b" / l1b_map[fold], fold)  # 額外棋局的 Human SL 與本人側 L1b
+        opp_x = read_scored_games(ROOT / "results/l1b" / opp_map[fold] / f"fold{fold}")  # 額外棋局的對手側 L1b
         hsl, l1b, opp = (pd.concat([t, x], ignore_index=True) for t, x in ((hsl, hsl_x), (l1b, l1b_x), (opp, opp_x)))  # 接到原表後面
         if ohsl is not None:  # 有對手 HSL 表時
-            ohsl = pd.concat([ohsl, opp_hsl_table(opp_hsl_dir(k), f, hsl_x)], ignore_index=True)  # 也接上額外棋局的對手 HSL
+            ohsl = pd.concat([ohsl, opp_hsl_table(opp_hsl_dir(k), fold, hsl_x)], ignore_index=True)  # 也接上額外棋局的對手 HSL
     for name, t in (("hsl", hsl), ("l1b", l1b), ("opp", opp)):  # 檢查各表沒有重複的局
         if not t["game_key"].is_unique:  # 同一局在基礎與額外目錄都有
-            raise ValueError(f"fold {f} {name}: {int(t['game_key'].duplicated().sum())} games appear in both the base and the extra directory")  # 停止
+            raise ValueError(f"fold {fold} {name}: {int(t['game_key'].duplicated().sum())} games appear in both the base and the extra directory")  # 停止
     if set(hsl["game_key"]) != set(opp["game_key"]):  # 本人側與對手側必須是同一批棋局
-        raise ValueError(f"fold {f}: the extra target and opponent directories score different games")  # 停止
+        raise ValueError(f"fold {fold}: the extra target and opponent directories score different games")  # 停止
     players = l1b_cv.players_from_scores(hsl, folds_df, max_games=level)  # 依 fold_players 的順序還原每位玩家至多 level 局
     return {"hsl": hsl, "l1b": l1b, "opp": opp, "hd": hd_all[hd_all["game_key"].isin(set(hsl["game_key"]))], "players": players,  # 合併後的各張表、讓子資料與玩家表
             **({"opp_hsl": ohsl} if ohsl is not None else {})}  # 有對手 HSL 時一併回傳
 
 
-def r_features(a, v, pool=0):  # 驗證折 v 的 64 個 R 特徵（有快取）
-    """The 64 R features of the training and validation questions of validation fold v, cached, in the protocol of scripts/hd_check.py.
-    v = "all" (the submission's models): the training questions of all four folds and no validation questions (empty arrays).
-    a.mix > 0 (section 4L.4): that share of the training questions are same-rank mixed-player questions (mixed_questions), tag _mix<pct>."""
-    mix = float(getattr(a, "mix", 0.0) or 0.0)  # 混人題比例
-    games, sizes = int(getattr(a, "train_games", 0) or 0), getattr(a, "train_sizes", None)  # 每人局數上限與題目大小範圍
-    extra = extra_level(a)  # 額外棋局等級
-    train_folds = training_folds(v, int(getattr(a, "train_folds", 0) or 0), bool(getattr(a, "with_fold0", False)))  # 參與訓練的折
-    tag = ("r_all" if v == "all" else f"r_val{v}") + (f"_p{pool}" if pool else "") + "".join("_" + x for x in data_segments(a) if x not in ("oh", "ai"))  # R 快取的 tag；pool k > 0：每位玩家 32 題訓練題的另一次抽樣；-oh 只改變 token
-    path = Path(a.cache) / f"{tag}.npz"  # 特徵快取
-    meta_path = Path(a.cache) / f"{tag}.json"  # 題目表快取
+def r_features(args, val_fold, pool=0):  # 驗證折 val_fold 的 64 個 R 特徵（有快取）
+    """The 64 R features of the training and validation questions of validation fold val_fold, cached, in the protocol of scripts/hd_check.py.
+    val_fold = "all" (the submission's models): the training questions of all four folds and no validation questions (empty arrays).
+    args.mix > 0 (section 4L.4): that share of the training questions are same-rank mixed-player questions (mixed_questions), tag _mix<pct>."""
+    mix = float(getattr(args, "mix", 0.0) or 0.0)  # 混人題比例
+    games, sizes = int(getattr(args, "train_games", 0) or 0), getattr(args, "train_sizes", None)  # 每人局數上限與題目大小範圍
+    extra = extra_level(args)  # 額外棋局等級
+    train_folds = training_folds(val_fold, int(getattr(args, "train_folds", 0) or 0), bool(getattr(args, "with_fold0", False)))  # 參與訓練的折
+    tag = ("r_all" if val_fold == "all" else f"r_val{val_fold}") + (f"_p{pool}" if pool else "") + "".join("_" + x for x in data_segments(args) if x not in ("oh", "ai"))  # R 快取的 tag；pool k > 0：每位玩家 32 題訓練題的另一次抽樣；-oh 只改變 token
+    path = Path(args.cache) / f"{tag}.npz"  # 特徵快取
+    meta_path = Path(args.cache) / f"{tag}.json"  # 題目表快取
     if path.exists() and meta_path.exists():  # 快取已存在
         z = np.load(path)  # 讀特徵
         m = json.loads(meta_path.read_text())  # 讀題目表
@@ -909,44 +909,44 @@ def r_features(a, v, pool=0):  # 驗證折 v 的 64 個 R 特徵（有快取）
     folds_df = pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 玩家分折表
     hd_all = read_hd_table(ROOT / "results/data/hd_table.csv")  # 全部棋局的讓子表
     data = {}  # 各折的資料表
-    dirs = L1B_SETS[l1b_set_of(a)]  # 使用的 L1b 組
-    for f in sorted(set(train_folds) | ({int(v)} if v != "all" else set())):  # 訓練折加上驗證折
+    dirs = L1B_SETS[l1b_set_of(args)]  # 使用的 L1b 組
+    for f in sorted(set(train_folds) | ({int(val_fold)} if val_fold != "all" else set())):  # 訓練折加上驗證折
         hsl, l1b = l1b_cv.load_fold(HSL, ROOT / "results/l1b" / dirs["l1b"][f], f)  # 20 局樣本的 Human SL 與本人側 L1b
         opp = read_scored_games(ROOT / "results/l1b" / dirs["opp"][f] / f"fold{f}")  # 對手側 L1b
         hd = hd_all[hd_all["game_key"].isin(set(hsl["game_key"]))]  # 這些棋局的讓子資料
         players = l1b_cv.players_from_scores(hsl, folds_df)  # 玩家與其棋局清單
         data[f] = {"hsl": hsl, "l1b": l1b, "opp": opp, "hd": hd, "players": players, "val": l1b_cv.pilot_questions(players)}  # 各表與固定的驗證題
-        if opp_hsl_level(a) == 2:  # section 4M M14：對手著手在 18 個剖面下的評分，棋局與 HSL 表完全相同
+        if opp_hsl_level(args) == 2:  # section 4M M14：對手著手在 18 個剖面下的評分，棋局與 HSL 表完全相同
             data[f]["opp_hsl"] = opp_hsl_table(OPP_HSL, f, hsl)  # 讀對手 HSL 表
         data[f]["train"] = extra_tables(f, data[f], folds_df, hd_all, dirs, extra) if (extra and f in train_folds) else {k: data[f][k] for k in ("hsl", "l1b", "opp", "hd", "players", "opp_hsl") if k in data[f]}  # 訓練用的表：訓練折需要時併入額外棋局，否則沿用 20 局樣本
-    rng = np.random.RandomState(l1b_cv.TRAIN_SEED + fold_code(v) + 1000 * pool)  # 抽訓練題的種子（每個 pool 一次不同的抽樣）
+    rng = np.random.RandomState(l1b_cv.TRAIN_SEED + fold_code(val_fold) + 1000 * pool)  # 抽訓練題的種子（每個 pool 一次不同的抽樣）
     size_range = range(int(sizes[0]), int(sizes[1]) + 1) if sizes else range(5, 21)  # 題目大小範圍（預設 5-20 局）
     train_q = pd.concat([sample_questions(cap_games(data[f]["train"]["players"], games), 32, rng, sizes=size_range) for f in train_folds], ignore_index=True)  # 每位訓練玩家抽 32 題
     if extra:  # 用了額外棋局
         print(f"extra games: training players draw from up to {extra} games ("  # 回報每個訓練折可抽的局數
               + ", ".join(f"fold {f}: {sum(len(k) for k in data[f]['train']['players']['game_keys'])} games" for f in train_folds) + ")", flush=True)  # 各折的總局數
     if mix > 0:  # 要做混人題
-        train_q = mixed_questions(train_q, data, train_folds, v, mix, float(getattr(a, "inner_frac", 0.1)))  # 改寫部分訓練題
+        train_q = mixed_questions(train_q, data, train_folds, val_fold, mix, float(getattr(args, "inner_frac", 0.1)))  # 改寫部分訓練題
         print(f"mixed-player questions: {int(train_q['mixed'].sum())} of {len(train_q)} (share {mix})", flush=True)  # 回報混人題數
     cat = lambda key: pd.concat([data[f]["train"][key] for f in train_folds], ignore_index=True)  # noqa: E731  把各訓練折的同一張表接起來
     X_tr, y_tr, _, _ = hd_check.features(cat("hsl"), cat("l1b"), cat("opp"), cat("hd"), train_q)  # 訓練題的特徵與標籤
-    Xt = X_tr["fused_opp_diff_hd"]  # 取 64 維的特徵組
-    if opp_hsl_level(a) == 2:  # section 4M M14：再加 39 個對手 HSL 題目特徵（64 -> 103）
-        Xt = np.hstack([Xt, opp_hsl_features(cat("hsl"), cat("opp_hsl"), train_q)])  # 接上對手 HSL 題目特徵
+    train_features = X_tr["fused_opp_diff_hd"]  # 取 64 維的特徵組
+    if opp_hsl_level(args) == 2:  # section 4M M14：再加 39 個對手 HSL 題目特徵（64 -> 103）
+        train_features = np.hstack([train_features, opp_hsl_features(cat("hsl"), cat("opp_hsl"), train_q)])  # 接上對手 HSL 題目特徵
     cols = ["player_id", "rank", "n_games", "game_keys"]  # 題目表要保存的欄位
     tcols = cols + (["mixed"] if "mixed" in train_q.columns else [])  # 有混人題時多存 mixed 欄
-    if v == "all":  # 提交用模型沒有驗證題
-        Xv, y_va, val_q = np.zeros((0, Xt.shape[1]), dtype=Xt.dtype), np.zeros(0, dtype=y_tr.dtype), pd.DataFrame(columns=cols)  # 空陣列與空表
+    if val_fold == "all":  # 提交用模型沒有驗證題
+        val_features, y_va, val_q = np.zeros((0, train_features.shape[1]), dtype=train_features.dtype), np.zeros(0, dtype=y_tr.dtype), pd.DataFrame(columns=cols)  # 空陣列與空表
     else:  # 有驗證折
-        d = data[v]  # 驗證折的資料
+        d = data[val_fold]  # 驗證折的資料
         X_va, y_va, _, _ = hd_check.features(d["hsl"], d["l1b"], d["opp"], d["hd"], d["val"])  # 驗證題的特徵與標籤
-        Xv, val_q = X_va["fused_opp_diff_hd"], d["val"]  # 64 維特徵與驗證題表
-        if opp_hsl_level(a) == 2:  # -ohr 時驗證題也要對手 HSL 題目特徵
-            Xv = np.hstack([Xv, opp_hsl_features(d["hsl"], d["opp_hsl"], d["val"])])  # 驗證題也接上對手 HSL 題目特徵
-    Path(a.cache).mkdir(parents=True, exist_ok=True)  # 確保快取目錄存在
-    np.savez(path, X_tr=Xt, y_tr=y_tr, X_va=Xv, y_va=y_va)  # 寫出特徵快取
+        val_features, val_q = X_va["fused_opp_diff_hd"], d["val"]  # 64 維特徵與驗證題表
+        if opp_hsl_level(args) == 2:  # -ohr 時驗證題也要對手 HSL 題目特徵
+            val_features = np.hstack([val_features, opp_hsl_features(d["hsl"], d["opp_hsl"], d["val"])])  # 驗證題也接上對手 HSL 題目特徵
+    Path(args.cache).mkdir(parents=True, exist_ok=True)  # 確保快取目錄存在
+    np.savez(path, X_tr=train_features, y_tr=y_tr, X_va=val_features, y_va=y_va)  # 寫出特徵快取
     meta_path.write_text(json.dumps({"train": train_q[tcols].to_dict("list"), "val": val_q[cols].to_dict("list")}))  # 寫出題目表快取
-    return Xt, y_tr, Xv, y_va, train_q[tcols], val_q[cols]  # 回傳特徵、標籤與兩張題目表
+    return train_features, y_tr, val_features, y_va, train_q[tcols], val_q[cols]  # 回傳特徵、標籤與兩張題目表
 
 
 def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一個驗證折或 all、一個種子）
@@ -1000,24 +1000,24 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
 
     pool_pids = []  # section 4M M33：每次抽樣中每一題的玩家，依該次抽樣的順序
 
-    def prep(Xp, yp, qp):  # 整理一次抽樣的訓練題
+    def prep(Xp, labels, qp):  # 整理一次抽樣的訓練題
         """One draw of training questions without the held-out players (and, with --bag, only the bagged ones), standardised as pool 0;
         weights are class-balanced, times each question's mean game uniqueness (1 / the number of questions using the game) with --uniqueness."""
         pid = qp["player_id"].to_numpy(dtype=str)  # 各題的玩家
-        ok = np.array([(x not in held) and (bagged is None or x in bagged) for x in pid])  # 排除留出玩家；bagging 時只留選到的玩家
-        Rp = ((Xp[ok] - mean) / std).astype(np.float32)  # 用第 0 次抽樣的統計標準化
-        kp = [k for k, o in zip(qp["game_keys"].tolist(), ok) if o]  # 保留題目的棋局清單
-        pool_pids.append(pid[ok])  # 記下各題的玩家（配對批次要用）
-        w = class_weights(yp[ok])  # 類別平衡權重
+        keep_mask = np.array([(x not in held) and (bagged is None or x in bagged) for x in pid])  # 排除留出玩家；bagging 時只留選到的玩家
+        r_scaled = ((Xp[keep_mask] - mean) / std).astype(np.float32)  # 用第 0 次抽樣的統計標準化
+        kept_keys = [k for k, o in zip(qp["game_keys"].tolist(), keep_mask) if o]  # 保留題目的棋局清單
+        pool_pids.append(pid[keep_mask])  # 記下各題的玩家（配對批次要用）
+        w = class_weights(labels[keep_mask])  # 類別平衡權重
         if a.uniqueness:  # 依棋局獨特度加權
             count = {}  # 每局被幾題用到
-            for ks in kp:  # 逐題
+            for ks in kept_keys:  # 逐題
                 for g in ks:  # 逐局
                     count[g] = count.get(g, 0) + 1  # 累計使用次數
-            u = np.array([np.mean([1.0 / count[g] for g in ks]) for ks in kp])  # 每題各局獨特度的平均
+            u = np.array([np.mean([1.0 / count[g] for g in ks]) for ks in kept_keys])  # 每題各局獨特度的平均
             w = w * u / u.mean()  # 乘上正規化後的獨特度
             w = w / w.mean()  # 讓權重平均為 1
-        return Rp, yp[ok], kp, w  # 回傳 R、標籤、棋局清單與權重
+        return r_scaled, labels[keep_mask], kept_keys, w  # 回傳 R、標籤、棋局清單與權重
 
     pools = [prep(X_tr, y_all, q_tr)]  # 第 0 次抽樣
     for k in range(1, a.resample):  # --resample K：第 e 個 epoch 用第 e mod K 次抽樣訓練
@@ -1125,9 +1125,9 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
     stop = False  # 提早停止的旗標
 
     def logits_of(R_t, keys_tr, b):  # 一批訓練題的 logits
-        bt = torch.as_tensor(b, device=device)  # 批次題號
+        batch_idx = torch.as_tensor(b, device=device)  # 批次題號
         if a.arm == "R0":  # 只用 R
-            return model(R_t[bt]), bt  # 前向
+            return model(R_t[batch_idx]), batch_idx  # 前向
         tokens, mask, game_of = batch_tokens(X, offsets, [keys_tr[j] for j in b], device)  # 這一批的 token
         if model.training and (a.ply_drop > 0 or a.trunk_mask > 0):  # section 4M M133：token 擴增，只用於訓練批次
             G, L = mask.shape[0], mask.shape[1]  # 局數與最大手數
@@ -1137,7 +1137,7 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
             if a.trunk_mask > 0:  # 每局隨機一部分手（比例在 0 .. trunk_mask 間均勻抽）失去主幹向量（已標準化：0 = 平均）
                 hit = (torch.rand(G, L, 1, device=device) < torch.rand(G, 1, 1, device=device) * a.trunk_mask).float()  # 每局先抽比例，再逐手決定是否遮掉
                 tokens = torch.cat([tokens[:, :, :128] * (1.0 - hit), tokens[:, :, 128:]], dim=2)  # 被遮的手主幹 128 欄設為 0，其他欄保留
-        return model(R_t[bt], tokens, mask, game_of), bt  # 前向
+        return model(R_t[batch_idx], tokens, mask, game_of), batch_idx  # 前向
 
     for epoch in range(a.epochs):  # 逐 epoch
         if stop:  # 已經提早停止
@@ -1309,41 +1309,41 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
     return 0  # 成功
 
 
-def compare(a):  # compare 子命令：比較各臂
+def compare(args):  # compare 子命令：比較各臂
     """Per-question scores averaged over seeds, per fold and pooled; conditions (1) CI lower bound > 0, (3) > 0 in all but one fold, (4) >= 0.005."""
-    folds = a.val_folds or [a.val_fold]  # 要比較的驗證折
-    arms = a.arms  # 要比較的臂（tag）
-    pairs_spec = [tuple(x.split(":")) for x in a.pairs]  # 成對比較 "A:B"
-    sizes = tuple(a.sizes) if getattr(a, "sizes", None) else SIZES  # 評估的題目大小
-    base = argparse.Namespace(**{**vars(a), "train_folds": 0, "train_games": 0, "train_sizes": None, "mix": 0.0, "extra_games": False, "with_fold0": False, "l1b_set": 3, "opp_hsl": False, "opp_hsl_r": False})  # 每個資料臂的驗證題都相同（以預設的資料設定讀驗證題）
-    ys, pids, ns, sc, per_fold, seeds, stops = [], [], [], {}, {}, {}, {}  # 標籤、玩家、局數、逐題分數、每折分數、每種子分數、停止點
-    for v in folds:  # 逐驗證折
-        _, _, _, y, _, q = r_features(base, v)  # 驗證題的標籤與題目表
-        d = Path(a.out) / f"val{v}"  # train 寫出這個驗證折各臂結果的目錄
-        pid, n = q["player_id"].to_numpy(dtype=str), q["n_games"].to_numpy()  # 驗證題的玩家與局數
-        ys.append(y)  # 收集這一折驗證題的標籤
+    folds = args.val_folds or [args.val_fold]  # 要比較的驗證折
+    arms = args.arms  # 要比較的臂（tag）
+    pairs_spec = [tuple(x.split(":")) for x in args.pairs]  # 成對比較 "A:B"
+    sizes = tuple(args.sizes) if getattr(args, "sizes", None) else SIZES  # 評估的題目大小
+    base = argparse.Namespace(**{**vars(args), "train_folds": 0, "train_games": 0, "train_sizes": None, "mix": 0.0, "extra_games": False, "with_fold0": False, "l1b_set": 3, "opp_hsl": False, "opp_hsl_r": False})  # 每個資料臂的驗證題都相同（以預設的資料設定讀驗證題）
+    fold_labels, pids, fold_n_games, question_scores, per_fold, seeds, stops = [], [], [], {}, {}, {}, {}  # 標籤、玩家、局數、逐題分數、每折分數、每種子分數、停止點
+    for val_fold in folds:  # 逐驗證折
+        _, _, _, labels, _, q = r_features(base, val_fold)  # 驗證題的標籤與題目表
+        d = Path(args.out) / f"val{val_fold}"  # train 寫出這個驗證折各臂結果的目錄
+        pid, n_games = q["player_id"].to_numpy(dtype=str), q["n_games"].to_numpy()  # 驗證題的玩家與局數
+        fold_labels.append(labels)  # 收集這一折驗證題的標籤
         pids.append(pid)  # 收集這一折驗證題的玩家
-        ns.append(n)  # 收集這一折驗證題的局數
+        fold_n_games.append(n_games)  # 收集這一折驗證題的局數
         for arm in arms:  # 逐臂
-            files = [f for f in sorted(d.glob(f"{arm}_s*.npz")) if a.seeds is None or int(f.stem.rsplit("_s", 1)[1]) in a.seeds]  # 這個臂各種子的結果檔（可限定種子）
+            files = [f for f in sorted(d.glob(f"{arm}_s*.npz")) if args.seeds is None or int(f.stem.rsplit("_s", 1)[1]) in args.seeds]  # 這個臂各種子的結果檔（可限定種子）
             if not files:  # 沒有結果
-                raise SystemExit(f"compare: no {arm}_s*.npz for validation fold {v} in {d}" + (f" with seeds {a.seeds}" if a.seeds else ""))  # 停止
+                raise SystemExit(f"compare: no {arm}_s*.npz for validation fold {val_fold} in {d}" + (f" with seeds {args.seeds}" if args.seeds else ""))  # 停止
             s = [np.load(f)["scores"] for f in files]  # 各種子的逐題分數
-            sc.setdefault(arm, []).append(np.mean(s, axis=0))  # 各種子平均後的逐題分數
-            per_fold.setdefault(arm, []).append(float(np.mean([balanced_mean_over_n(x, y, n, sizes=sizes) for x in s])))  # 這一折各種子分數的平均
-            seeds.setdefault(arm, {})[str(v)] = [balanced_mean_over_n(x, y, n, sizes=sizes) for x in s]  # 各種子的分數
+            question_scores.setdefault(arm, []).append(np.mean(s, axis=0))  # 各種子平均後的逐題分數
+            per_fold.setdefault(arm, []).append(float(np.mean([balanced_mean_over_n(x, labels, n_games, sizes=sizes) for x in s])))  # 這一折各種子分數的平均
+            seeds.setdefault(arm, {})[str(val_fold)] = [balanced_mean_over_n(x, labels, n_games, sizes=sizes) for x in s]  # 各種子的分數
             metas = [json.loads(f.with_suffix(".json").read_text()) for f in files]  # 各種子的訓練紀錄
-            stops.setdefault(arm, {})[str(v)] = [m["best_step"] / m["steps_per_epoch"] for m in metas]  # 停止點換算成 epoch
-    y, pid, n = np.concatenate(ys), np.concatenate(pids), np.concatenate(ns)  # 合併各折
-    S = {arm: np.concatenate(sc[arm]) for arm in arms}  # 各臂合併後的逐題分數
+            stops.setdefault(arm, {})[str(val_fold)] = [m["best_step"] / m["steps_per_epoch"] for m in metas]  # 停止點換算成 epoch
+    labels, pid, n_games = np.concatenate(fold_labels), np.concatenate(pids), np.concatenate(fold_n_games)  # 合併各折
+    S = {arm: np.concatenate(question_scores[arm]) for arm in arms}  # 各臂合併後的逐題分數
     rep = {}  # 各臂的報告
     for arm in arms:  # 逐臂
-        rep[arm] = {"score": float(np.mean(per_fold[arm])), "per_fold": per_fold[arm], "seeds": seeds[arm], "stop_epoch": stops[arm], "by_n": {str(m): balanced_mean_over_n(S[arm], y, n, sizes=(m,)) for m in SIZES}}  # 平均分數、每折、每種子、停止點與按局數的分數
+        rep[arm] = {"score": float(np.mean(per_fold[arm])), "per_fold": per_fold[arm], "seeds": seeds[arm], "stop_epoch": stops[arm], "by_n": {str(m): balanced_mean_over_n(S[arm], labels, n_games, sizes=(m,)) for m in SIZES}}  # 平均分數、每折、每種子、停止點與按局數的分數
         print(f"{arm}: {rep[arm]['score']:.4f}  folds " + " ".join(f"{x:.4f}" for x in per_fold[arm]) + "  by n " + " ".join(f"{m}: {rep[arm]['by_n'][str(m)]:.4f}" for m in SIZES)  # 回報分數、每折分數與按局數的分數
               + "  stop epoch " + " ".join(f"{np.mean(v):.2f}" for v in stops[arm].values()))  # 以及各折的平均停止 epoch
     pairs, need = {}, max(1, len(folds) - 1)  # 成對結果；條件 (3) 需要為正的折數
     for x, z in pairs_spec:  # 逐對比較
-        dd = paired_diff(S[x], S[z], y, pid, n, sizes=sizes, n=a.n_boot)  # 成對差與玩家 bootstrap 的 CI
+        dd = paired_diff(S[x], S[z], labels, pid, n_games, sizes=sizes, n=args.n_boot)  # 成對差與玩家 bootstrap 的 CI
         pf = [p - q for p, q in zip(per_fold[x], per_fold[z])]  # 每折的差
         cond = {"1": bool(dd["ci95"][0] > 0), "3": bool(sum(e > 0 for e in pf) >= need), "4": bool(dd["diff"] >= 0.005)}  # 條件 (1) CI 下界 > 0、(3) 至多一折不為正、(4) 差 >= 0.005
         pairs[f"{x} vs {z}"] = {**dd, "per_fold_diff": pf, "conditions": cond, "pass": all(cond.values())}  # 三個條件都過才算通過
@@ -1351,7 +1351,7 @@ def compare(a):  # compare 子命令：比較各臂
               + f"  -> {'PASS' if pairs[f'{x} vs {z}']['pass'] else 'no'}")  # 以及是否通過
     if sizes != SIZES:  # 只評部分題目大小時
         print(f"evaluated on questions of {sizes} games only")  # 提醒
-    Path(a.out, f"compare_{a.tag or ''}{'_'.join(map(str, folds))}.json").write_text(json.dumps({"folds": folds, "sizes": list(sizes), "arms": rep, "pairs": pairs}, indent=1, default=float))  # 寫出比較結果
+    Path(args.out, f"compare_{args.tag or ''}{'_'.join(map(str, folds))}.json").write_text(json.dumps({"folds": folds, "sizes": list(sizes), "arms": rep, "pairs": pairs}, indent=1, default=float))  # 寫出比較結果
     return 0  # 成功
 
 
@@ -1362,105 +1362,105 @@ def rfeat(a):  # rfeat 子命令：先算好 R 特徵快取
 
 
 def main(argv=None):  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    ap.add_argument("cmd", choices=("build", "rfeat", "train", "compare"))  # 子命令
-    ap.add_argument("--out", default=str(ROOT / "results/trunk_seq"))  # train 的結果檔與 compare 的比較結果的輸出目錄
-    ap.add_argument("--cache", default=str(ROOT / "results/trunk_seq"), help="the score arrays and R features")  # 分數陣列與 R 特徵的快取目錄
-    ap.add_argument("--val-folds", type=int, nargs="+", default=None)  # compare：多個驗證折
-    ap.add_argument("--drop", choices=("trunk", "scores"), default=None, help="ablation: zero the trunk vectors or the per-move scores")  # 消融：主幹向量或逐手分數歸零
-    ap.add_argument("--arms", nargs="+", default=list(ARMS))  # compare：要比較的臂（tag）
-    ap.add_argument("--pairs", nargs="+", default=["T:C", "C:R0", "T:R0"])  # compare：成對比較
-    ap.add_argument("--seeds", type=int, nargs="+", default=None, help="compare: only these seeds")  # compare：只用這些種子
-    ap.add_argument("--tag", default=None, help="compare: prefix of the output file")  # compare：輸出檔名的前綴
-    ap.add_argument("--inner-frac", type=float, default=0.0)  # inner 留出玩家的比例（0 = 不留出）
-    ap.add_argument("--resample", type=int, default=1, help="number of training-question draws, cycled by epoch")  # 訓練題的抽樣次數
-    ap.add_argument("--uniqueness", action="store_true", help="weight questions by the mean uniqueness of their games")  # 依棋局獨特度加權
-    ap.add_argument("--bag", type=float, default=1.0, help="share of training players this model sees")  # bagging 的玩家比例
-    ap.add_argument("--mix", type=float, default=0.0, help="section 4L.4: share of training questions made of same-rank games of distinct other players (tag -mix<pct>)")  # 混人題比例（section 4L.4）
-    ap.add_argument("--pool", type=int, default=0, help="rfeat: which draw of training questions")  # rfeat：第幾次抽樣
-    ap.add_argument("--train-folds", type=int, default=0, help="section 4M M1: only this many of the other folds train (2: fold (v mod 4) + 1 is dropped; tag -f2)")  # section 4M M1：訓練折數
-    ap.add_argument("--train-games", type=int, default=0, help="section 4M M2: each training player keeps at most this many scored games (tag -g<n>)")  # section 4M M2：每人局數上限
-    ap.add_argument("--train-sizes", type=int, nargs=2, default=None, metavar=("MIN", "MAX"), help="section 4M M2: training question sizes (default 5 20; tag s<min>-<max>)")  # section 4M M2：訓練題的大小範圍
-    ap.add_argument("--vec-dir", default=str(VEC), help="trunk vectors (section 4M M3: results/trunk_vec_ft, tag -ft); `build --vec-dir` writes their score arrays")  # 主幹向量目錄（section 4M M3）
-    ap.add_argument("--sizes", type=int, nargs="+", default=None, help="compare: evaluate only questions of these sizes (default 5 10 20)")  # compare：只評這些題目大小
-    ap.add_argument("--pooling", choices=POOLINGS, default="meanstd", help="section 4M M4: pma = attention pooling over plies and over games (tag -pma)")  # 池化方式（section 4M M4、M134）
-    ap.add_argument("--token-enc", choices=TOKEN_ENCODERS, default="linear", help="section 4M M30: dual = board and score towers (tag -dual); clip = dual + CLIP InfoNCE between them (tag -clip)")  # token 編碼器（section 4M M30）
-    ap.add_argument("--clip-weight", type=float, default=0.1, help="M30 clip: weight of the InfoNCE in the training loss (tag -clipw<w> when not 0.1)")  # M30 clip：InfoNCE 的權重
-    ap.add_argument("--player-contrast", type=float, default=0.0, help="section 4M M33: weight of the same-player InfoNCE between paired questions (tag -pc)")  # section 4M M33：玩家對比損失的權重
-    ap.add_argument("--pair-batches", action="store_true", help="M33 diagnostic: same-player paired batches without the InfoNCE (tag -pb)")  # M33 診斷：只做配對批次
-    ap.add_argument("--pc-temp", type=float, default=0.1, help="section 4M M39: temperature of the player-contrastive loss")  # section 4M M39：對比損失的溫度
-    ap.add_argument("--pc-views", type=int, default=2, help="section 4M M39: same-player questions a group (> 2: supervised-contrastive loss)")  # section 4M M39：每組幾題同一玩家的題目
-    ap.add_argument("--r-extra-npz", default="", help="section 4M M40: npz pattern with {v}: X_tr / X_va per-question columns appended to R (tag -rh)")  # section 4M M40：附加到 R 的逐題欄位
-    ap.add_argument("--r-extra", default="", help="section 4M M36: score parts of the attention heads; R gets their 20 question columns (tag -ra)")  # section 4M M36：注意力頭的評分分段檔目錄
-    ap.add_argument("--r-extra-games", default=str(ROOT / "results/r_variants/attn_games.csv"), help="M36: the games CSV (game_key, fold)")  # M36：棋局 CSV
-    ap.add_argument("--game-aux", type=float, default=0.0, help="section 4M M134: weight of a training-only loss in which every game vector predicts its question's level (tag -ga<100 W>)")  # section 4M M134：局層輔助損失的權重
-    ap.add_argument("--width-mult", type=float, default=1.0, help="section 4M M134: multiplies the width of the C / T blocks (tag -w<M>); a --dropout other than 0.1 adds -do<100 p> to the tag")  # section 4M M134：C / T 區塊的加寬倍數
-    ap.add_argument("--ply-drop", type=float, default=0.0, help="section 4M M133: training only - every game of a batch drops a random share (uniform in 0 .. P) of its plies (tag -pd<100 P>)")  # section 4M M133：丟手比例的上限
-    ap.add_argument("--trunk-mask", type=float, default=0.0, help="section 4M M133: training only - a random share (uniform in 0 .. P) of a game's plies gets the mean trunk vector (tag -tm<100 P>)")  # section 4M M133：遮主幹向量比例的上限
-    ap.add_argument("--ext", default="", help="section 4M M135: root of an external-players set (ext_dirs); train: every step also takes --ext-batch external questions through the same network and a training-only head over the external ranks (tag -ex); build: write the set's score array")  # section 4M M135：外部玩家集合的根目錄
-    ap.add_argument("--ext-weight", type=float, default=1.0, help="M135: weight of the external cross-entropy (tag -ex<w> when not 1)")  # M135：外部交叉熵的權重
-    ap.add_argument("--ext-batch", type=int, default=32, help="M135: external questions per step")  # M135：每步的外部題數
-    ap.add_argument("--ext-frac", type=float, default=1.0, help="M135: share of the external units that train (tag suffix u<pct> when below 1)")  # M135：參與訓練的外部單位比例
-    ap.add_argument("--tag-extra", default="", help="appended as -X to the arm tag (a re-run beside the original files)")  # 附加在臂 tag 後的字串
-    ap.add_argument("--extra-games", type=int, nargs="?", const=40, default=0, choices=(0, 40, 80), help="section 4M M8: training players also draw from their games 21-40 (40, tag -x40) or 21-80 (80, tag -x80)")  # section 4M M8：額外棋局（40 或 80）
-    ap.add_argument("--swa", type=int, default=0, help="average the weights of the K inner evaluations centred on the best one instead of the best alone (tag -swaK)")  # 平均最佳點附近 K 次評估的權重
-    ap.add_argument("--pseudo", default=None, help="CV transduction: an npz with proba [Q_val, 10] aligned to the validation questions, added as soft-labelled training questions (tag -pl)")  # CV 轉導用的偽標籤機率檔
-    ap.add_argument("--pseudo-weight", type=float, default=1.0, help="weight of each pseudo-labelled question relative to a real one")  # 偽標籤題的權重
-    ap.add_argument("--with-fold0", action="store_true", help="section 4M M8, --val-fold all only: fold 0's players join the training set (tag -f0)")  # section 4M M8：第 0 折的玩家加入訓練
-    ap.add_argument("--build-folds", type=int, nargs="+", default=None, help="build: only these folds (default 1-4; 0 for the fold-0 vectors)")  # build：只處理這些折
-    ap.add_argument("--l1b-set", type=int, choices=sorted(L1B_SETS), default=3, help="section 4M M9: which L1b heads' log p feed the tokens and R (4 = heads4; tag -h4)")  # section 4M M9：使用哪一組 L1b 等級頭
-    ap.add_argument("--opp-hsl", action="store_true", help="section 4M M14: the opponent plies' Human SL token block holds the opponent's centred log p (results/scores_opp_hd[_x40]; tag -oh)")  # section 4M M14：對手手的 Human SL token 區塊改填對手著手的置中 log p
-    ap.add_argument("--opp-hsl-r", action="store_true", help="section 4M M14: --opp-hsl, and the 39 opponent-HSL question features join R (64 -> 103; tag -ohr)")  # section 4M M14：另把對手 HSL 題目特徵併入 R
-    ap.add_argument("--s-dim", type=int, default=192, help="S arm width (section 4M M21b; tag -d<dim>l<layers> when not 192/4)")  # S 臂的寬度（section 4M M21b）
-    ap.add_argument("--s-layers", type=int, default=4, help="S arm depth")  # S 臂的層數
-    ap.add_argument("--warmup-steps", type=int, default=0, help="linear LR warmup steps before the cosine schedule (tag -wu)")  # 學習率 warmup 的步數
-    ap.add_argument("--inner-questions", type=int, default=4000)  # inner 評估用的題數上限
-    ap.add_argument("--evals-per-epoch", type=int, default=4)  # 每個 epoch 評估 inner 的次數
-    ap.add_argument("--patience", type=int, default=8)  # 連續幾次沒進步就停止
-    ap.add_argument("--arm", choices=("R0", "C", "T", "S"), help="S (section 4M M21): 4-layer transformer over plies, d 192, full attention")  # 要訓練的臂
-    ap.add_argument("--val-fold", default="1", help="1-4, or 'all': train on every fold's players (the submission's models), no validation fold")  # 驗證折（1-4）或 all
-    ap.add_argument("--save-dir", default=None, help="train: write the weights (.pt + .json) here; 'all' runs always save, to results/models/ct")  # 權重的輸出目錄
-    ap.add_argument("--seed", type=int, default=0)  # 種子
-    ap.add_argument("--epochs", type=int, default=8)  # epoch 上限
-    ap.add_argument("--batch", type=int, default=32)  # 每批題數
-    ap.add_argument("--lr", type=float, default=1e-3)  # 學習率
-    ap.add_argument("--wd", type=float, default=1e-4)  # 權重衰減
-    ap.add_argument("--dropout", type=float, default=0.1)  # dropout 比例
-    ap.add_argument("--loss", choices=("ce", "kernel", "es-ft"), default="ce", help="section 4F: the score kernel's soft targets, or the expected-score fine-tune")  # 損失（section 4F）
-    ap.add_argument("--ft-epochs", type=int, default=2, help="es-ft: epochs cap of the second stage")  # es-ft 第二階段的 epoch 上限
-    ap.add_argument("--ft-lr", type=float, default=1e-4, help="es-ft: constant learning rate of the second stage")  # es-ft 第二階段的學習率
-    ap.add_argument("--ft-patience", type=int, default=8, help="es-ft: inner evaluations without improvement before stopping")  # es-ft 的 patience
-    ap.add_argument("--limit", type=int, default=0, help="smoke: only this many training questions")  # 冒煙測試：只用這麼多訓練題
-    ap.add_argument("--n-boot", type=int, default=5000)  # bootstrap 的次數
-    a = ap.parse_args(argv)  # 解析參數
-    if a.opp_hsl_r:  # -ohr 隱含 -oh
-        a.opp_hsl = True  # 一併啟用 --opp-hsl
-    if a.cmd == "train" and a.token_enc != "linear" and a.arm == "R0":  # R0 沒有 token
-        ap.error("--token-enc is for the token arms (C, T, S)")  # 參數錯誤
-    if a.cmd == "train" and a.r_extra and a.resample > 1:  # r-extra 只能接單一次抽樣
-        ap.error("--r-extra takes a single training draw (no --resample)")  # 參數錯誤
-    if a.cmd == "train" and a.pc_views < 2 or (a.cmd == "train" and a.player_contrast > 0 and a.batch % a.pc_views):  # 每組題數小於 2，或用玩家對比時批次大小不能被它整除
-        ap.error("--pc-views must be >= 2 and divide --batch")  # 參數錯誤
-    if a.cmd == "train" and (a.player_contrast > 0 or a.pair_batches) and (a.arm == "R0" or a.pseudo or a.batch % 2 or a.loss != "ce"):  # 配對批次的前提不成立
-        ap.error("--player-contrast needs a token arm, an even --batch, --loss ce and no --pseudo")  # 參數錯誤
-    if a.val_fold != "all":  # 不是 all 就必須是整數
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+    parser.add_argument("cmd", choices=("build", "rfeat", "train", "compare"))  # 子命令
+    parser.add_argument("--out", default=str(ROOT / "results/trunk_seq"))  # train 的結果檔與 compare 的比較結果的輸出目錄
+    parser.add_argument("--cache", default=str(ROOT / "results/trunk_seq"), help="the score arrays and R features")  # 分數陣列與 R 特徵的快取目錄
+    parser.add_argument("--val-folds", type=int, nargs="+", default=None)  # compare：多個驗證折
+    parser.add_argument("--drop", choices=("trunk", "scores"), default=None, help="ablation: zero the trunk vectors or the per-move scores")  # 消融：主幹向量或逐手分數歸零
+    parser.add_argument("--arms", nargs="+", default=list(ARMS))  # compare：要比較的臂（tag）
+    parser.add_argument("--pairs", nargs="+", default=["T:C", "C:R0", "T:R0"])  # compare：成對比較
+    parser.add_argument("--seeds", type=int, nargs="+", default=None, help="compare: only these seeds")  # compare：只用這些種子
+    parser.add_argument("--tag", default=None, help="compare: prefix of the output file")  # compare：輸出檔名的前綴
+    parser.add_argument("--inner-frac", type=float, default=0.0)  # inner 留出玩家的比例（0 = 不留出）
+    parser.add_argument("--resample", type=int, default=1, help="number of training-question draws, cycled by epoch")  # 訓練題的抽樣次數
+    parser.add_argument("--uniqueness", action="store_true", help="weight questions by the mean uniqueness of their games")  # 依棋局獨特度加權
+    parser.add_argument("--bag", type=float, default=1.0, help="share of training players this model sees")  # bagging 的玩家比例
+    parser.add_argument("--mix", type=float, default=0.0, help="section 4L.4: share of training questions made of same-rank games of distinct other players (tag -mix<pct>)")  # 混人題比例（section 4L.4）
+    parser.add_argument("--pool", type=int, default=0, help="rfeat: which draw of training questions")  # rfeat：第幾次抽樣
+    parser.add_argument("--train-folds", type=int, default=0, help="section 4M M1: only this many of the other folds train (2: fold (v mod 4) + 1 is dropped; tag -f2)")  # section 4M M1：訓練折數
+    parser.add_argument("--train-games", type=int, default=0, help="section 4M M2: each training player keeps at most this many scored games (tag -g<n>)")  # section 4M M2：每人局數上限
+    parser.add_argument("--train-sizes", type=int, nargs=2, default=None, metavar=("MIN", "MAX"), help="section 4M M2: training question sizes (default 5 20; tag s<min>-<max>)")  # section 4M M2：訓練題的大小範圍
+    parser.add_argument("--vec-dir", default=str(VEC), help="trunk vectors (section 4M M3: results/trunk_vec_ft, tag -ft); `build --vec-dir` writes their score arrays")  # 主幹向量目錄（section 4M M3）
+    parser.add_argument("--sizes", type=int, nargs="+", default=None, help="compare: evaluate only questions of these sizes (default 5 10 20)")  # compare：只評這些題目大小
+    parser.add_argument("--pooling", choices=POOLINGS, default="meanstd", help="section 4M M4: pma = attention pooling over plies and over games (tag -pma)")  # 池化方式（section 4M M4、M134）
+    parser.add_argument("--token-enc", choices=TOKEN_ENCODERS, default="linear", help="section 4M M30: dual = board and score towers (tag -dual); clip = dual + CLIP InfoNCE between them (tag -clip)")  # token 編碼器（section 4M M30）
+    parser.add_argument("--clip-weight", type=float, default=0.1, help="M30 clip: weight of the InfoNCE in the training loss (tag -clipw<w> when not 0.1)")  # M30 clip：InfoNCE 的權重
+    parser.add_argument("--player-contrast", type=float, default=0.0, help="section 4M M33: weight of the same-player InfoNCE between paired questions (tag -pc)")  # section 4M M33：玩家對比損失的權重
+    parser.add_argument("--pair-batches", action="store_true", help="M33 diagnostic: same-player paired batches without the InfoNCE (tag -pb)")  # M33 診斷：只做配對批次
+    parser.add_argument("--pc-temp", type=float, default=0.1, help="section 4M M39: temperature of the player-contrastive loss")  # section 4M M39：對比損失的溫度
+    parser.add_argument("--pc-views", type=int, default=2, help="section 4M M39: same-player questions a group (> 2: supervised-contrastive loss)")  # section 4M M39：每組幾題同一玩家的題目
+    parser.add_argument("--r-extra-npz", default="", help="section 4M M40: npz pattern with {v}: X_tr / X_va per-question columns appended to R (tag -rh)")  # section 4M M40：附加到 R 的逐題欄位
+    parser.add_argument("--r-extra", default="", help="section 4M M36: score parts of the attention heads; R gets their 20 question columns (tag -ra)")  # section 4M M36：注意力頭的評分分段檔目錄
+    parser.add_argument("--r-extra-games", default=str(ROOT / "results/r_variants/attn_games.csv"), help="M36: the games CSV (game_key, fold)")  # M36：棋局 CSV
+    parser.add_argument("--game-aux", type=float, default=0.0, help="section 4M M134: weight of a training-only loss in which every game vector predicts its question's level (tag -ga<100 W>)")  # section 4M M134：局層輔助損失的權重
+    parser.add_argument("--width-mult", type=float, default=1.0, help="section 4M M134: multiplies the width of the C / T blocks (tag -w<M>); a --dropout other than 0.1 adds -do<100 p> to the tag")  # section 4M M134：C / T 區塊的加寬倍數
+    parser.add_argument("--ply-drop", type=float, default=0.0, help="section 4M M133: training only - every game of a batch drops a random share (uniform in 0 .. P) of its plies (tag -pd<100 P>)")  # section 4M M133：丟手比例的上限
+    parser.add_argument("--trunk-mask", type=float, default=0.0, help="section 4M M133: training only - a random share (uniform in 0 .. P) of a game's plies gets the mean trunk vector (tag -tm<100 P>)")  # section 4M M133：遮主幹向量比例的上限
+    parser.add_argument("--ext", default="", help="section 4M M135: root of an external-players set (ext_dirs); train: every step also takes --ext-batch external questions through the same network and a training-only head over the external ranks (tag -ex); build: write the set's score array")  # section 4M M135：外部玩家集合的根目錄
+    parser.add_argument("--ext-weight", type=float, default=1.0, help="M135: weight of the external cross-entropy (tag -ex<w> when not 1)")  # M135：外部交叉熵的權重
+    parser.add_argument("--ext-batch", type=int, default=32, help="M135: external questions per step")  # M135：每步的外部題數
+    parser.add_argument("--ext-frac", type=float, default=1.0, help="M135: share of the external units that train (tag suffix u<pct> when below 1)")  # M135：參與訓練的外部單位比例
+    parser.add_argument("--tag-extra", default="", help="appended as -X to the arm tag (a re-run beside the original files)")  # 附加在臂 tag 後的字串
+    parser.add_argument("--extra-games", type=int, nargs="?", const=40, default=0, choices=(0, 40, 80), help="section 4M M8: training players also draw from their games 21-40 (40, tag -x40) or 21-80 (80, tag -x80)")  # section 4M M8：額外棋局（40 或 80）
+    parser.add_argument("--swa", type=int, default=0, help="average the weights of the K inner evaluations centred on the best one instead of the best alone (tag -swaK)")  # 平均最佳點附近 K 次評估的權重
+    parser.add_argument("--pseudo", default=None, help="CV transduction: an npz with proba [Q_val, 10] aligned to the validation questions, added as soft-labelled training questions (tag -pl)")  # CV 轉導用的偽標籤機率檔
+    parser.add_argument("--pseudo-weight", type=float, default=1.0, help="weight of each pseudo-labelled question relative to a real one")  # 偽標籤題的權重
+    parser.add_argument("--with-fold0", action="store_true", help="section 4M M8, --val-fold all only: fold 0's players join the training set (tag -f0)")  # section 4M M8：第 0 折的玩家加入訓練
+    parser.add_argument("--build-folds", type=int, nargs="+", default=None, help="build: only these folds (default 1-4; 0 for the fold-0 vectors)")  # build：只處理這些折
+    parser.add_argument("--l1b-set", type=int, choices=sorted(L1B_SETS), default=3, help="section 4M M9: which L1b heads' log p feed the tokens and R (4 = heads4; tag -h4)")  # section 4M M9：使用哪一組 L1b 等級頭
+    parser.add_argument("--opp-hsl", action="store_true", help="section 4M M14: the opponent plies' Human SL token block holds the opponent's centred log p (results/scores_opp_hd[_x40]; tag -oh)")  # section 4M M14：對手手的 Human SL token 區塊改填對手著手的置中 log p
+    parser.add_argument("--opp-hsl-r", action="store_true", help="section 4M M14: --opp-hsl, and the 39 opponent-HSL question features join R (64 -> 103; tag -ohr)")  # section 4M M14：另把對手 HSL 題目特徵併入 R
+    parser.add_argument("--s-dim", type=int, default=192, help="S arm width (section 4M M21b; tag -d<dim>l<layers> when not 192/4)")  # S 臂的寬度（section 4M M21b）
+    parser.add_argument("--s-layers", type=int, default=4, help="S arm depth")  # S 臂的層數
+    parser.add_argument("--warmup-steps", type=int, default=0, help="linear LR warmup steps before the cosine schedule (tag -wu)")  # 學習率 warmup 的步數
+    parser.add_argument("--inner-questions", type=int, default=4000)  # inner 評估用的題數上限
+    parser.add_argument("--evals-per-epoch", type=int, default=4)  # 每個 epoch 評估 inner 的次數
+    parser.add_argument("--patience", type=int, default=8)  # 連續幾次沒進步就停止
+    parser.add_argument("--arm", choices=("R0", "C", "T", "S"), help="S (section 4M M21): 4-layer transformer over plies, d 192, full attention")  # 要訓練的臂
+    parser.add_argument("--val-fold", default="1", help="1-4, or 'all': train on every fold's players (the submission's models), no validation fold")  # 驗證折（1-4）或 all
+    parser.add_argument("--save-dir", default=None, help="train: write the weights (.pt + .json) here; 'all' runs always save, to results/models/ct")  # 權重的輸出目錄
+    parser.add_argument("--seed", type=int, default=0)  # 種子
+    parser.add_argument("--epochs", type=int, default=8)  # epoch 上限
+    parser.add_argument("--batch", type=int, default=32)  # 每批題數
+    parser.add_argument("--lr", type=float, default=1e-3)  # 學習率
+    parser.add_argument("--wd", type=float, default=1e-4)  # 權重衰減
+    parser.add_argument("--dropout", type=float, default=0.1)  # dropout 比例
+    parser.add_argument("--loss", choices=("ce", "kernel", "es-ft"), default="ce", help="section 4F: the score kernel's soft targets, or the expected-score fine-tune")  # 損失（section 4F）
+    parser.add_argument("--ft-epochs", type=int, default=2, help="es-ft: epochs cap of the second stage")  # es-ft 第二階段的 epoch 上限
+    parser.add_argument("--ft-lr", type=float, default=1e-4, help="es-ft: constant learning rate of the second stage")  # es-ft 第二階段的學習率
+    parser.add_argument("--ft-patience", type=int, default=8, help="es-ft: inner evaluations without improvement before stopping")  # es-ft 的 patience
+    parser.add_argument("--limit", type=int, default=0, help="smoke: only this many training questions")  # 冒煙測試：只用這麼多訓練題
+    parser.add_argument("--n-boot", type=int, default=5000)  # bootstrap 的次數
+    args = parser.parse_args(argv)  # 解析參數
+    if args.opp_hsl_r:  # -ohr 隱含 -oh
+        args.opp_hsl = True  # 一併啟用 --opp-hsl
+    if args.cmd == "train" and args.token_enc != "linear" and args.arm == "R0":  # R0 沒有 token
+        parser.error("--token-enc is for the token arms (C, T, S)")  # 參數錯誤
+    if args.cmd == "train" and args.r_extra and args.resample > 1:  # r-extra 只能接單一次抽樣
+        parser.error("--r-extra takes a single training draw (no --resample)")  # 參數錯誤
+    if args.cmd == "train" and args.pc_views < 2 or (args.cmd == "train" and args.player_contrast > 0 and args.batch % args.pc_views):  # 每組題數小於 2，或用玩家對比時批次大小不能被它整除
+        parser.error("--pc-views must be >= 2 and divide --batch")  # 參數錯誤
+    if args.cmd == "train" and (args.player_contrast > 0 or args.pair_batches) and (args.arm == "R0" or args.pseudo or args.batch % 2 or args.loss != "ce"):  # 配對批次的前提不成立
+        parser.error("--player-contrast needs a token arm, an even --batch, --loss ce and no --pseudo")  # 參數錯誤
+    if args.val_fold != "all":  # 不是 all 就必須是整數
         try:  # 嘗試轉成整數
-            a.val_fold = int(a.val_fold)  # 轉換
+            args.val_fold = int(args.val_fold)  # 轉換
         except ValueError:  # 不是整數
-            ap.error("--val-fold takes 1-4 or 'all'")  # 參數錯誤
-    if a.val_fold == 0 or 0 in (a.val_folds or []):  # 第 0 折不當驗證折
-        ap.error("fold 0 is not used here")  # 參數錯誤
-    if a.val_fold == "all" and a.cmd == "compare":  # compare 需要驗證折
-        ap.error("compare takes validation folds")  # 參數錯誤
-    if a.train_sizes and not (5 <= a.train_sizes[0] <= a.train_sizes[1] <= 20):  # 題目大小範圍不合法
-        ap.error("--train-sizes takes 5 <= MIN <= MAX <= 20")  # 參數錯誤
-    if a.train_games and a.train_games < (a.train_sizes[1] if a.train_sizes else 20):  # 局數上限小於最大的題目大小
-        ap.error("--train-games must cover the largest training question size (give --train-sizes)")  # 參數錯誤
-    if a.ext and a.cmd == "train" and (a.pooling != "meanstd" or a.pseudo or a.loss == "es-ft" or a.resample > 1 or a.arm == "S"):  # 外部集合只支援部分組合
-        ap.error("--ext is implemented for the C / T / R0 arms with mean/std pooling, a single draw, no --pseudo and no es-ft stage")  # 參數錯誤
-    if a.ext and a.cmd == "build":  # build --ext：外部集合的建置
-        return ext_build(a)  # 建外部集合的分數陣列
-    return {"build": build, "rfeat": rfeat, "train": train, "compare": compare}[a.cmd](a)  # 依子命令執行
+            parser.error("--val-fold takes 1-4 or 'all'")  # 參數錯誤
+    if args.val_fold == 0 or 0 in (args.val_folds or []):  # 第 0 折不當驗證折
+        parser.error("fold 0 is not used here")  # 參數錯誤
+    if args.val_fold == "all" and args.cmd == "compare":  # compare 需要驗證折
+        parser.error("compare takes validation folds")  # 參數錯誤
+    if args.train_sizes and not (5 <= args.train_sizes[0] <= args.train_sizes[1] <= 20):  # 題目大小範圍不合法
+        parser.error("--train-sizes takes 5 <= MIN <= MAX <= 20")  # 參數錯誤
+    if args.train_games and args.train_games < (args.train_sizes[1] if args.train_sizes else 20):  # 局數上限小於最大的題目大小
+        parser.error("--train-games must cover the largest training question size (give --train-sizes)")  # 參數錯誤
+    if args.ext and args.cmd == "train" and (args.pooling != "meanstd" or args.pseudo or args.loss == "es-ft" or args.resample > 1 or args.arm == "S"):  # 外部集合只支援部分組合
+        parser.error("--ext is implemented for the C / T / R0 arms with mean/std pooling, a single draw, no --pseudo and no es-ft stage")  # 參數錯誤
+    if args.ext and args.cmd == "build":  # build --ext：外部集合的建置
+        return ext_build(args)  # 建外部集合的分數陣列
+    return {"build": build, "rfeat": rfeat, "train": train, "compare": compare}[args.cmd](args)  # 依子命令執行
 
 
 if __name__ == "__main__":  # 直接執行時

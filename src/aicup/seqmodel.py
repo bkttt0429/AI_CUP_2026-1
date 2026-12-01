@@ -133,17 +133,17 @@ class CTMSeqEncoder(_Encoder):  # 每手一個 tick 的 CTM 編碼器
 
     def __init__(self, d_in, cfg):  # 建立 CTM 的各個部件
         super().__init__(d_in)  # 建立標準化參數
-        n, hist = cfg.d_latent, cfg.history  # 神經元數與歷史長度
-        pairs = torch.triu_indices(n, n).T  # 所有 i <= j 的神經元對
+        n_neurons, hist = cfg.d_latent, cfg.history  # 神經元數與歷史長度
+        pairs = torch.triu_indices(n_neurons, n_neurons).T  # 所有 i <= j 的神經元對
         perm = torch.randperm(len(pairs), generator=torch.Generator().manual_seed(cfg.seed))  # 以種子固定的隨機順序
         self.register_buffer("idx", pairs[perm[:cfg.n_sync]].clone())  # 取前 n_sync 對，隨權重存檔
         self.r = nn.Parameter(torch.zeros(cfg.n_sync))  # 每一對的衰減參數 r
-        b_a, b_z = 1 / math.sqrt(n + hist), 1 / math.sqrt(n)  # 初始狀態的均勻分布範圍
-        self.A0 = nn.Parameter(torch.empty(n, hist).uniform_(-b_a, b_a))  # 可學的初始前激活歷史
-        self.z0 = nn.Parameter(torch.empty(n).uniform_(-b_z, b_z))  # 可學的初始潛在向量
+        b_a, b_z = 1 / math.sqrt(n_neurons + hist), 1 / math.sqrt(n_neurons)  # 初始狀態的均勻分布範圍
+        self.A0 = nn.Parameter(torch.empty(n_neurons, hist).uniform_(-b_a, b_a))  # 可學的初始前激活歷史
+        self.z0 = nn.Parameter(torch.empty(n_neurons).uniform_(-b_z, b_z))  # 可學的初始潛在向量
         self.enc = nn.Sequential(nn.Linear(d_in, cfg.hidden), nn.LayerNorm(cfg.hidden), nn.SiLU())  # 步驟輸入的編碼層
-        self.synapse = nn.Sequential(nn.Linear(n + cfg.hidden, 2 * n), nn.GLU(), nn.LayerNorm(n))  # 深度 1 的 synapse
-        self.nlm = _NLM(n, hist, cfg.nlm_hidden)  # 神經元層級模型
+        self.synapse = nn.Sequential(nn.Linear(n_neurons + cfg.hidden, 2 * n_neurons), nn.GLU(), nn.LayerNorm(n_neurons))  # 深度 1 的 synapse
+        self.nlm = _NLM(n_neurons, hist, cfg.nlm_hidden)  # 神經元層級模型
         self.out = zero_linear(cfg.n_sync)  # 由同步量讀出的零初始化輸出層
 
     def delta(self, X, mask):  # 逐手遞迴計算修正量
@@ -202,32 +202,32 @@ class _MambaBlock(nn.Module):  # 一個 Mamba 區塊
     """Pre-norm residual block: expand, split into a gate and a path through a causal depthwise convolution and the selective
     state-space scan x_t = exp(delta_t A) x_{t-1} + delta_t B_t u_t, y_t = C_t x_t + D u_t, whose delta, B and C depend on the input."""
 
-    def __init__(self, d, d_state, d_conv, expand):  # 建立區塊的各層
+    def __init__(self, d_model, d_state, d_conv, expand):  # 建立區塊的各層
         super().__init__()  # 初始化 nn.Module
-        e = expand * d  # 擴展後的寬度
+        e = expand * d_model  # 擴展後的寬度
         self.d_state = d_state  # 狀態維度
-        self.norm = nn.LayerNorm(d)  # pre-norm 的正規化層
-        self.proj_in = nn.Linear(d, 2 * e)  # 投影成路徑與閘門兩份
+        self.norm = nn.LayerNorm(d_model)  # pre-norm 的正規化層
+        self.proj_in = nn.Linear(d_model, 2 * e)  # 投影成路徑與閘門兩份
         self.conv = nn.Conv1d(e, e, d_conv, padding=d_conv - 1, groups=e)  # 逐通道卷積；只取前 T 個輸出即為因果
         self.params = nn.Linear(e, e + 2 * d_state)  # 由輸入產生 delta、B、C
         self.A_log = nn.Parameter(torch.log(torch.arange(1, d_state + 1, dtype=torch.float32)).repeat(e, 1))  # A 的對數，初值為 log 1..N
         self.D = nn.Parameter(torch.ones(e))  # 直通項 D
-        self.proj_out = nn.Linear(2 * e, d)  # 投影回原本的寬度
+        self.proj_out = nn.Linear(2 * e, d_model)  # 投影回原本的寬度
 
     def forward(self, x):  # 區塊的前向計算
         T = x.shape[1]  # 序列長度
-        u, gate = self.proj_in(self.norm(x)).chunk(2, dim=-1)  # 拆成路徑與閘門
-        u = F.silu(self.conv(u.transpose(1, 2))[:, :, :T].transpose(1, 2))  # 因果卷積：只留前 T 個輸出
-        delta, B, C = self.params(u).split([u.shape[-1], self.d_state, self.d_state], dim=-1)  # 依輸入產生的掃描參數
+        scan_input, gate = self.proj_in(self.norm(x)).chunk(2, dim=-1)  # 拆成路徑與閘門
+        scan_input = F.silu(self.conv(scan_input.transpose(1, 2))[:, :, :T].transpose(1, 2))  # 因果卷積：只留前 T 個輸出
+        delta, B, C = self.params(scan_input).split([scan_input.shape[-1], self.d_state, self.d_state], dim=-1)  # 依輸入產生的掃描參數
         delta = F.softplus(delta)  # 讓步長保持為正
         step = torch.exp(-delta.unsqueeze(-1) * torch.exp(self.A_log))  # 離散化的衰減 exp(delta_t A)：[B, T, e, N]
-        drive = torch.einsum("bte,btn,bte->bten", delta, B, u)  # 每一步的輸入項 delta_t B_t u_t
-        state = torch.zeros(x.shape[0], u.shape[-1], self.d_state, dtype=x.dtype, device=x.device)  # 初始狀態為 0
+        drive = torch.einsum("bte,btn,bte->bten", delta, B, scan_input)  # 每一步的輸入項 delta_t B_t u_t
+        state = torch.zeros(x.shape[0], scan_input.shape[-1], self.d_state, dtype=x.dtype, device=x.device)  # 初始狀態為 0
         ys = []  # 各步的輸出
         for t in range(T):  # 依序掃描每一步
             state = step[:, t] * state + drive[:, t]  # 狀態更新
             ys.append(torch.einsum("ben,bn->be", state, C[:, t]))  # 讀出 C_t x_t
-        y = torch.stack(ys, dim=1) + u * self.D  # 加上直通項
+        y = torch.stack(ys, dim=1) + scan_input * self.D  # 加上直通項
         return x + self.proj_out(torch.cat([F.silu(y), F.silu(gate)], dim=-1))  # 路徑與閘門串接投影後做殘差連接
 
 
@@ -279,7 +279,7 @@ def _to_device(seq, idx, device):  # 取出一批並搬到裝置上
 def _balanced_ce(model, seq, idx, cfg, w_of):  # 評估類別平衡交叉熵
     """Class-balanced CE (mean over the games of `idx`, weights w_of per game) and the mean ‖Δ‖²; no grad."""
     model.eval()  # 切到評估模式
-    tot, wsum, dsq, n = 0.0, 0.0, 0.0, 0  # 加權損失、權重和、Δ 平方和、局數
+    tot, wsum, dsq, n_games = 0.0, 0.0, 0.0, 0  # 加權損失、權重和、Δ 平方和、局數
     with torch.no_grad():  # 評估時不需梯度
         for b in _batches(seq, idx, cfg.batch):  # 逐批計算
             X, mask, base, y = _to_device(seq, b, cfg.device)  # 搬到裝置
@@ -288,8 +288,8 @@ def _balanced_ce(model, seq, idx, cfg, w_of):  # 評估類別平衡交叉熵
             tot += float((F.cross_entropy(logits, y, reduction="none") * w).sum())  # 累加加權交叉熵
             wsum += float(w.sum())  # 累加權重
             dsq += float((logits - base).pow(2).sum(dim=-1).sum())  # 累加 ‖Δ‖²
-            n += len(b)  # 累加局數
-    return tot / max(wsum, 1e-12), dsq / max(n, 1)  # 加權平均 CE 與平均 ‖Δ‖²
+            n_games += len(b)  # 累加局數
+    return tot / max(wsum, 1e-12), dsq / max(n_games, 1)  # 加權平均 CE 與平均 ‖Δ‖²
 
 
 def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
@@ -297,7 +297,7 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
     Inner validation: inner_frac of each rank's players (settrain.inner_players, INNER_SEED), class-balanced CE evaluated
     at step 0 and evals_per_epoch times per epoch, the best weights kept, stop after `patience` evaluations without a
     lower CE. Weights: every rank the same total weight over the training games."""
-    t0 = time.time()  # 開始計時
+    start_time = time.time()  # 開始計時
     device = cfg.device  # 執行裝置
     inner = inner_players(seq["player_id"], seq["rank_idx"], cfg.inner_frac, INNER_SEED) if cfg.inner_frac > 0 else np.zeros(len(seq["rank_idx"]), dtype=bool)  # 標出內層驗證玩家的棋局
     train_idx, inner_idx = np.flatnonzero(~inner), np.flatnonzero(inner)  # 訓練與內層的棋局索引
@@ -343,7 +343,7 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
     evaluate()  # 第 0 步先評估一次
     for epoch in range(cfg.epochs):  # 逐個 epoch 訓練
         model.train()  # 訓練模式
-        run, nb = 0.0, 0  # 累計損失與批次數
+        run, n_batches = 0.0, 0  # 累計損失與批次數
         for b in _batches(seq, train_idx, cfg.batch, rng):  # 打亂後逐批訓練
             X, mask, base, y = _to_device(seq, b, device)  # 搬到裝置
             w = torch.from_numpy(w_all[b]).to(device, torch.float64)  # 這批棋局的權重
@@ -355,12 +355,12 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
             loss.backward()  # 反向傳播
             opt.step()  # 更新權重
             run += loss.item()  # 累計損失
-            nb += 1  # 累計批次數
+            n_batches += 1  # 累計批次數
             step += 1  # 累計步數
             if step % eval_every == 0 and evaluate():  # 定期評估，達到停止條件時
                 stopped = True  # 記下提早停止
                 break  # 跳出批次迴圈
-        losses.append(run / max(nb, 1))  # 記錄這個 epoch 的平均損失
+        losses.append(run / max(n_batches, 1))  # 記錄這個 epoch 的平均損失
         if stopped:  # 已提早停止
             break  # 結束訓練
     if best is not None:  # 有內層評估的最佳狀態
@@ -371,7 +371,7 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
             "inner_ce_init": history[0][1] if history else None, "inner_ce_best": best["ce"] if best else None,  # 初始與最佳的內層 CE
             "inner_dsq_best": best["dsq"] if best else None, "best_epoch": best["epoch"] if best else float(cfg.epochs),  # 最佳時的 ‖Δ‖² 與 epoch
             "stopped_early": bool(stopped), "history": [(float(e), float(c), float(d)) for e, c, d in history], "losses": losses,  # 是否提早停止、評估紀錄與損失
-            "steps_run": int(step), "n_params": int(sum(p.numel() for p in model.parameters())), "wall_seconds": time.time() - t0,  # 步數、參數量與耗時
+            "steps_run": int(step), "n_params": int(sum(p.numel() for p in model.parameters())), "wall_seconds": time.time() - start_time,  # 步數、參數量與耗時
             "step_names_mean": mean.tolist(), "step_names_std": std.tolist()}  # 步驟輸入的標準化參數
     return model, meta  # 回傳模型與紀錄
 

@@ -19,44 +19,44 @@ from aicup.qeval import SIZES, balanced_mean_over_n, paired_diff  # noqa: E402  
 
 b, s2, mb, ES, FOLDS, REC, SM = m3.b, m3.s2, m3.mb, m3.ES, m3.FOLDS, m3.REC, m3.SM  # 沿用 m103 匯入的模組、驗證折、配方表與計分矩陣
 FIVE = ("v3", "v5", "s2", "s3c", "s3")  # 五個投票配方的名稱
-WS = (0.1, 0.2, 0.3, 0.5, 0.75, 1.0)  # 融合權重 w 的網格
+WEIGHT_GRID = (0.1, 0.2, 0.3, 0.5, 0.75, 1.0)  # 融合權重 w 的網格
 ARMS = ("A", "B", "A_big", "B_big", "B_lambda_3")  # 探針的各臂（A、B、加大版與 lambda 3）
 
 
-def rule75u(P, Ls):  # 套用 ct75u 規則（供其他實驗匯入）
-    """Base decision and the ct75u rule's decision for base probabilities P (as m109_error_budget.py)."""
+def rule75u(base_proba, Ls):  # 套用 ct75u 規則（供其他實驗匯入）
+    """Base decision and the ct75u rule's decision for base probabilities base_proba (as m109_error_budget.py)."""
     dR, dA = {}, {}  # 各配方的邊界區決策與不受限決策
     for name in REC:  # 逐一配方
-        d0, dA[name], dR[name], _, region = mb.decisions(P, Ls[name], 0.5, 3.0, 0.6)  # 基礎決策、兩種決策與邊界區
+        base_decision, dA[name], dR[name], _, region = mb.decisions(base_proba, Ls[name], 0.5, 3.0, 0.6)  # 基礎決策、兩種決策與邊界區
     d44 = dR["v44"]  # ct44 規則（v44 配方）的邊界區決策
-    keep = d44 != d0  # ct44 相對基礎決策有改動的題，這些改動要保留
-    d = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 規則：ct44 沒改的題在 v3、v5（SP 與 SP2e）一致時才改採 v5
-    for votes, ref, mask in ((np.stack([dR[k] for k in FIVE]), d44, keep), (np.stack([dA[k] for k in FIVE]), d0, ~region & ~keep)):  # 兩類題：ct44 改過的題、邊界區以外的題
+    keep = d44 != base_decision  # ct44 相對基礎決策有改動的題，這些改動要保留
+    ct75u_decision = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 規則：ct44 沒改的題在 v3、v5（SP 與 SP2e）一致時才改採 v5
+    for votes, ref, mask in ((np.stack([dR[k] for k in FIVE]), d44, keep), (np.stack([dA[k] for k in FIVE]), base_decision, ~region & ~keep)):  # 兩類題：ct44 改過的題、邊界區以外的題
         alt = ref.copy()  # 除了參考答案以外的多數答案，先設成參考答案
-        cnt = np.zeros(len(P), int)  # 該多數答案的票數，從 0 開始
+        cnt = np.zeros(len(base_proba), int)  # 該多數答案的票數，從 0 開始
         for c in range(10):  # 逐一答案
             k_ = (votes == c).sum(0)  # 五個配方中投給答案 c 的票數
             better = (c != ref) & (k_ > cnt)  # c 不是參考答案且票數超過目前最多的題
             alt = np.where(better, c, alt)  # 這些題把其他答案更新為 c
             cnt = np.where(better, k_, cnt)  # 同步更新其他答案的最多票數
         s = mask & (cnt >= 5)  # 屬於本類且五個配方全票的題
-        d[s] = alt[s]  # 全票的題才改成那個多數答案
-    return d0, d  # 回傳基礎決策與 ct75u 規則決策
+        ct75u_decision[s] = alt[s]  # 全票的題才改成那個多數答案
+    return base_decision, ct75u_decision  # 回傳基礎決策與 ct75u 規則決策
 
 
 def compose_rules(P, LQ, l28, locked):  # 重現 ct44 與 ct75u 的手工組成規則（M129、M137b、M137f 的建檔流程共用）
     """P 是基礎機率、LQ 是各來源的每題證據；回傳（ct44 規則的答案, ct75u 規則的答案）。l28 是 ct28 的答案、locked 是 ct28 鎖定題的遮罩，由呼叫端傳入。"""
-    dR, dA = {}, {}  # 各來源的邊界區決策與全域決策
+    dR, global_decisions = {}, {}  # 各來源的邊界區決策與全域決策
     for name in LQ:  # 逐一來源
         d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6)  # 這個來源的基礎決策、全域決策、邊界區決策與邊界區
         dR[name] = np.where(locked, l28, dr)  # 邊界區決策；鎖定題固定為 ct28 的答案
-        dA[name] = np.where(locked, l28, da)  # 全域決策，鎖定題同樣固定為 ct28 的答案
+        global_decisions[name] = np.where(locked, l28, da)  # 全域決策，鎖定題同樣固定為 ct28 的答案
     base = np.where(locked, l28, d0)  # 基礎答案，鎖定題用 ct28 的答案
     d44 = dR["v44"]  # ct44 的答案（v44 來源的邊界區決策）
     keep = d44 != base  # ct44 相對基礎答案改過的題
     fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # 起點＝ct44 的答案，ct44 沒改的題在 v3、v5 一致時採 v5
     vR = np.stack([dR[k] for k in FIVE])  # 五個投票來源的邊界區決策疊成陣列
-    vA = np.stack([dA[k] for k in FIVE])  # 五個投票來源的全域決策疊成陣列
+    vA = np.stack([global_decisions[k] for k in FIVE])  # 五個投票來源的全域決策疊成陣列
     rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44)  # ct44 改過的題中，五票一致且反對 ct44 答案的題
     out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base)  # 未改過、非鎖定且在邊界區外，五票一致要改答案的題
     fin[rev] = vR[0][rev]  # ct44 改過而被五票一致反對的題改用該票
@@ -68,71 +68,71 @@ def main():  # 命令列進入點
     ap = argparse.ArgumentParser()  # 建立命令列參數解析器
     ap.add_argument("--proba", default="results/r_variants/m107_proba.npz")  # --proba：M107 各臂驗證機率的檔案路徑
     a_ = ap.parse_args()  # 解析命令列參數
-    Z = np.load(ROOT / a_.proba)  # 讀入 M107 各臂的驗證機率
+    probe_proba = np.load(ROOT / a_.proba)  # 讀入 M107 各臂的驗證機率
     V, T, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"])  # 讀入 5e 與各識別器的輸出
-    Fd = {}  # 各驗證折準備好的資料，以折為鍵
-    for v in FOLDS:  # 逐一驗證折準備錨點證據
-        y, n, pid, q = m3.load_fold(v)  # 本折題目的標籤、局數、玩家與題目資料
+    fold_data = {}  # 各驗證折準備好的資料，以折為鍵
+    for fold in FOLDS:  # 逐一驗證折準備錨點證據
+        labels, n_games, pid, q = m3.load_fold(fold)  # 本折題目的標籤、局數、玩家與題目資料
         gk = list(q["game_keys"])  # 每題的對局鍵
-        Tn = np.array([b.TN[int(m)] for m in n])[:, None]  # 依每題局數查出的溫度，排成直行以便相乘
-        Ls = {}  # 各配方的每題證據
+        Tn = np.array([b.TN[int(m)] for m in n_games])[:, None]  # 依每題局數查出的溫度，排成直行以便相乘
+        recipe_evidence = {}  # 各配方的每題證據
         for name, (idn, enc, cc, temp, pi0, bmin, scale) in REC.items():  # 逐一配方
-            ev = m3.evidence(V[idn], v, cc, pi0, bmin, scale)  # 主識別器的每局證據
-            ee = m3.evidence(V["enc"], v, 0, pi0, bmin, m3.R_ENC) if enc else {}  # 配方選用編碼器時再取編碼器的每局證據，否則為空
+            ev = m3.evidence(V[idn], fold, cc, pi0, bmin, scale)  # 主識別器的每局證據
+            ee = m3.evidence(V["enc"], fold, 0, pi0, bmin, m3.R_ENC) if enc else {}  # 配方選用編碼器時再取編碼器的每局證據，否則為空
             L = np.stack([sum((ev.get(k, m3.Z10) + b.U_ENC * ee.get(k, m3.Z10) for k in g_), m3.Z10) for g_ in gk])  # 每題的總證據：各局主證據與加權的編碼器證據加總
-            Ls[name] = L * Tn if temp else L  # 必要時溫度縮放，存成這個配方的每題證據
-        Fd[v] = (np.asarray(y), np.asarray(n), np.asarray(pid), Ls)  # 存下本折的資料
+            recipe_evidence[name] = L * Tn if temp else L  # 必要時溫度縮放，存成這個配方的每題證據
+        fold_data[fold] = (np.asarray(labels), np.asarray(n_games), np.asarray(pid), recipe_evidence)  # 存下本折的資料
     half = (list(FOLDS[:2]), list(FOLDS[2:]))  # 交叉擬合的兩半折
-    fi = {v: i for i, v in enumerate(FOLDS)}  # 折編號對應到折清單中的位置
+    fold_index = {v: i for i, v in enumerate(FOLDS)}  # 折編號對應到折清單中的位置
     picks = None  # 每臂每折選到的權重，第一組種子上才選
     rep = {}  # 要寫出的報告
-    ok = []  # 兩組種子各自是否通過登記檢定
+    pass_flags = []  # 兩組種子各自是否通過登記檢定
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
-        S0, SU = {}, {}  # 基礎層與套用 ct75u 規則後的分數，以 (臂, w) 為鍵 -> 各折的清單
-        for v in FOLDS:  # 逐一驗證折
-            y, n, pid, Ls = Fd[v]  # 取出本折的標籤、局數、玩家與各配方證據
-            P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 基礎集成機率：各結構與本組種子的平均
-            d0, du = rule75u(P, Ls)  # 基礎決策與 ct75u 規則決策
-            S0.setdefault(("base", 0), []).append(SM[d0, y])  # 不併入探針的基礎層基準分數
-            SU.setdefault(("base", 0), []).append(SM[du, y])  # 不併入探針、套用 ct75u 規則後的基準分數
+        base_scores, ct75u_scores = {}, {}  # 基礎層與套用 ct75u 規則後的分數，以 (臂, w) 為鍵 -> 各折的清單
+        for fold in FOLDS:  # 逐一驗證折
+            labels, n_games, pid, recipe_evidence = fold_data[fold]  # 取出本折的標籤、局數、玩家與各配方證據
+            P = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 基礎集成機率：各結構與本組種子的平均
+            base_decision, ct75u_decision = rule75u(P, recipe_evidence)  # 基礎決策與 ct75u 規則決策
+            base_scores.setdefault(("base", 0), []).append(SM[base_decision, labels])  # 不併入探針的基礎層基準分數
+            ct75u_scores.setdefault(("base", 0), []).append(SM[ct75u_decision, labels])  # 不併入探針、套用 ct75u 規則後的基準分數
             for arm in ARMS:  # 探針的每一臂
-                Q = np.log(np.clip(Z[f"{arm}__{v}"].astype(np.float64), 1e-9, None))  # 這一臂探針在本折的對數機率（先截到 1e-9 以上）
+                Q = np.log(np.clip(probe_proba[f"{arm}__{fold}"].astype(np.float64), 1e-9, None))  # 這一臂探針在本折的對數機率（先截到 1e-9 以上）
                 assert len(Q) == len(P)  # 探針與基礎機率的題目須對齊
-                for w in WS:  # 每個融合權重
+                for w in WEIGHT_GRID:  # 每個融合權重
                     Pf = P * np.exp(w * (Q - Q.max(1, keepdims=True)))  # 對數線性併入：基礎機率乘上探針機率的 w 次方
                     Pf /= Pf.sum(1, keepdims=True)  # 重新正規化成機率
-                    d0, du = rule75u(Pf, Ls)  # 併入後的基礎決策與 ct75u 規則決策
-                    S0.setdefault((arm, w), []).append(SM[d0, y])  # 記下這個 (臂, w) 的基礎層逐題分數
-                    SU.setdefault((arm, w), []).append(SM[du, y])  # 記下這個 (臂, w) 套用 ct75u 規則後的逐題分數
-        ys = [Fd[v][0] for v in FOLDS]  # 各折的標籤
-        ns = [Fd[v][1] for v in FOLDS]  # 各折的每題局數
-        y, n, pid = (np.concatenate([Fd[v][k] for v in FOLDS]) for k in (0, 1, 2))  # 各折合併後的標籤、局數與玩家，供成對比較
-        fs = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES) for s_, yy, nn in zip(S[k], ys, ns)])  # noqa: E731  算出某組分數在各折的類別平衡分數
+                    base_decision, ct75u_decision = rule75u(Pf, recipe_evidence)  # 併入後的基礎決策與 ct75u 規則決策
+                    base_scores.setdefault((arm, w), []).append(SM[base_decision, labels])  # 記下這個 (臂, w) 的基礎層逐題分數
+                    ct75u_scores.setdefault((arm, w), []).append(SM[ct75u_decision, labels])  # 記下這個 (臂, w) 套用 ct75u 規則後的逐題分數
+        fold_labels = [fold_data[v][0] for v in FOLDS]  # 各折的標籤
+        fold_n_games = [fold_data[v][1] for v in FOLDS]  # 各折的每題局數
+        labels, n_games, pid = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in (0, 1, 2))  # 各折合併後的標籤、局數與玩家，供成對比較
+        fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES) for s_, yy, nn in zip(S[k], fold_labels, fold_n_games)])  # noqa: E731  算出某組分數在各折的類別平衡分數
         if picks is None:  # 只在第一組種子上選權重
             picks = {}  # 每臂每折的權重
             for arm in ARMS:  # 逐一臂
-                best = lambda fl: max(WS, key=lambda w: fs(S0, (arm, w))[[fi[v] for v in fl]].mean())  # noqa: E731  在指定折上基礎層分數最高的權重
+                best = lambda fl: max(WEIGHT_GRID, key=lambda w: fold_scores(base_scores, (arm, w))[[fold_index[v] for v in fl]].mean())  # noqa: E731  在指定折上基礎層分數最高的權重
                 picks[arm] = {**{v: best(half[1]) for v in half[0]}, **{v: best(half[0]) for v in half[1]}}  # 每折用另一半選出的權重
             print("weights picked on the other half of the folds (seeds 0-2): " + "  ".join(f"{a}: {[picks[a][v] for v in FOLDS]}" for a in ARMS))  # 印出選到的權重
             for arm in ARMS:  # 逐一臂
-                print(f"    {arm:11s} base-level score by weight: " + "  ".join(f"w={w}: {fs(S0, (arm, w)).mean():.4f}" for w in WS))  # 各權重的基礎層分數
-        cf = lambda S, arm: [S[(arm, picks[arm][v])][fi[v]] for v in FOLDS] if arm != "base" else S[("base", 0)]  # noqa: E731  取交叉擬合權重下各折的逐題分數
-        print(f"\n=== seeds {seeds}: base ensemble {fs(S0, ('base', 0)).mean():.4f}; after the ct75u rule {fs(SU, ('base', 0)).mean():.4f} ===")  # 基準分數
+                print(f"    {arm:11s} base-level score by weight: " + "  ".join(f"w={w}: {fold_scores(base_scores, (arm, w)).mean():.4f}" for w in WEIGHT_GRID))  # 各權重的基礎層分數
+        cf = lambda S, arm: [S[(arm, picks[arm][v])][fold_index[v]] for v in FOLDS] if arm != "base" else S[("base", 0)]  # noqa: E731  取交叉擬合權重下各折的逐題分數
+        print(f"\n=== seeds {seeds}: base ensemble {fold_scores(base_scores, ('base', 0)).mean():.4f}; after the ct75u rule {fold_scores(ct75u_scores, ('base', 0)).mean():.4f} ===")  # 基準分數
 
         def cmp(S, new, old, tag):  # 比較兩臂的成對差
             A_, B_ = cf(S, new), cf(S, old)  # 新舊兩臂在交叉擬合權重下各折的逐題分數
-            d = paired_diff(np.concatenate(A_), np.concatenate(B_), y, pid, n, sizes=SIZES, n=3000)  # 合併各折後的成對差與信賴區間
-            pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES)) for a, c, yy, nn in zip(A_, B_, ys, ns)]  # 各折的類別平衡分數差
+            d = paired_diff(np.concatenate(A_), np.concatenate(B_), labels, pid, n_games, sizes=SIZES, n=3000)  # 合併各折後的成對差與信賴區間
+            pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES)) for a, c, yy, nn in zip(A_, B_, fold_labels, fold_n_games)]  # 各折的類別平衡分數差
             print(f"  [{tag}] base+{new:10s} vs {('base+' + old) if old != 'base' else 'base':15s} {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf), flush=True)  # 印出這項比較的差、信賴區間與各折差
             rep[f"{seeds[0]}|{tag}|{new} vs {old}"] = {**d, "per_fold": pf}  # 以（種子組、標籤、比較對象）為鍵記錄到報告
             return d, pf  # 回傳成對差與各折差
-        d, pf = cmp(S0, "B", "A", "base level")  # 登記的檢定：基礎 + B 對基礎 + A 的基礎層成對差
-        ok.append((d["ci95"][0] > 0) and (d["diff"] >= 0.0025) and (sum(e > 0 for e in pf) >= 3))  # M37：CI 下界 > 0、差 >= 0.0025、至少三折為正才算過
+        d, pf = cmp(base_scores, "B", "A", "base level")  # 登記的檢定：基礎 + B 對基礎 + A 的基礎層成對差
+        pass_flags.append((d["ci95"][0] > 0) and (d["diff"] >= 0.0025) and (sum(e > 0 for e in pf) >= 3))  # M37：CI 下界 > 0、差 >= 0.0025、至少三折為正才算過
         for new, old in (("B", "base"), ("A", "base"), ("B_big", "A_big"), ("B_big", "base"), ("A_big", "base"), ("B_lambda_3", "A"), ("B_lambda_3", "base")):  # 只報告的基礎層比較
-            cmp(S0, new, old, "base level")  # 基礎層的差
+            cmp(base_scores, new, old, "base level")  # 基礎層的差
         for new, old in (("B", "A"), ("B", "base"), ("B_big", "A_big"), ("B_big", "base"), ("B_lambda_3", "base")):  # 只報告的 ct75u 規則後比較
-            cmp(SU, new, old, "after ct75u rule")  # 套用錨點規則後的差
-    passed = bool(all(ok))  # 兩組種子都過才算通過
+            cmp(ct75u_scores, new, old, "after ct75u rule")  # 套用錨點規則後的差
+    passed = bool(all(pass_flags))  # 兩組種子都過才算通過
     print(f"\nREGISTERED TEST (base + B vs base + A at the base level, M37 on both seed sets): {'PASS' if passed else 'NO'}")  # 印出登記檢定的結果
     rep["passed"] = passed  # 通過與否寫入報告
     rep["picks"] = {a: {str(v): w for v, w in picks[a].items()} for a in ARMS}  # 各臂各折選到的權重寫入報告

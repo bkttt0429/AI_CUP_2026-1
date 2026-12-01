@@ -31,40 +31,40 @@ def thin(z, rho, seed):  # 把錨點稀疏到 rho 倍的密度
 
 
 def gain(z_cal, z_eval, scale, seeds):  # 給定密度與權重倍數下的 CV 增益
-    S_new, S_old, pf, ys, ns, pids = [], [], [], [], [], []  # 收集各折結果
+    S_new, S_old, fold_diffs, fold_truths, fold_n_games, pids = [], [], [], [], [], []  # 收集各折結果
     for v in FOLDS:  # 逐一驗證折
-        y, n, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
-        P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+        truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
+        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
         edges, cal, _, _ = s2.fit(z_cal, z_cal["fold"] != v)  # 只用其餘三折校準
-        te = np.flatnonzero(z_eval["fold"] == v)  # 本折的查詢
-        tb = z_eval["target_black"][te]  # 這些查詢中本人是否執黑
-        band = np.where(tb, np.searchsorted(edges[False], z_eval["opp_m"][te]), np.searchsorted(edges[True], z_eval["opp_m"][te]))  # 對手查詢的帶（對手執另一色）
-        g = s2.group_of(z_eval["hd"][te], tb)  # 依讓子數與本人執色分組
-        lab = z_eval["opp_lab"][te]  # 對手查詢配對到的標籤
-        logE = np.zeros((len(te), 10))  # 每個查詢對十個等級的對數證據，先填 0
+        fold_queries = np.flatnonzero(z_eval["fold"] == v)  # 本折的查詢
+        tb = z_eval["target_black"][fold_queries]  # 這些查詢中本人是否執黑
+        band = np.where(tb, np.searchsorted(edges[False], z_eval["opp_m"][fold_queries]), np.searchsorted(edges[True], z_eval["opp_m"][fold_queries]))  # 對手查詢的帶（對手執另一色）
+        g = s2.group_of(z_eval["hd"][fold_queries], tb)  # 依讓子數與本人執色分組
+        lab = z_eval["opp_lab"][fold_queries]  # 對手查詢配對到的標籤
+        logE = np.zeros((len(fold_queries), 10))  # 每個查詢對十個等級的對數證據，先填 0
         for k in (0, 1, 2):  # 三個分組
             s = g == k  # 屬於這個分組的查詢
             a = scale * cal[k]["a"]  # 校準出的權重 a 乘上倍數
             dd = lab[s][:, None] - np.arange(10)[None, :]  # 配對標籤與各等級的標籤差 d
             logE[s] = np.log((1 - a[band[s]])[:, None] + a[band[s]][:, None] * cal[k]["ratio"][dd + 9])  # 每局證據 e(c) = (1 - a) + a·K/P0
-        key_row = {k: i for i, k in enumerate(z_eval["key"][te])}  # 棋局鍵對應查詢列
-        L = np.zeros_like(P)  # 每題的對數證據，先填 0
-        for i, gk in enumerate(q["game_keys"]):  # 逐題
+        key_row = {k: i for i, k in enumerate(z_eval["key"][fold_queries])}  # 棋局鍵對應查詢列
+        L = np.zeros_like(base_proba)  # 每題的對數證據，先填 0
+        for i, gk in enumerate(questions["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
             if rows:  # 有錨點證據
                 L[i] = logE[rows].sum(axis=0)  # 各局證據相乘（對數相加）
-        Pf = P * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減最大值避免溢位）
+        Pf = base_proba * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減最大值避免溢位）
         Pf /= Pf.sum(axis=1, keepdims=True)  # 正規化成機率
-        so, sn = evaluate(P, y, q, sizes=SIZES)[1], evaluate(Pf, y, q, sizes=SIZES)[1]  # 加證據前後的逐題得分
+        so, sn = evaluate(base_proba, truth, questions, sizes=SIZES)[1], evaluate(Pf, truth, questions, sizes=SIZES)[1]  # 加證據前後的逐題得分
         S_new.append(sn)  # 收集加證據後的逐題得分
         S_old.append(so)  # 收集加證據前的逐題得分
-        ys.append(y)  # 收集本折的真值
-        ns.append(n)  # 收集本折的題目局數
+        fold_truths.append(truth)  # 收集本折的真值
+        fold_n_games.append(n_games)  # 收集本折的題目局數
         pids.append(pid)  # 收集本折的玩家
-        pf.append(balanced_mean_over_n(sn, y, n, sizes=SIZES) - balanced_mean_over_n(so, y, n, sizes=SIZES))  # 本折類別平衡分數的差
-    y, n, pid = np.concatenate(ys), np.concatenate(ns), np.concatenate(pids)  # 合併四折
-    d = paired_diff(np.concatenate(S_new), np.concatenate(S_old), y, pid, n, sizes=SIZES, n=3000)  # 玩家層配對 bootstrap
-    return d, pf  # 回傳整體差與各折差
+        fold_diffs.append(balanced_mean_over_n(sn, truth, n_games, sizes=SIZES) - balanced_mean_over_n(so, truth, n_games, sizes=SIZES))  # 本折類別平衡分數的差
+    truth, n_games, pid = np.concatenate(fold_truths), np.concatenate(fold_n_games), np.concatenate(pids)  # 合併四折
+    d = paired_diff(np.concatenate(S_new), np.concatenate(S_old), truth, pid, n_games, sizes=SIZES, n=3000)  # 玩家層配對 bootstrap
+    return d, fold_diffs  # 回傳整體差與各折差
 
 
 def main():  # 命令列進入點

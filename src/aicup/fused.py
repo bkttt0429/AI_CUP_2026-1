@@ -169,17 +169,17 @@ def pairing_order(doc, shard_models):  # 把文件的 L1b 模型對應到分片�
         raise ValueError("the shards carry no L1b scores (the shard step needs --l1b-heads for a fused decision)")  # 提示分片步驟要加 --l1b-heads
     key = lambda m: (m.get("state_sha256"), m.get("trunk_sha256"))  # noqa: E731  以等級頭與主幹的 sha256 作為配對鍵
     where = {}  # 配對鍵 -> 分片模型的索引
-    for i, m in enumerate(shard_models):  # 建立查詢表
-        where.setdefault(key(m), []).append(i)  # 同一個鍵可能出現多次
+    for i, l1b_model in enumerate(shard_models):  # 建立查詢表
+        where.setdefault(key(l1b_model), []).append(i)  # 同一個鍵可能出現多次
     order = []  # 文件中各模型對應的分片索引
-    for m in doc["l1b_models"]:  # 依文件的順序配對
-        hits = where.get(key(m), [])  # 相符的分片模型
+    for l1b_model in doc["l1b_models"]:  # 依文件的順序配對
+        hits = where.get(key(l1b_model), [])  # 相符的分片模型
         if not hits:  # 找不到
-            same_heads = [s for s in shard_models if s.get("state_sha256") == m.get("state_sha256")]  # 看看是否只有主幹不同
+            same_heads = [s for s in shard_models if s.get("state_sha256") == l1b_model.get("state_sha256")]  # 看看是否只有主幹不同
             why = "its trunk sha256 differs" if same_heads else "it is not among the shards' L1b models"  # 錯誤原因
-            raise ValueError(f"fused model's L1b model {m['name']} ({m.get('heads_file')}): {why}")  # 拒絕
+            raise ValueError(f"fused model's L1b model {l1b_model['name']} ({l1b_model.get('heads_file')}): {why}")  # 拒絕
         if len(hits) > 1:  # 在分片中重複出現
-            raise ValueError(f"fused model's L1b model {m['name']} appears {len(hits)} times among the shards' models")  # 拒絕
+            raise ValueError(f"fused model's L1b model {l1b_model['name']} appears {len(hits)} times among the shards' models")  # 拒絕
         order.append(hits[0])  # 記下對應的索引
     extra = [s.get("name") for i, s in enumerate(shard_models) if i not in order]  # 分片多出來的模型
     if extra:  # 分片的模型須與文件完全一致

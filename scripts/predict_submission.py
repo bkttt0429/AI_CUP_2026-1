@@ -239,46 +239,46 @@ def save_shard(path, shard, nshards, tasks, per_task, moves, n_pos, wall, inputs
     trunk + TCN path (scripts/trunk_predict.py, 2026-11-04) reads; the meta's l1b_opp_moves says whether they are there.
     An opponent pass with 18 + 10K columns (score_tasks' opponent_hsl, section 4M M14) also gives hsl_opp_sums [n, 18] (float64)
     and hsl_opp_move_logp [Mo, 18] (float32), and the meta's hsl_opponent is true. Returns the meta."""
-    P, L, K = len(PROFILES), len(LEVELS), len(l1b_models)  # 剖面數、等級數與 L1b 模型數
+    n_profiles, n_levels, n_l1b_models = len(PROFILES), len(LEVELS), len(l1b_models)  # 剖面數、等級數與 L1b 模型數
     idx = np.array([k for k, _, _ in tasks], dtype=np.int64)  # 本分片評過的全域任務編號
     n_moves = np.array([per_task[k][0] for k in idx], dtype=np.int64)  # 每局本人的手數
-    all_sums = np.stack([per_task[k][1] for k in idx]).astype(np.float64) if len(idx) else np.zeros((0, P + L * K))  # 每局的 log p 總和（空分片給空陣列）
-    if all_sums.shape[1] != P + L * K:  # 欄數不符
-        raise ValueError(f"scored {all_sums.shape[1]} columns per game, expected {P} profiles + {K} x {L} L1b heads")  # 停止
+    all_sums = np.stack([per_task[k][1] for k in idx]).astype(np.float64) if len(idx) else np.zeros((0, n_profiles + n_levels * n_l1b_models))  # 每局的 log p 總和（空分片給空陣列）
+    if all_sums.shape[1] != n_profiles + n_levels * n_l1b_models:  # 欄數不符
+        raise ValueError(f"scored {all_sums.shape[1]} columns per game, expected {n_profiles} profiles + {n_l1b_models} x {n_levels} L1b heads")  # 停止
     if moves is None:  # 沒有任何一手（空分片）
-        moves = (np.zeros((0, P + L * K), dtype=np.float32), np.zeros(0, dtype=np.int32), np.zeros(0, dtype=np.int32))  # 補上空陣列
-    with_opp = bool(K and opp is not None)  # 是否有對手評分趟
+        moves = (np.zeros((0, n_profiles + n_levels * n_l1b_models), dtype=np.float32), np.zeros(0, dtype=np.int32), np.zeros(0, dtype=np.int32))  # 補上空陣列
+    with_opp = bool(n_l1b_models and opp is not None)  # 是否有對手評分趟
     o_moves = opp[3] if with_opp and len(opp) > 3 else None  # 對手的逐手陣列（有的話）
     meta = {"shard": shard, "nshards": nshards, "n_tasks_total": n_tasks_total, "n_tasks": int(len(idx)),  # meta：分片、任務總數與本分片的任務數
             "inputs": [str(p) for p in inputs], "questions_sha256": sha, "positions": int(n_pos), "scoring_wall_s": float(wall),  # 輸入、題目雜湊、局面數與秒數
             "profiles": list(PROFILES), "ckpt": CKPT.name, "l1b_models": [dict(m) for m in l1b_models], "levels": list(LEVELS),  # 剖面、檢查點、L1b 模型與等級
             "l1b_opponent": with_opp, "opp_positions": int(opp[1]) if with_opp else 0, "opp_scoring_wall_s": float(opp[2]) if with_opp else 0.0,  # 對手評分趟的資訊
             "l1b_opp_moves": o_moves is not None, "hsl_opponent": False, "written": datetime.now().isoformat(timespec="seconds")}  # 對手逐手資料是否存在、對手 HSL（稍後更新）與寫出時間
-    arrays = {"task": idx, "n_moves": n_moves, "sums": all_sums[:, :P], "move_logp": moves[0][:, :P], "move_task": moves[1], "move_t": moves[2]}  # Human SL 的每局與逐手陣列
-    if K:  # 有 L1b 模型
-        arrays["l1b_sums"] = all_sums[:, P:].reshape(len(idx), K, L)  # 18 個剖面之後的欄是 L1b 總和，整理成 [n, K, 10]
-        arrays["l1b_move_logp"] = moves[0][:, P:].reshape(len(moves[1]), K, L).astype(np.float32)  # L1b 的逐手 log p
+    arrays = {"task": idx, "n_moves": n_moves, "sums": all_sums[:, :n_profiles], "move_logp": moves[0][:, :n_profiles], "move_task": moves[1], "move_t": moves[2]}  # Human SL 的每局與逐手陣列
+    if n_l1b_models:  # 有 L1b 模型
+        arrays["l1b_sums"] = all_sums[:, n_profiles:].reshape(len(idx), n_l1b_models, n_levels)  # 18 個剖面之後的欄是 L1b 總和，整理成 [n, K, 10]
+        arrays["l1b_move_logp"] = moves[0][:, n_profiles:].reshape(len(moves[1]), n_l1b_models, n_levels).astype(np.float32)  # L1b 的逐手 log p
     if with_opp:  # 有對手評分趟
         o_per_task = opp[0]  # 對手的每局結果
         missing = [int(k) for k in idx if k not in o_per_task]  # 缺少對手分數的任務
         if missing:  # 有缺
             raise ValueError(f"{len(missing)} tasks have no opponent scores (e.g. {missing[:3]})")  # 停止
-        o_sums = np.stack([o_per_task[k][1] for k in idx]).astype(np.float64) if len(idx) else np.zeros((0, L * K))  # 對手的每局總和
-        P_o = o_sums.shape[1] - L * K  # 0：只有 L1b 等級頭；P：18 個剖面在前（section 4M M14）
-        if P_o not in (0, P):  # 欄數不符
-            raise ValueError(f"the opponent pass scored {o_sums.shape[1]} columns per game, expected {K} x {L} L1b heads (+ {P} profiles)")  # 停止
-        meta["hsl_opponent"] = P_o == P  # 對手是否也以 18 個剖面評過
-        arrays["l1b_opp_sums"] = o_sums[:, P_o:].reshape(len(idx), K, L)  # 對手的 L1b 總和
+        o_sums = np.stack([o_per_task[k][1] for k in idx]).astype(np.float64) if len(idx) else np.zeros((0, n_levels * n_l1b_models))  # 對手的每局總和
+        P_o = o_sums.shape[1] - n_levels * n_l1b_models  # 0：只有 L1b 等級頭；n_profiles：18 個剖面在前（section 4M M14）
+        if P_o not in (0, n_profiles):  # 欄數不符
+            raise ValueError(f"the opponent pass scored {o_sums.shape[1]} columns per game, expected {n_l1b_models} x {n_levels} L1b heads (+ {n_profiles} profiles)")  # 停止
+        meta["hsl_opponent"] = P_o == n_profiles  # 對手是否也以 18 個剖面評過
+        arrays["l1b_opp_sums"] = o_sums[:, P_o:].reshape(len(idx), n_l1b_models, n_levels)  # 對手的 L1b 總和
         arrays["l1b_opp_n_moves"] = np.array([o_per_task[k][0] for k in idx], dtype=np.int64)  # 對手的手數
         if P_o:  # 有對手的 Human SL 分數
-            arrays["hsl_opp_sums"] = o_sums[:, :P]  # 對手的 18 剖面總和
+            arrays["hsl_opp_sums"] = o_sums[:, :n_profiles]  # 對手的 18 剖面總和
         if o_moves is not None:  # 有對手的逐手資料
-            if o_moves[0].shape[1] != P_o + L * K or len(o_moves[0]) != int(arrays["l1b_opp_n_moves"].sum()):  # 欄數或手數對不上
+            if o_moves[0].shape[1] != P_o + n_levels * n_l1b_models or len(o_moves[0]) != int(arrays["l1b_opp_n_moves"].sum()):  # 欄數或手數對不上
                 raise ValueError(f"the opponent pass gives {o_moves[0].shape} per-move log p for {int(arrays['l1b_opp_n_moves'].sum())} moves "  # 說明實際與預期的形狀
-                                 f"of {K} x {L} heads{f' + {P} profiles' if P_o else ''}")  # 錯誤訊息的後半
-            arrays["l1b_opp_move_logp"] = o_moves[0][:, P_o:].reshape(len(o_moves[1]), K, L).astype(np.float32)  # 對手各手的 L1b log p
+                                 f"of {n_l1b_models} x {n_levels} heads{f' + {n_profiles} profiles' if P_o else ''}")  # 錯誤訊息的後半
+            arrays["l1b_opp_move_logp"] = o_moves[0][:, P_o:].reshape(len(o_moves[1]), n_l1b_models, n_levels).astype(np.float32)  # 對手各手的 L1b log p
             if P_o:  # 有對手的 Human SL 分數
-                arrays["hsl_opp_move_logp"] = o_moves[0][:, :P].astype(np.float32)  # 對手各手的 18 剖面 log p
+                arrays["hsl_opp_move_logp"] = o_moves[0][:, :n_profiles].astype(np.float32)  # 對手各手的 18 剖面 log p
             arrays["opp_move_task"] = np.asarray(o_moves[1], dtype=np.int32)  # 對手各手所屬的任務
             arrays["opp_move_t"] = np.asarray(o_moves[2], dtype=np.int32)  # 對手各手的手序
     path = Path(path)  # 也接受字串路徑，下一行要組出暫存檔名
@@ -289,15 +289,15 @@ def save_shard(path, shard, nshards, tasks, per_task, moves, n_pos, wall, inputs
 
 
 def load_shards_l1b(out, nshards, with_moves=False):  # 讀取分片檔的 L1b 分數
-    """([L1b model records], {k: l1b sums [K, 10]}, moves, opp) from the shard files: the models (name, state and trunk
+    """([L1b model records], {task_id: l1b sums [K, 10]}, moves, opp) from the shard files: the models (name, state and trunk
     sha256) must be the same in every shard, and every shard must carry the opponent's scores or none; shards without
-    L1b scores give ([], {}, None, None). moves is None, or with with_moves {k: (logp [n_moves, K, 10], t [n_moves])};
-    opp is None, or {k: (the opponent's n_moves, sums [K, 10])} when the shards were scored with the opponent pass."""
+    L1b scores give ([], {}, None, None). moves is None, or with with_moves {task_id: (logp [n_moves, K, 10], t [n_moves])};
+    opp is None, or {task_id: (the opponent's n_moves, sums [K, 10])} when the shards were scored with the opponent pass."""
     models, per_task, moves, opp, opponent = None, {}, {} if with_moves else None, {}, None  # 模型紀錄、本人總和、逐手資料、對手總和與是否有對手分數
     for i in range(nshards):  # 逐個分片檔
         path = shard_path(out, i, nshards)  # 第 i 個分片檔
-        with np.load(path, allow_pickle=False) as z:  # 開啟分片檔（不允許 pickle）
-            meta = json.loads(str(z["__meta__"]))  # 分片的 meta
+        with np.load(path, allow_pickle=False) as shard_npz:  # 開啟分片檔（不允許 pickle）
+            meta = json.loads(str(shard_npz["__meta__"]))  # 分片的 meta
             here = [(m.get("name"), m.get("state_sha256"), m.get("trunk_sha256")) for m in meta.get("l1b_models", [])]  # 這個分片用的 L1b 模型
             has_opp = bool(meta.get("l1b_opponent"))  # 這個分片有沒有對手分數
             if models is None:  # 第一個分片
@@ -309,50 +309,50 @@ def load_shards_l1b(out, nshards, with_moves=False):  # 讀取分片檔的 L1b �
                                  f"{'carries' if opponent else 'lacks'} them; every shard must be scored alike (--no-l1b-opponent or not)")  # 每個分片必須以相同方式評分
             if not here:  # 沒有 L1b 分數
                 continue  # 這個分片沒有東西可讀
-            for k, s in zip(z["task"].tolist(), z["l1b_sums"]):  # 逐任務
-                per_task[k] = s.astype(np.float64)  # 本人的 L1b 總和 [K, 10]
+            for task_id, s in zip(shard_npz["task"].tolist(), shard_npz["l1b_sums"]):  # 逐任務
+                per_task[task_id] = s.astype(np.float64)  # 本人的 L1b 總和 [K, 10]
             if has_opp:  # 有對手分數
-                for k, n, s in zip(z["task"].tolist(), z["l1b_opp_n_moves"].tolist(), z["l1b_opp_sums"]):  # 逐任務
-                    opp[k] = (int(n), s.astype(np.float64))  # 對手的手數與 L1b 總和
+                for task_id, n, s in zip(shard_npz["task"].tolist(), shard_npz["l1b_opp_n_moves"].tolist(), shard_npz["l1b_opp_sums"]):  # 逐任務
+                    opp[task_id] = (int(n), s.astype(np.float64))  # 對手的手數與 L1b 總和
             if with_moves:  # 需要逐手資料
-                mt, logp, t = z["move_task"].astype(np.int64), z["l1b_move_logp"].astype(np.float64), z["move_t"].astype(np.int64)  # 每手所屬任務、log p 與手序
+                mt, logp, t = shard_npz["move_task"].astype(np.int64), shard_npz["l1b_move_logp"].astype(np.float64), shard_npz["move_t"].astype(np.int64)  # 每手所屬任務、log p 與手序
                 order = np.argsort(mt, kind="stable")  # 依任務排序，保持同一任務內的順序
                 mt, logp, t = mt[order], logp[order], t[order]  # 套用排序
                 tasks_here, starts = np.unique(mt, return_index=True)  # 各任務的起始位置
                 ends = np.append(starts[1:], len(mt))  # 各任務的結束位置
-                for k, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
-                    moves[k] = (logp[a:b], t[a:b])  # 這一局本人各手的 L1b log p 與手序
+                for task_id, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
+                    moves[task_id] = (logp[a:b], t[a:b])  # 這一局本人各手的 L1b log p 與手序
     return models or [], per_task, moves, (opp if opponent else None)  # 沒有對手分數時 opp 為 None
 
 
 def load_shards_opp_hsl(out, nshards, with_moves=False):  # 讀取分片檔中對手的 Human SL 分數
-    """({k: (the opponent's n_moves, sums [18])}, moves) from the shard files' opponent-HSL arrays (section 4M M14): moves is None,
-    or with with_moves {k: (logp [n_opp, 18] float64, t [n_opp])}. ValueError when a shard was scored without the 18-profile
+    """({task_id: (the opponent's n_moves, sums [18])}, moves) from the shard files' opponent-HSL arrays (section 4M M14): moves is None,
+    or with with_moves {task_id: (logp [n_opp, 18] float64, t [n_opp])}. ValueError when a shard was scored without the 18-profile
     opponent pass (meta hsl_opponent false, e.g. shards from before 2026-11-05 or --no-opp-hsl)."""
     per_task, moves = {}, {} if with_moves else None  # 對手的 Human SL 總和與逐手資料
     for i in range(nshards):  # 逐個分片檔
         path = shard_path(out, i, nshards)  # 第 i 個分片檔
-        with np.load(path, allow_pickle=False) as z:  # 開啟分片檔（不允許 pickle）
-            meta = json.loads(str(z["__meta__"]))  # 分片的 meta
+        with np.load(path, allow_pickle=False) as shard_npz:  # 開啟分片檔（不允許 pickle）
+            meta = json.loads(str(shard_npz["__meta__"]))  # 分片的 meta
             if not meta.get("hsl_opponent"):  # 這個分片沒有用 18 個剖面評對手
                 raise ValueError(f"{path}: no opponent scores under the 18 profiles (hsl_opponent): the shards must come from predict_submission.py "  # 說明分片的版本要求
                                  "of 2026-11-05 or later, scored with --l1b-heads and the opponent pass, without --no-opp-hsl")  # 錯誤訊息的後半
-            for k, n, s in zip(z["task"].tolist(), z["l1b_opp_n_moves"].tolist(), z["hsl_opp_sums"]):  # 逐任務
-                per_task[k] = (int(n), s.astype(np.float64))  # 對手的手數與 18 剖面總和
+            for task_id, n, s in zip(shard_npz["task"].tolist(), shard_npz["l1b_opp_n_moves"].tolist(), shard_npz["hsl_opp_sums"]):  # 逐任務
+                per_task[task_id] = (int(n), s.astype(np.float64))  # 對手的手數與 18 剖面總和
             if with_moves:  # 需要逐手資料
                 if not meta.get("l1b_opp_moves"):  # 沒有對手的逐手資料
                     raise ValueError(f"{path}: no per-move opponent log p (l1b_opp_moves)")  # 停止
-                mt, logp, t = z["opp_move_task"].astype(np.int64), z["hsl_opp_move_logp"].astype(np.float64), z["opp_move_t"].astype(np.int64)  # 對手每手所屬任務、log p 與手序
+                mt, logp, t = shard_npz["opp_move_task"].astype(np.int64), shard_npz["hsl_opp_move_logp"].astype(np.float64), shard_npz["opp_move_t"].astype(np.int64)  # 對手每手所屬任務、log p 與手序
                 order = np.argsort(mt, kind="stable")  # 依任務排序，保持同一任務內的順序
                 mt, logp, t = mt[order], logp[order], t[order]  # 套用排序
                 tasks_here, starts = np.unique(mt, return_index=True)  # 各任務的起始位置
                 ends = np.append(starts[1:], len(mt))  # 各任務的結束位置
-                for k, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
-                    moves[k] = (logp[a:b], t[a:b])  # 這一局對手各手的 log p 與手序
-                for k in z["task"].tolist():  # 逐任務核對
-                    got = len(moves[k][0]) if k in moves else 0  # 實際存的對手手數
-                    if got != per_task[k][0]:  # 與對手的 n_moves 不符
-                        raise ValueError(f"{path}: task {k} has {got} scored opponent moves, the opponent's n_moves says {per_task[k][0]}")  # 停止
+                for task_id, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
+                    moves[task_id] = (logp[a:b], t[a:b])  # 這一局對手各手的 log p 與手序
+                for task_id in shard_npz["task"].tolist():  # 逐任務核對
+                    got = len(moves[task_id][0]) if task_id in moves else 0  # 實際存的對手手數
+                    if got != per_task[task_id][0]:  # 與對手的 n_moves 不符
+                        raise ValueError(f"{path}: task {task_id} has {got} scored opponent moves, the opponent's n_moves says {per_task[task_id][0]}")  # 停止
     return per_task, moves  # 回傳對手的 Human SL 資料
 
 
@@ -374,61 +374,61 @@ def fused_probs(questions, owner, per_task, l1b_per_task, mlp, order, rank_model
     if with_hd and task_games is None:  # 需要讓子特徵卻沒有棋譜
         raise ValueError("the fused_opp_diff_hd model needs the games' records (task_games) for the handicap features")  # 停止
     by_q = {}  # 題目 → 它的任務
-    for k, qi in enumerate(owner):  # 依任務順序
-        by_q.setdefault(qi, []).append(k)  # 歸到所屬的題目
+    for k, question_index in enumerate(owner):  # 依任務順序
+        by_q.setdefault(question_index, []).append(k)  # 歸到所屬的題目
     probs, fallback = {}, []  # 每題機率與退回 rank_model 的題目
-    for qi, ks in by_q.items():  # 逐題
-        hsl = np.stack([per_task[k][1] for k in ks])  # 各局的 Human SL 總和
-        n = np.array([per_task[k][0] for k in ks])  # 各局的手數
-        missing = [k for k in ks if k not in l1b_per_task] + ([k for k in ks if k not in opp_per_task] if opponent else [])  # 缺少 L1b 或對手分數的局
+    for question_index, task_ids in by_q.items():  # 逐題
+        hsl = np.stack([per_task[k][1] for k in task_ids])  # 各局的 Human SL 總和
+        n_moves = np.array([per_task[k][0] for k in task_ids])  # 各局的手數
+        missing = [k for k in task_ids if k not in l1b_per_task] + ([k for k in task_ids if k not in opp_per_task] if opponent else [])  # 缺少 L1b 或對手分數的局
         if missing:  # 有缺
-            raise ValueError(f"question {questions[qi]['question_id']}: {len(missing)} games have no L1b scores in the shards")  # 停止
-        l1b = np.stack([l1b_per_task[k] for k in ks])  # 各局的 L1b 總和 [m, K, 10]
+            raise ValueError(f"question {questions[question_index]['question_id']}: {len(missing)} games have no L1b scores in the shards")  # 停止
+        l1b = np.stack([l1b_per_task[k] for k in task_ids])  # 各局的 L1b 總和 [m, K, 10]
         if opponent:  # 需要對手特徵
-            hd = question_hd_features_from_games([task_games[k] for k in ks]) if with_hd else None  # 需要時計算讓子特徵
-            p = fused_predict(mlp, hsl, l1b, n, order, opp_sums=np.stack([opp_per_task[k][1] for k in ks]),  # 加入對手的總和
-                              opp_n_moves=np.array([opp_per_task[k][0] for k in ks]), feature_set=feature_set, hd_feats=hd)  # 對手手數、特徵集與讓子特徵
+            hd = question_hd_features_from_games([task_games[k] for k in task_ids]) if with_hd else None  # 需要時計算讓子特徵
+            p = fused_predict(mlp, hsl, l1b, n_moves, order, opp_sums=np.stack([opp_per_task[k][1] for k in task_ids]),  # 加入對手的總和
+                              opp_n_moves=np.array([opp_per_task[k][0] for k in task_ids]), feature_set=feature_set, hd_feats=hd)  # 對手手數、特徵集與讓子特徵
         else:  # 40 個特徵的 fused 文件
-            p = fused_predict(mlp, hsl, l1b, n, order)  # 只用本人的分數
+            p = fused_predict(mlp, hsl, l1b, n_moves, order)  # 只用本人的分數
         if not np.isfinite(p).all():  # 機率不是有限值
-            p = rank_model.predict_proba(question_features(hsl, n)[None, :])[0]  # 改用 rank_model 的 q24 機率
-            fallback.append(questions[qi]["question_id"])  # 記下這一題
-        probs[qi] = p  # 這一題的機率
+            p = rank_model.predict_proba(question_features(hsl, n_moves)[None, :])[0]  # 改用 rank_model 的 q24 機率
+            fallback.append(questions[question_index]["question_id"])  # 記下這一題
+        probs[question_index] = p  # 這一題的機率
     return probs, {"fused_fallback_questions": fallback}  # 回傳機率與退回的題目
 
 
 def load_shards(out, nshards, n_tasks_total, sha, with_moves=False):  # 合併時讀入全部分片檔
-    """({k: (n_moves, sums)}, [meta per shard], moves) from the nshards files of `out`. Every file must exist,
-    be shard i of nshards made from the same questions (questions_sha256), and together they must score every
+    """({task_id: (n_moves, sums)}, [meta per shard], moves) from the nshards files of `out`. Every file must exist,
+    be shard shard_index of nshards made from the same questions (questions_sha256), and together they must score every
     task 0..n_tasks_total-1 exactly once; FileNotFoundError / ValueError otherwise. moves is None, or with
-    with_moves {k: (logp [n_moves, 18] float64, t [n_moves])} -- each task's per-move log p and move indices,
+    with_moves {task_id: (logp [n_moves, 18] float64, t [n_moves])} -- each task's per-move log p and move indices,
     checked to count n_moves."""
     per_task, metas, moves = {}, [], {} if with_moves else None  # 每局結果、各分片 meta 與逐手資料
-    for i in range(nshards):  # 逐個分片檔
-        path = shard_path(out, i, nshards)  # 第 i 個分片檔
+    for shard_index in range(nshards):  # 逐個分片檔
+        path = shard_path(out, shard_index, nshards)  # 第 shard_index 個分片檔
         if not path.exists():  # 分片檔不存在
             raise FileNotFoundError(f"shard file {path} is missing ({nshards} shards expected)")  # 停止
-        with np.load(path, allow_pickle=False) as z:  # 開啟分片檔（不允許 pickle）
-            meta = json.loads(str(z["__meta__"]))  # 分片的 meta
-            if (meta["shard"], meta["nshards"], meta["questions_sha256"]) != (i, nshards, sha):  # 分片編號、分片數或題目雜湊不符
+        with np.load(path, allow_pickle=False) as shard_npz:  # 開啟分片檔（不允許 pickle）
+            meta = json.loads(str(shard_npz["__meta__"]))  # 分片的 meta
+            if (meta["shard"], meta["nshards"], meta["questions_sha256"]) != (shard_index, nshards, sha):  # 分片編號、分片數或題目雜湊不符
                 raise ValueError(f"{path}: made for another sharding or other inputs (shard {meta['shard']} of {meta['nshards']}, "  # 說明實際的分片與題目雜湊
-                                 f"questions {meta['questions_sha256'][:12]}; expected {i} of {nshards}, {sha[:12]})")  # 以及預期值
-            for k, n, s in zip(z["task"].tolist(), z["n_moves"].tolist(), z["sums"]):  # 逐任務
-                if k in per_task:  # 同一任務出現在兩個分片
-                    raise ValueError(f"task {k} was scored by two shards (shard {i} and an earlier one)")  # 停止
-                per_task[k] = (int(n), s)  # 手數與 18 剖面總和
+                                 f"questions {meta['questions_sha256'][:12]}; expected {shard_index} of {nshards}, {sha[:12]})")  # 以及預期值
+            for task_id, n, s in zip(shard_npz["task"].tolist(), shard_npz["n_moves"].tolist(), shard_npz["sums"]):  # 逐任務
+                if task_id in per_task:  # 同一任務出現在兩個分片
+                    raise ValueError(f"task {task_id} was scored by two shards (shard {shard_index} and an earlier one)")  # 停止
+                per_task[task_id] = (int(n), s)  # 手數與 18 剖面總和
             if with_moves:  # 需要逐手資料
-                mt, logp, t = z["move_task"].astype(np.int64), z["move_logp"].astype(np.float64), z["move_t"].astype(np.int64)  # 每手所屬任務、log p 與手序
+                mt, logp, t = shard_npz["move_task"].astype(np.int64), shard_npz["move_logp"].astype(np.float64), shard_npz["move_t"].astype(np.int64)  # 每手所屬任務、log p 與手序
                 order = np.argsort(mt, kind="stable")  # 依任務排序，保持同一任務內的順序
                 mt, logp, t = mt[order], logp[order], t[order]  # 套用排序
                 tasks_here, starts = np.unique(mt, return_index=True)  # 各任務的起始位置
                 ends = np.append(starts[1:], len(mt))  # 各任務的結束位置
-                for k, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
-                    moves[k] = (logp[a:b], t[a:b])  # 這一局各手的 log p 與手序
-                for k in z["task"].tolist():  # 逐任務核對
-                    got = len(moves[k][0]) if k in moves else 0  # 實際存的手數
-                    if got != per_task[k][0]:  # 與 n_moves 不符
-                        raise ValueError(f"{path}: task {k} has {got} scored moves, n_moves says {per_task[k][0]}")  # 停止
+                for task_id, a, b in zip(tasks_here.tolist(), starts.tolist(), ends.tolist()):  # 逐任務切片
+                    moves[task_id] = (logp[a:b], t[a:b])  # 這一局各手的 log p 與手序
+                for task_id in shard_npz["task"].tolist():  # 逐任務核對
+                    got = len(moves[task_id][0]) if task_id in moves else 0  # 實際存的手數
+                    if got != per_task[task_id][0]:  # 與 n_moves 不符
+                        raise ValueError(f"{path}: task {task_id} has {got} scored moves, n_moves says {per_task[task_id][0]}")  # 停止
         metas.append(meta)  # 記下這個分片的 meta
     missing = sorted(set(range(n_tasks_total)) - set(per_task))  # 沒有被評到的任務
     unknown = sorted(set(per_task) - set(range(n_tasks_total)))  # 不在任務清單中的任務
@@ -534,165 +534,165 @@ def load_rank_model(path):  # 載入 L3/L4 題目層模型
 
 def predict_questions(questions, owner, per_task, rank_model, set_probs=None):  # 每題的期望分數決策
     """(rows [(question_id, rank)], probs [[10 floats]] (NaN for a fallback question), fallback [question ids]):
-    the expected-score decision on each question's probabilities -- set_probs[qi] when given (set_model_probs),
+    the expected-score decision on each question's probabilities -- set_probs[question_index] when given (set_model_probs),
     else rank_model's on the question's q24 features; a question with no usable game gets FALLBACK."""
     by_q = {}  # 題目 → 各局的 (手數, 總和)
-    for k, qi in enumerate(owner):  # 依任務順序
-        by_q.setdefault(qi, []).append(per_task[k])  # 歸到所屬的題目
+    for k, question_index in enumerate(owner):  # 依任務順序
+        by_q.setdefault(question_index, []).append(per_task[k])  # 歸到所屬的題目
     rows, probs, fallback = [], [], []  # 提交列、機率與退路題
-    for qi, q in enumerate(questions):  # 依輸入順序逐題
-        games = by_q.get(qi, [])  # 這一題的可用局
+    for question_index, question in enumerate(questions):  # 依輸入順序逐題
+        games = by_q.get(question_index, [])  # 這一題的可用局
         if not games:  # 沒有可用棋局
-            rows.append((q["question_id"], FALLBACK))  # 填入 FALLBACK
+            rows.append((question["question_id"], FALLBACK))  # 填入 FALLBACK
             probs.append([float("nan")] * len(LEVELS))  # 機率記為 NaN
-            fallback.append(q["question_id"])  # 列入退路題
+            fallback.append(question["question_id"])  # 列入退路題
             continue  # 下一題
         if set_probs is not None:  # 有集合模型或融合模型的機率
-            p = set_probs[qi]  # 直接使用
+            p = set_probs[question_index]  # 直接使用
         else:  # 用 rank_model
             x = question_features(np.stack([s for _, s in games]), np.array([n for n, _ in games]))  # 這一題的 q24 特徵
             p = rank_model.predict_proba(x[None, :])[0]  # rank_model 的機率
-        rows.append((q["question_id"], LEVELS[expected_score_decision(p)]))  # 期望分數決策
+        rows.append((question["question_id"], LEVELS[expected_score_decision(p)]))  # 期望分數決策
         probs.append([float(v) for v in p])  # 記下機率
     return rows, probs, fallback  # 回傳決策、機率與退路題
 
 
 def main(argv=None):  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明的第一行作為描述
-    ap.add_argument("--inputs", nargs="+", default=DEFAULT_INPUTS, help="the test CSVs, public first")  # 測試 CSV（Public 在前）
-    ap.add_argument("--model", default=str(ROOT / "results" / "models" / "rank_model.json"))  # L3/L4 題目層模型：預設由它決策，融合機率不是有限值時也退回它
-    ap.add_argument("--out", default=str(ROOT / "submission_rank.csv"))  # 提交檔路徑，分片檔也寫在它旁邊
-    ap.add_argument("--report", default=None, help="default: <out stem>_report.json")  # 報告路徑
-    ap.add_argument("--workers", type=int, default=10, help="CPU feature workers of the scorer")  # 計算特徵的 CPU worker 數
-    ap.add_argument("--shard", type=int, default=None, help="score only this shard (0-based) of --nshards and write its file")  # 只評這個分片並寫出分片檔
-    ap.add_argument("--nshards", type=int, default=1)  # 分片總數
-    ap.add_argument("--merge", action="store_true", help="predict from the --nshards shard files already written; no scoring")  # 只合併已寫好的分片檔，不評分
-    ap.add_argument("--expect-rows", type=int, default=800, help="questions expected in the inputs (0: no check)")  # 預期的總題數
-    ap.add_argument("--expect-public", type=int, default=400, help="pub_ questions expected (0: no check)")  # 預期的 Public 題數
-    ap.add_argument("--expect-private", type=int, default=400, help="priv_ questions expected (0: no check)")  # 預期的 Private 題數
-    ap.add_argument("--allow-fallback", action="store_true",  # 有退路題時仍以 0 結束
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明的第一行作為描述
+    parser.add_argument("--inputs", nargs="+", default=DEFAULT_INPUTS, help="the test CSVs, public first")  # 測試 CSV（Public 在前）
+    parser.add_argument("--model", default=str(ROOT / "results" / "models" / "rank_model.json"))  # L3/L4 題目層模型：預設由它決策，融合機率不是有限值時也退回它
+    parser.add_argument("--out", default=str(ROOT / "submission_rank.csv"))  # 提交檔路徑，分片檔也寫在它旁邊
+    parser.add_argument("--report", default=None, help="default: <out stem>_report.json")  # 報告路徑
+    parser.add_argument("--workers", type=int, default=10, help="CPU feature workers of the scorer")  # 計算特徵的 CPU worker 數
+    parser.add_argument("--shard", type=int, default=None, help="score only this shard (0-based) of --nshards and write its file")  # 只評這個分片並寫出分片檔
+    parser.add_argument("--nshards", type=int, default=1)  # 分片總數
+    parser.add_argument("--merge", action="store_true", help="predict from the --nshards shard files already written; no scoring")  # 只合併已寫好的分片檔，不評分
+    parser.add_argument("--expect-rows", type=int, default=800, help="questions expected in the inputs (0: no check)")  # 預期的總題數
+    parser.add_argument("--expect-public", type=int, default=400, help="pub_ questions expected (0: no check)")  # 預期的 Public 題數
+    parser.add_argument("--expect-private", type=int, default=400, help="priv_ questions expected (0: no check)")  # 預期的 Private 題數
+    parser.add_argument("--allow-fallback", action="store_true",  # 有退路題時仍以 0 結束
                     help=f"exit 0 even when a question had no usable game and was set to {FALLBACK}")  # 說明文字
-    ap.add_argument("--lenient-inputs", action="store_true",  # 截止日的緊急出口：寬鬆讀入
+    parser.add_argument("--lenient-inputs", action="store_true",  # 截止日的緊急出口：寬鬆讀入
                     help="read a question whose num_games disagrees with its filled sgf columns from the non-empty columns, "  # 說明文字
                          "with a warning in the report, instead of stopping (exit 4 unless --allow-input-warnings)")  # 說明文字的後半
-    ap.add_argument("--allow-input-warnings", action="store_true", help="exit 0 despite --lenient-inputs warnings")  # 寬鬆讀入的警告不算失敗
-    ap.add_argument("--allow-missing-hd", action="store_true", help="let a fused_opp_diff_hd --fused-model decide although some games carry no "  # 允許 _hd 文件處理沒有 HD[] 的局
+    parser.add_argument("--allow-input-warnings", action="store_true", help="exit 0 despite --lenient-inputs warnings")  # 寬鬆讀入的警告不算失敗
+    parser.add_argument("--allow-missing-hd", action="store_true", help="let a fused_opp_diff_hd --fused-model decide although some games carry no "  # 允許 _hd 文件處理沒有 HD[] 的局
                     "HD[] (their handicap features are zeros); without it such inputs are refused (exit 2)")  # 說明文字的後半
-    ap.add_argument("--set-models", nargs="*", default=[], metavar="PT",  # 集合模型（待辦第 2 項）
+    parser.add_argument("--set-models", nargs="*", default=[], metavar="PT",  # 集合模型（待辦第 2 項）
                     help="set models (.pt with .json sidecars, experiments/train_set_model.py) whose averaged probabilities decide")  # 說明文字
-    ap.add_argument("--set-base", default=None, help="the paired base of the set models (rank_model.json format); required with them")  # 集合模型的配對基準
-    ap.add_argument("--set-device", default="cpu", help="device the set models run on")  # 集合模型執行的裝置
-    ap.add_argument("--l1b-heads", nargs="*", default=[], metavar="PT",  # 分片步驟一併評分的 L1b 等級頭
+    parser.add_argument("--set-base", default=None, help="the paired base of the set models (rank_model.json format); required with them")  # 集合模型的配對基準
+    parser.add_argument("--set-device", default="cpu", help="device the set models run on")  # 集合模型執行的裝置
+    parser.add_argument("--l1b-heads", nargs="*", default=[], metavar="PT",  # 分片步驟一併評分的 L1b 等級頭
                     help="L1b heads files (.pt + .json, with a fine-tuned trunk when the sidecar names one) scored alongside the "  # 說明文字
                          "18 profiles at the shard step; their sums go into the shard files for a fused decision")  # 說明文字的後半
-    ap.add_argument("--fused-model", default=None,  # 融合文件：改以融合 MLP 決策
+    parser.add_argument("--fused-model", default=None,  # 融合文件：改以融合 MLP 決策
                     help="rank_model_fused.json or rank_model_fused_opp.json (scripts/fit_fused_model.py): decide with the fused MLP "  # 說明文字
                          "averaged over its L1b models, which must be exactly the models the shards were scored with")  # 說明文字的後半
-    ap.add_argument("--no-l1b-opponent", dest="l1b_opponent", action="store_false",  # 關閉對手評分趟
+    parser.add_argument("--no-l1b-opponent", dest="l1b_opponent", action="store_false",  # 關閉對手評分趟
                     help="with --l1b-heads: do not score the opponents' moves (the shards then cannot feed a fused_opp decision)")  # 說明文字
-    ap.add_argument("--no-opp-hsl", dest="opp_hsl", action="store_false",  # 對手評分趟不用 18 個剖面
+    parser.add_argument("--no-opp-hsl", dest="opp_hsl", action="store_false",  # 對手評分趟不用 18 個剖面
                     help="with the opponent pass: do not score the opponents' moves under the 18 profiles as well (section 4M M14; the shards "  # 說明文字（section 4M M14）
                          "then cannot feed the ct6 trunk models' opponent-HSL channel)")  # 說明文字的後半
-    a = ap.parse_args(argv)  # 解析參數
-    if a.set_models and not a.set_base:  # 集合模型需要配對基準
-        ap.error("--set-models needs --set-base, the paired base they were trained on")  # 沒給就停止
-    if a.fused_model and a.set_models:  # 兩種決策模型只能選一種
-        ap.error("--fused-model and --set-models exclude each other (one decision model)")  # 同時給就停止
-    if a.nshards < 1:  # 分片數至少為 1
-        ap.error("--nshards must be >= 1")  # 不合理就停止
-    if a.shard is not None and (a.merge or not 0 <= a.shard < a.nshards):  # 分片編號超出範圍，或與 --merge 同時使用
-        ap.error("--shard needs 0 <= shard < --nshards and excludes --merge")  # 停止
-    if a.shard is None and not a.merge and a.nshards != 1:  # 多個分片卻沒有指定分片或合併
-        ap.error("--nshards > 1 needs --shard i (one process per shard) or --merge")  # 停止
-    out = Path(a.out)  # 提交檔路徑
-    report_path = Path(a.report) if a.report else out.with_name(out.stem + "_report.json")  # 報告路徑
-    t0 = time.time()  # 計時起點
+    args = parser.parse_args(argv)  # 解析參數
+    if args.set_models and not args.set_base:  # 集合模型需要配對基準
+        parser.error("--set-models needs --set-base, the paired base they were trained on")  # 沒給就停止
+    if args.fused_model and args.set_models:  # 兩種決策模型只能選一種
+        parser.error("--fused-model and --set-models exclude each other (one decision model)")  # 同時給就停止
+    if args.nshards < 1:  # 分片數至少為 1
+        parser.error("--nshards must be >= 1")  # 不合理就停止
+    if args.shard is not None and (args.merge or not 0 <= args.shard < args.nshards):  # 分片編號超出範圍，或與 --merge 同時使用
+        parser.error("--shard needs 0 <= shard < --nshards and excludes --merge")  # 停止
+    if args.shard is None and not args.merge and args.nshards != 1:  # 多個分片卻沒有指定分片或合併
+        parser.error("--nshards > 1 needs --shard i (one process per shard) or --merge")  # 停止
+    out = Path(args.out)  # 提交檔路徑
+    report_path = Path(args.report) if args.report else out.with_name(out.stem + "_report.json")  # 報告路徑
+    start_time = time.time()  # 計時起點
 
     try:  # 讀入測試題目
-        questions, input_warnings = load_questions(a.inputs, a.lenient_inputs)  # 依參數選嚴格或寬鬆的讀法
-    except ValueError as e:  # 輸入格式錯誤
-        print(e, file=sys.stderr)  # 印出原因
+        questions, input_warnings = load_questions(args.inputs, args.lenient_inputs)  # 依參數選嚴格或寬鬆的讀法
+    except ValueError as input_error:  # 輸入格式錯誤
+        print(input_error, file=sys.stderr)  # 印出原因
         return EXIT_INPUTS  # 結束碼 2，什麼都不產出
     if input_warnings:  # 有寬鬆讀入的題目
         print(f"WARNING: {len(input_warnings)} questions read leniently: " + "; ".join(input_warnings[:5])  # 列出前 5 條警告
               + (f" (and {len(input_warnings) - 5} more)" if len(input_warnings) > 5 else ""), file=sys.stderr, flush=True)  # 其餘只報數量
     tasks, owner, dropped, passes = build_tasks(questions)  # 可用棋局的任務清單
-    sha = questions_sha(a.inputs, questions)  # 題目雜湊，各分片必須一致
+    sha = questions_sha(args.inputs, questions)  # 題目雜湊，各分片必須一致
     hd_counts = handicap_counts(questions)  # 各 HD 值的局數
     print(f"{len(questions)} questions, {sum(len(q['games']) for q in questions)} games, {len(tasks)} usable, "  # 回報題目數、局數與可用局數
           f"{len(dropped)} dropped, {passes} passes; handicap HD[] " + " ".join(f"{k}:{v}" for k, v in hd_counts.items()), flush=True)  # 以及捨棄局數、pass 數與各 HD 值的局數
 
-    if not a.merge:  # 評分步驟（單 GPU，或多 GPU 的其中一個分片）
-        shard = 0 if a.shard is None else a.shard  # 單 GPU 執行視為 1 份中的分片 0
-        mine = tasks[shard::a.nshards]  # 本分片負責的任務
+    if not args.merge:  # 評分步驟（單 GPU，或多 GPU 的其中一個分片）
+        shard = 0 if args.shard is None else args.shard  # 單 GPU 執行視為 1 份中的分片 0
+        mine = tasks[shard::args.nshards]  # 本分片負責的任務
         try:  # 讀取 L1b 等級頭的側檔
-            l1b_models = l1b_models_meta(a.l1b_heads)  # 記錄要用的等級頭
-        except ValueError as e:  # 缺少側檔
-            print(e, file=sys.stderr)  # 印出原因
+            l1b_models = l1b_models_meta(args.l1b_heads)  # 記錄要用的等級頭
+        except ValueError as input_error:  # 缺少側檔
+            print(input_error, file=sys.stderr)  # 印出原因
             return EXIT_INPUTS  # 結束碼 2
-        print(f"scoring shard {shard} of {a.nshards}: {len(mine)} games"  # 回報本分片的局數
-              + (f", L1b heads {[m['name'] for m in l1b_models]}" + ((" on the target's and the opponents' moves" + (" (the opponents' under the 18 profiles too)" if a.opp_hsl else ""))  # 以及使用的等級頭與是否評對手
-                                                                     if a.l1b_opponent else "") if l1b_models else ""), flush=True)  # 沒有等級頭時不加說明
-        per_task, moves, n_pos, wall, opp = score_tasks(mine, a.workers, l1b_heads=a.l1b_heads, opponent=a.l1b_opponent, opponent_hsl=a.opp_hsl)  # 在這張 GPU 上評分
-        path = shard_path(out, shard, a.nshards)  # 分片檔路徑
+        print(f"scoring shard {shard} of {args.nshards}: {len(mine)} games"  # 回報本分片的局數
+              + (f", L1b heads {[m['name'] for m in l1b_models]}" + ((" on the target's and the opponents' moves" + (" (the opponents' under the 18 profiles too)" if args.opp_hsl else ""))  # 以及使用的等級頭與是否評對手
+                                                                     if args.l1b_opponent else "") if l1b_models else ""), flush=True)  # 沒有等級頭時不加說明
+        per_task, moves, n_pos, wall, opp = score_tasks(mine, args.workers, l1b_heads=args.l1b_heads, opponent=args.l1b_opponent, opponent_hsl=args.opp_hsl)  # 在這張 GPU 上評分
+        path = shard_path(out, shard, args.nshards)  # 分片檔路徑
         out.parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
-        save_shard(path, shard, a.nshards, mine, per_task, moves, n_pos, wall, a.inputs, sha, len(tasks), l1b_models, opp)  # 寫出分片檔
+        save_shard(path, shard, args.nshards, mine, per_task, moves, n_pos, wall, args.inputs, sha, len(tasks), l1b_models, opp)  # 寫出分片檔
         print(f"wrote {path}: {len(mine)} games, {n_pos} positions, {wall:.0f} s"  # 回報分片檔、局數、局面數與秒數
               + (f"; opponents {opp[1]} positions, {opp[2]:.0f} s" if opp else ""), flush=True)  # 以及對手評分趟的局面數與秒數
-        if a.shard is not None:  # 多 GPU 執行中的一個分片
+        if args.shard is not None:  # 多 GPU 執行中的一個分片
             return EXIT_OK  # 多 GPU 執行的其中一個分片；合併另外執行
 
     set_probs, set_info, set_models, set_warnings = None, {"set_model_fallback_questions": [], "rungs": {}}, [], []  # 集合模型的結果，預設為空
     fused_doc, fused_info, l1b_models = None, {"fused_fallback_questions": []}, []  # 融合模型的結果，預設為空
     try:  # 合併：讀入分片與模型；任何不一致都以結束碼 2 結束
-        per_task, shard_metas, moves = load_shards(out, a.nshards, len(tasks), sha, with_moves=bool(a.set_models))  # Human SL 總和（集合模型另需逐手 log p）
-        saved, rank_model = load_rank_model(a.model)  # L3/L4 模型：預設的決策模型，也是融合模型的退路
-        l1b_models, l1b_per_task, _, opp_per_task = load_shards_l1b(out, a.nshards)  # 分片中的 L1b 模型與分數
-        if a.set_models:  # 以集合模型決策
-            set_models, set_warnings = load_set_models(a.set_models, a.set_device)  # 載入集合模型
-            base_doc, set_base = load_rank_model(a.set_base)  # 載入配對基準
-            set_warnings += check_pairing(set_models, base_doc, a.set_base)  # 核對配對並收集警告
+        per_task, shard_metas, moves = load_shards(out, args.nshards, len(tasks), sha, with_moves=bool(args.set_models))  # Human SL 總和（集合模型另需逐手 log p）
+        saved, rank_model = load_rank_model(args.model)  # L3/L4 模型：預設的決策模型，也是融合模型的退路
+        l1b_models, l1b_per_task, _, opp_per_task = load_shards_l1b(out, args.nshards)  # 分片中的 L1b 模型與分數
+        if args.set_models:  # 以集合模型決策
+            set_models, set_warnings = load_set_models(args.set_models, args.set_device)  # 載入集合模型
+            base_doc, set_base = load_rank_model(args.set_base)  # 載入配對基準
+            set_warnings += check_pairing(set_models, base_doc, args.set_base)  # 核對配對並收集警告
             set_probs, set_info = set_model_probs(questions, owner, per_task, moves, set_base, set_models)  # 集合模型的每題機率
-        if a.fused_model:  # 以融合 MLP 決策
-            fused_doc, fused_mlp = load_fused_model(a.fused_model)  # 載入融合文件
+        if args.fused_model:  # 以融合 MLP 決策
+            fused_doc, fused_mlp = load_fused_model(args.fused_model)  # 載入融合文件
             order = pairing_order(fused_doc, l1b_models)  # 文件中各模型對應到分片欄位的順序
-            if fused_doc["feature_set"] == "fused_opp_diff_hd" and hd_counts.get("absent", 0) and not a.allow_missing_hd:  # _hd 文件遇到沒有 HD[] 的局
-                raise ValueError(f"{a.fused_model} takes the handicap (HD) features but {hd_counts['absent']} of the games carry no HD[]: decide "  # 預設拒絕
+            if fused_doc["feature_set"] == "fused_opp_diff_hd" and hd_counts.get("absent", 0) and not args.allow_missing_hd:  # _hd 文件遇到沒有 HD[] 的局
+                raise ValueError(f"{args.fused_model} takes the handicap (HD) features but {hd_counts['absent']} of the games carry no HD[]: decide "  # 預設拒絕
                                  "with the fused_opp_diff document instead, or pass --allow-missing-hd to treat them as unknown (zeros)")  # 錯誤訊息的後半
             set_probs, fused_info = fused_probs(questions, owner, per_task, l1b_per_task, fused_mlp, order, rank_model,  # 融合 MLP 的每題機率
                                                 opp_per_task, fused_doc["opponent"], fused_doc["feature_set"], {k: (sgf, c) for k, sgf, c in tasks})  # 對手分數、特徵集與各局棋譜
-    except (FileNotFoundError, ValueError) as e:  # 分片或模型有問題
-        print(e, file=sys.stderr)  # 印出原因
+    except (FileNotFoundError, ValueError) as input_error:  # 分片或模型有問題
+        print(input_error, file=sys.stderr)  # 印出原因
         return EXIT_INPUTS  # 結束碼 2
     for w in set_warnings:  # 集合模型的警告
         print(f"WARNING: {w}", file=sys.stderr, flush=True)  # 輸出到 stderr
     rows, probs, fallback = predict_questions(questions, owner, per_task, rank_model, set_probs)  # 每題的決策
     write_submission(rows, out)  # 寫出提交檔
-    expect_prefix = {p: n for p, n in (("pub_", a.expect_public), ("priv_", a.expect_private)) if n > 0}  # Public／Private 題數的期望值
-    problems = validate_submission(out, [q["question_id"] for q in questions], a.expect_rows or None, expect_prefix or None)  # 驗證提交檔
+    expect_prefix = {p: n for p, n in (("pub_", args.expect_public), ("priv_", args.expect_private)) if n > 0}  # Public／Private 題數的期望值
+    problems = validate_submission(out, [q["question_id"] for q in questions], args.expect_rows or None, expect_prefix or None)  # 驗證提交檔
     (pd.DataFrame(probs, columns=[f"p_{lv}" for lv in LEVELS]).assign(question_id=[q["question_id"] for q in questions])  # 每題的機率表，附上題號
         .to_csv(out.with_name(out.stem + "_proba.csv"), index=False))  # 寫成 <out stem>_proba.csv
-    code = (EXIT_INVALID if problems else EXIT_FALLBACK if fallback and not a.allow_fallback  # 結束碼：驗證失敗優先，其次是未接受的退路題
-            else EXIT_INPUT_WARNINGS if input_warnings and not a.allow_input_warnings else EXIT_OK)  # 再其次是未接受的輸入警告，否則正常
-    report = {"inputs": a.inputs, "model": a.model, "model_name": saved["name"], "mode": "merge" if a.merge else "single",  # 報告：輸入、模型與執行模式
-              "nshards": a.nshards, "shards": shard_metas, "questions": len(questions),  # 分片數、各分片 meta 與題數
+    code = (EXIT_INVALID if problems else EXIT_FALLBACK if fallback and not args.allow_fallback  # 結束碼：驗證失敗優先，其次是未接受的退路題
+            else EXIT_INPUT_WARNINGS if input_warnings and not args.allow_input_warnings else EXIT_OK)  # 再其次是未接受的輸入警告，否則正常
+    report = {"inputs": args.inputs, "model": args.model, "model_name": saved["name"], "mode": "merge" if args.merge else "single",  # 報告：輸入、模型與執行模式
+              "nshards": args.nshards, "shards": shard_metas, "questions": len(questions),  # 分片數、各分片 meta 與題數
               "games_declared": int(sum(q["declared_games"] for q in questions)),  # 宣告的局數
               "games_present": int(sum(len(q["games"]) for q in questions)),  # 實際讀到的局數
               "games_used": len(tasks), "games_dropped": dropped, "passes": passes, "handicap": hd_counts,  # 使用與捨棄的局、pass 數與 HD 計數
               "positions": int(sum(m["positions"] for m in shard_metas)),  # 評分的局面總數
-              "scoring_wall_s": float(sum(m["scoring_wall_s"] for m in shard_metas)), "total_wall_s": time.time() - t0,  # 評分秒數與總耗時
+              "scoring_wall_s": float(sum(m["scoring_wall_s"] for m in shard_metas)), "total_wall_s": time.time() - start_time,  # 評分秒數與總耗時
               "l1b_opponent": bool(l1b_models) and all(m.get("l1b_opponent") for m in shard_metas),  # 是否每個分片都評了對手
               "opp_positions": int(sum(m.get("opp_positions", 0) for m in shard_metas)),  # 對手評分趟的局面數
               "opp_scoring_wall_s": float(sum(m.get("opp_scoring_wall_s", 0.0) for m in shard_metas)),  # 對手評分趟的秒數
-              "expectations": {"rows": a.expect_rows, "pub_": a.expect_public, "priv_": a.expect_private},  # 題數的期望值
-              "fallback_questions": fallback, "allow_fallback": a.allow_fallback,  # 退路題與設定
-              "lenient_inputs": a.lenient_inputs, "input_warnings": input_warnings, "allow_input_warnings": a.allow_input_warnings,  # 寬鬆讀入的設定與警告
-              "decision_model": fused_doc["feature_set"] if a.fused_model else "set_models" if a.set_models else "rank_model",  # 實際用來決策的模型
-              "set_models": [{"path": path, **set_model_summary(meta)} for _, meta, path in set_models], "set_base": a.set_base,  # 集合模型摘要與配對基準
+              "expectations": {"rows": args.expect_rows, "pub_": args.expect_public, "priv_": args.expect_private},  # 題數的期望值
+              "fallback_questions": fallback, "allow_fallback": args.allow_fallback,  # 退路題與設定
+              "lenient_inputs": args.lenient_inputs, "input_warnings": input_warnings, "allow_input_warnings": args.allow_input_warnings,  # 寬鬆讀入的設定與警告
+              "decision_model": fused_doc["feature_set"] if args.fused_model else "set_models" if args.set_models else "rank_model",  # 實際用來決策的模型
+              "set_models": [{"path": path, **set_model_summary(meta)} for _, meta, path in set_models], "set_base": args.set_base,  # 集合模型摘要與配對基準
               "set_rungs": set_info["rungs"], "set_model_warnings": set_warnings,  # 各階的模型數與警告
               "set_model_fallback_questions": set_info["set_model_fallback_questions"],  # 集合模型退回基準的題目
               "l1b_models": l1b_models,  # 分片中的 L1b 模型
-              "fused_model": ({"path": a.fused_model, **{k: fused_doc.get(k) for k in ("name", "opponent", "feature_set", "file_sha256", "train_folds", "per_player",  # 融合文件的重點欄位
+              "fused_model": ({"path": args.fused_model, **{k: fused_doc.get(k) for k in ("name", "opponent", "feature_set", "file_sha256", "train_folds", "per_player",  # 融合文件的重點欄位
                                                                                          "questions_sha256", "l1b_models", "git_head")},  # 欄位清單的後半
                                "n_models": len(fused_doc["l1b_models"])} if fused_doc else None),  # 文件的 L1b 模型數；沒用融合模型時為 None
               "fused_fallback_questions": fused_info["fused_fallback_questions"],  # 融合模型退回 rank_model 的題目
@@ -700,11 +700,11 @@ def main(argv=None):  # 命令列進入點
     report_path.write_text(json.dumps(report, indent=1, ensure_ascii=False))  # 寫出報告 JSON
     print(f"wrote {out} ({len(rows)} rows) and {report_path}; problems: {problems or 'none'}", flush=True)  # 回報輸出檔與驗證結果
     if fused_info["fused_fallback_questions"]:  # 有題目退回 rank_model
-        print(f"WARNING: {len(fused_info['fused_fallback_questions'])} questions got {Path(a.model).name}'s probabilities because the "  # 警告哪些題用了 --model 的機率
+        print(f"WARNING: {len(fused_info['fused_fallback_questions'])} questions got {Path(args.model).name}'s probabilities because the "  # 警告哪些題用了 --model 的機率
               f"fused model's were not finite: {fused_info['fused_fallback_questions'][:5]}", file=sys.stderr, flush=True)  # 列出前 5 題
     if fallback:  # 有沒有可用棋局的題目
         print(f"WARNING: {len(fallback)} questions had no usable game and were set to {FALLBACK}: {fallback[:5]}"  # 警告這些題被填入 FALLBACK
-              + ("" if a.allow_fallback else f" (exit {EXIT_FALLBACK}; pass --allow-fallback to accept)"), file=sys.stderr, flush=True)  # 並提示 --allow-fallback
+              + ("" if args.allow_fallback else f" (exit {EXIT_FALLBACK}; pass --allow-fallback to accept)"), file=sys.stderr, flush=True)  # 並提示 --allow-fallback
     if set_info["set_model_fallback_questions"]:  # 有題目退回基準的機率
         print(f"WARNING: {len(set_info['set_model_fallback_questions'])} questions got the base's probabilities because the set "  # 警告哪些題用了基準的機率
               f"models' were not finite: {set_info['set_model_fallback_questions'][:5]}", file=sys.stderr, flush=True)  # 列出前 5 題

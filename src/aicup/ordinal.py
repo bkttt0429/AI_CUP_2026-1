@@ -131,8 +131,8 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
         w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
         self.mean, self.std = _standardise(X)  # 記下標準化統計量
-        Xt = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
-        wt = torch.tensor(w, dtype=torch.float64)  # 權重張量
+        scaled_inputs = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
+        sample_weights = torch.tensor(w, dtype=torch.float64)  # 權重張量
         n = len(y)  # 題目數
         self.net = self._net(X.shape[1])  # 依輸入維度建立網路
         opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)  # 全批次 Adam
@@ -146,19 +146,19 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
                 raise ValueError("Bradley-Terry training needs questions of at least two different ranks")  # 至少要有兩個等級
             sign = torch.tensor(np.sign(y[i] - y[j]).astype(float), dtype=torch.float64)  # 哪一方的等級較高
             it, jt = torch.tensor(i), torch.tensor(j)  # 配對索引張量
-            pw = torch.sqrt(wt[it] * wt[jt])  # 配對權重取兩題權重的幾何平均
+            pw = torch.sqrt(sample_weights[it] * sample_weights[jt])  # 配對權重取兩題權重的幾何平均
             opt.zero_grad()  # 清除梯度
-            s = self.net(Xt)[:, 0]  # 每個題目的棋力分數
+            s = self.net(scaled_inputs)[:, 0]  # 每個題目的棋力分數
             nll = -torch.nn.functional.logsigmoid(sign * (s[it] - s[jt]))  # Bradley-Terry 負對數似然
             loss = (nll * pw).sum() / pw.sum() + self.l2 * sum((p ** 2).sum() for nm, p in self.net.named_parameters() if "weight" in nm)  # 加權平均加權重的 L2
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數
         with torch.no_grad():  # 擬合連結前不需梯度
-            s = self.net(Xt)[:, 0]  # 訓練題目的最終棋力分數
-        self.link = self._fit_link(s, torch.tensor(y), wt)  # 在訓練分數上擬合累積 logit 連結
+            s = self.net(scaled_inputs)[:, 0]  # 訓練題目的最終棋力分數
+        self.link = self._fit_link(s, torch.tensor(y), sample_weights)  # 在訓練分數上擬合累積 logit 連結
         return self  # 回傳模型本身
 
-    def _fit_link(self, s, yt, wt):  # 擬合分數到類別的連結
+    def _fit_link(self, s, yt, sample_weights):  # 擬合分數到類別的連結
         s_np = s.numpy()  # 分數轉成 numpy
         q = np.quantile(s_np, [(k + 1) / N_CLASSES for k in range(N_CLASSES - 1)])  # s 的 10%–90% 分位數作為門檻初值
         deltas = np.maximum(np.diff(q), 1e-3)  # 門檻間距，至少 1e-3
@@ -168,7 +168,7 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
             opt.zero_grad()  # 清除梯度
             p = link.class_proba(s)  # 類別機率
             nll = -torch.log(p[torch.arange(len(yt)), yt])  # 真實類別的負對數機率
-            loss = (nll * wt).sum() / wt.sum()  # 加權 NLL
+            loss = (nll * sample_weights).sum() / sample_weights.sum()  # 加權 NLL
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數
         return link  # 擬合好的連結
@@ -190,24 +190,24 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
                 "link": {k: v.tolist() for k, v in self.link.state_dict().items()}}  # 連結參數
 
 
-def from_state(d):  # 由 state_dict 還原模型
+def from_state(state):  # 由 state_dict 還原模型
     """Restore a CoralMLP / PairwiseScoreMLP, or delegate to rankmodel.from_state for its types."""
-    if d["type"] == "coral":  # CORAL 模型
-        m = CoralMLP(hidden=d["hidden"], l2=d["l2"], epochs=d["epochs"], lr=d["lr"], seed=d["seed"])  # 還原超參數
-        m.mean, m.std = np.array(d["mean"], dtype=float), np.array(d["std"], dtype=float)  # 標準化統計量
-        m.net = m._net(len(m.mean))  # 依輸入維度建立網路
-        m.net.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in d["params"].items()})  # 載入網路參數
-        return m  # 還原好的模型
-    if d["type"] == "bt":  # Bradley-Terry 模型
-        m = PairwiseScoreMLP(hidden=d["hidden"], l2=d["l2"], epochs=d["epochs"], lr=d["lr"], seed=d["seed"], pairs=d["pairs"],  # 還原超參數
-                             link_epochs=d["link_epochs"])  # 連結的 epoch 數
-        m.mean, m.std = np.array(d["mean"], dtype=float), np.array(d["std"], dtype=float)  # 標準化統計量
-        m.net = m._net(len(m.mean))  # 依輸入維度建立網路
-        m.net.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in d["params"].items()})  # 載入網路參數
-        m.link = _Link(0.0, np.ones(N_CLASSES - 2), 1.0)  # 先建立形狀正確的連結
-        m.link.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in d["link"].items()})  # 再載入連結參數
-        return m  # 還原好的模型
-    return rankmodel.from_state(d)  # 其他類型交給 rankmodel
+    if state["type"] == "coral":  # CORAL 模型
+        model = CoralMLP(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"], lr=state["lr"], seed=state["seed"])  # 還原超參數
+        model.mean, model.std = np.array(state["mean"], dtype=float), np.array(state["std"], dtype=float)  # 標準化統計量
+        model.net = model._net(len(model.mean))  # 依輸入維度建立網路
+        model.net.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in state["params"].items()})  # 載入網路參數
+        return model  # 還原好的模型
+    if state["type"] == "bt":  # Bradley-Terry 模型
+        model = PairwiseScoreMLP(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"], lr=state["lr"], seed=state["seed"], pairs=state["pairs"],  # 還原超參數
+                             link_epochs=state["link_epochs"])  # 連結的 epoch 數
+        model.mean, model.std = np.array(state["mean"], dtype=float), np.array(state["std"], dtype=float)  # 標準化統計量
+        model.net = model._net(len(model.mean))  # 依輸入維度建立網路
+        model.net.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in state["params"].items()})  # 載入網路參數
+        model.link = _Link(0.0, np.ones(N_CLASSES - 2), 1.0)  # 先建立形狀正確的連結
+        model.link.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in state["link"].items()})  # 再載入連結參數
+        return model  # 還原好的模型
+    return rankmodel.from_state(state)  # 其他類型交給 rankmodel
 
 
 MODELS = {"mlp": lambda: rankmodel.MLPModel(hidden=32), "coral": lambda: CoralMLP(hidden=32), "bt": lambda: PairwiseScoreMLP(hidden=32)}  # experiments/ordinal_check.py 比較的三個最後一層

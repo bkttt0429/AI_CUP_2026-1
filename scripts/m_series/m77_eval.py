@@ -32,8 +32,8 @@ parts = [dict(np.load(M / f"val{v}.npz")) for v in FOLDS]  # 四個交叉擬合�
 enc = {k: np.concatenate([p[k] for p in parts]) for k in ("key", "fold", "y", "hd", "target_black", "opp_lab", "opp_m", "imp_lab", "imp_m")}  # 編碼器的查詢表
 o = dict(np.load(ROOT / "results/r_variants/m71_queries.npz"))  # 讀入開局模型的查詢檔
 opening = {k: o[k] for k in ("key", "fold", "y", "hd", "target_black", "opp_lab", "opp_m", "imp_lab", "imp_m")}  # 開局模型的查詢表（只取需要的欄位）
-Z = {"encoder": enc, "opening": opening}  # 兩種錨點來源
-for name, z in Z.items():  # 逐來源報告帶的統計
+ANCHOR_SOURCES = {"encoder": enc, "opening": opening}  # 兩種錨點來源
+for name, z in ANCHOR_SOURCES.items():  # 逐來源報告帶的統計
     edges, cal, band, g = s2.fit(z, np.ones(len(z["y"]), bool))  # 以全部查詢校準
     s = g == 0  # HD0 組的查詢
     ib = np.where(z["target_black"], np.searchsorted(edges[True], z["imp_m"]), np.searchsorted(edges[False], z["imp_m"]))  # 冒充者的帶（依模型顏色的帶界）
@@ -48,18 +48,18 @@ for name, z in Z.items():  # 逐來源報告帶的統計
 def scores_for(z, seeds):  # 一種錨點來源在各折的逐題得分
     out = []  # 每折一筆
     for v in FOLDS:  # 逐一驗證折
-        y, n, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
-        P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+        truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
+        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
         te, logE, _ = s2.evidence_per_query(z, v)  # 交叉擬合的查詢證據：本折的查詢與其對數證據
         key_row = {k: i for i, k in enumerate(z["key"][te])}  # 對局鍵對應到本折查詢的列號
-        L = np.zeros_like(P)  # 題目的對數證據，先填 0
-        for i, gk in enumerate(q["game_keys"]):  # 逐題
+        L = np.zeros_like(base_proba)  # 題目的對數證據，先填 0
+        for i, gk in enumerate(questions["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
             if rows:  # 有錨點證據
                 L[i] = logE[rows].sum(axis=0)  # 各局證據相乘（對數相加）
-        Pf = P * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減每題最大值避免溢位）
+        Pf = base_proba * np.exp(L - L.max(axis=1, keepdims=True))  # 後驗乘上證據（先減每題最大值避免溢位）
         Pf /= Pf.sum(axis=1, keepdims=True)  # 正規化成機率
-        out.append((evaluate(Pf, y, q, sizes=SIZES)[1], evaluate(P, y, q, sizes=SIZES)[1], y, n, pid, L))  # 加證據與不加的得分、真值、局數、玩家、對數證據
+        out.append((evaluate(Pf, truth, questions, sizes=SIZES)[1], evaluate(base_proba, truth, questions, sizes=SIZES)[1], truth, n_games, pid, L))  # 加證據與不加的得分、真值、局數、玩家、對數證據
     return out  # 回傳四折結果
 
 
@@ -90,7 +90,7 @@ def both(E, O, seeds):  # 兩種錨點證據合用（只報告）
 ok = []  # 各組種子是否通過第 2 關
 for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
     print(f"seeds {seeds}:")  # 印出這組種子的標題
-    E, O = scores_for(Z["encoder"], seeds), scores_for(Z["opening"], seeds)  # 編碼器與開局錨點的得分
+    E, O = scores_for(ANCHOR_SOURCES["encoder"], seeds), scores_for(ANCHOR_SOURCES["opening"], seeds)  # 編碼器與開局錨點的得分
     r = {"encoder_vs_base": compare(E, None, "encoder anchors vs base"), "opening_vs_base": compare(O, None, "opening anchors vs base"), "encoder_vs_opening": compare(E, O, "ENCODER vs OPENING (adoption)"),  # 各自對基礎集成，以及編碼器對開局（採用依據）
          "mean_of_both_vs_opening": compare(both(E, O, seeds), O, "average of both evidences vs opening")}  # 兩者平均對開局（只報告）
     rep[f"seeds_{seeds[0]}"] = r  # 記錄這組種子的比較結果

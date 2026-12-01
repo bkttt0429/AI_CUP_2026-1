@@ -118,9 +118,9 @@ def minmax_ticks(logits_ticks, y):  # 找出最低損失與最高把握的 tick
         return _last_argmax(-ce), _last_argmax(certainty(logits_ticks))  # CE 最低與把握最高的 tick
 
 
-def ctm_minmax_loss(logits_ticks, deltas, y, w, gamma):  # 原始 CTM 的雙 tick 損失
+def ctm_minmax_loss(logits_ticks, deltas, y, weights, gamma):  # 原始 CTM 的雙 tick 損失
     """The original CTM loss on a pair of ticks per sample (minmax_ticks: t1 lowest CE, t2 most
-    certain): (CE_t1 + CE_t2) / 2 weighted by w (normalised by the batch's sum of w) +
+    certain): (CE_t1 + CE_t2) / 2 weighted by weights (normalised by the batch's sum of weights) +
     γ · mean (‖Δ_t1‖² + ‖Δ_t2‖²) / 2 -- weighted as final_loss, so the two differ only in the ticks.
 
     logits_ticks, deltas: [B, T, 10]."""
@@ -129,7 +129,7 @@ def ctm_minmax_loss(logits_ticks, deltas, y, w, gamma):  # 原始 CTM 的雙 tic
     ce = (F.cross_entropy(logits_ticks[rows, t1], y, reduction="none")  # t1 的交叉熵
           + F.cross_entropy(logits_ticks[rows, t2], y, reduction="none")) / 2  # 加上 t2 的交叉熵後取平均
     pen = (deltas[rows, t1].pow(2).sum(dim=-1) + deltas[rows, t2].pow(2).sum(dim=-1)) / 2  # 兩個 tick 的 Δ 懲罰平均
-    return (w * ce).sum() / w.sum() + gamma * pen.mean()  # 加權平均 CE 加上 Δ 懲罰
+    return (weights * ce).sum() / weights.sum() + gamma * pen.mean()  # 加權平均 CE 加上 Δ 懲罰
 
 
 def _pick_torch(logits_ticks, pick):  # 依 pick 取出各題使用的 logits
@@ -223,7 +223,7 @@ def _n_inner(n, frac):  # 一個等級的內層玩家數
     return 0 if n < 2 else min(n - 1, math.ceil(Decimal(repr(float(frac))) * n))  # 以 Decimal 避免浮點誤差
 
 
-def inner_players(player_id, y, frac, seed=INNER_SEED):  # 決定內層驗證玩家
+def inner_players(player_id, rank_idx, frac, seed=INNER_SEED):  # 決定內層驗證玩家
     """Per question whether its player is held out as an inner validation player (bool [Q]).
 
     Per rank, the rank's distinct players are sorted, shuffled with a fresh RandomState(seed) and the
@@ -231,16 +231,16 @@ def inner_players(player_id, y, frac, seed=INNER_SEED):  # 決定內層驗證玩
     with one player, never all of them. The choice depends only on the questions' players and ranks --
     not on their order, on TrainCfg.seed or on the model -- so every rung and seed of a split holds out
     the same players. Every player must have one rank; 0 <= frac < 1."""
-    pid, y = np.asarray(player_id).astype(str), np.asarray(y, dtype=np.int64)  # 玩家 id 轉字串、等級轉整數
-    if pid.ndim != 1 or pid.shape != y.shape:  # 不是每題一個值
-        raise ValueError(f"player_id {pid.shape} and y {y.shape} must be one value per question")  # 回報形狀
+    pid, rank_idx = np.asarray(player_id).astype(str), np.asarray(rank_idx, dtype=np.int64)  # 玩家 id 轉字串、等級轉整數
+    if pid.ndim != 1 or pid.shape != rank_idx.shape:  # 不是每題一個值
+        raise ValueError(f"player_id {pid.shape} and y {rank_idx.shape} must be one value per question")  # 回報形狀
     if not 0.0 <= frac < 1.0:  # 比例超出範圍
         raise ValueError(f"inner_frac must be in [0, 1), got {frac}")  # 回報錯誤
     players, inv = np.unique(pid, return_inverse=True)  # 已排序的不重複玩家，以及每題對應的玩家
     rank = np.empty(len(players), dtype=np.int64)  # 每位玩家的等級
-    rank[inv] = y  # 由題目填入玩家的等級
-    if np.any(rank[inv] != y):  # 有玩家的題目等級不一致
-        bad = players[np.unique(inv[rank[inv] != y])]  # 找出這些玩家
+    rank[inv] = rank_idx  # 由題目填入玩家的等級
+    if np.any(rank[inv] != rank_idx):  # 有玩家的題目等級不一致
+        bad = players[np.unique(inv[rank[inv] != rank_idx])]  # 找出這些玩家
         raise ValueError(f"{len(bad)} players have questions of more than one rank, e.g. {bad[:3].tolist()}")  # 回報錯誤
     chosen = np.zeros(len(players), dtype=bool)  # 被選為內層的玩家
     for r in np.unique(rank):  # 逐個等級抽選
@@ -359,8 +359,8 @@ def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: Train
     w[train_ix] = class_weights(y[train_ix])  # 訓練題的類別平衡權重
     w_t = torch.tensor(w, dtype=torch.float32, device=cfg.device)  # 權重張量
 
-    Q, loss_fn = len(train_ix), LOSSES[cfg.loss]  # 訓練題數與損失函式
-    n_batches = -(-Q // cfg.batch)  # 每個 epoch 的批次數（向上取整）
+    n_train, loss_fn = len(train_ix), LOSSES[cfg.loss]  # 訓練題數與損失函式
+    n_batches = -(-n_train // cfg.batch)  # 每個 epoch 的批次數（向上取整）
     every = -(-n_batches // cfg.evals_per_epoch)  # 每隔幾個批次評估一次（向上取整）
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)  # AdamW 最佳化器
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, cfg.epochs * n_batches))  # 涵蓋全部步數的 cosine 排程
@@ -374,10 +374,10 @@ def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: Train
         early = _EarlyStop(model, inputs, base, y, inner_ix, cfg, fitted)  # 建立內層驗證
         early(0.0)  # 評估 0：Δ ≡ 0，即零初始化的輸出層（第一次必定是最佳，不會停止）
     for epoch in range(cfg.epochs):  # 逐個 epoch 訓練
-        order = train_t[torch.from_numpy(rng.permutation(Q)).to(cfg.device)]  # 這個 epoch 的題目順序
+        order = train_t[torch.from_numpy(rng.permutation(n_train)).to(cfg.device)]  # 這個 epoch 的題目順序
         total, seen = torch.zeros((), device=cfg.device), 0  # 累計損失與題數
-        for b in range(n_batches):  # 逐批訓練
-            ix = order[b * cfg.batch:(b + 1) * cfg.batch]  # 這一批的題目
+        for batch_idx in range(n_batches):  # 逐批訓練
+            ix = order[batch_idx * cfg.batch:(batch_idx + 1) * cfg.batch]  # 這一批的題目
             deltas = model(*inputs(ix))  # 各 tick 的修正量 Δ
             loss = loss_fn(base_t[ix][:, None] + deltas, deltas, y_t[ix], w_t[ix], cfg.gamma)  # 以 base + Δ 計算損失
             opt.zero_grad(set_to_none=True)  # 清除梯度
@@ -386,8 +386,8 @@ def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: Train
             sched.step()  # 更新學習率
             total += loss.detach() * len(ix)  # 依題數累計損失
             seen, steps = seen + len(ix), steps + 1  # 累計題數與步數
-            if early is not None and ((b + 1) % every == 0 or b + 1 == n_batches):  # 到了評估點或 epoch 結束
-                stop = early(epoch + (b + 1) / n_batches)  # 內層評估
+            if early is not None and ((batch_idx + 1) % every == 0 or batch_idx + 1 == n_batches):  # 到了評估點或 epoch 結束
+                stop = early(epoch + (batch_idx + 1) / n_batches)  # 內層評估
                 if stop:  # 達到停止條件
                     break  # 跳出批次迴圈
         fitted.losses.append(float(total) / seen)  # 記錄這個 epoch 的平均訓練損失；在 epoch 中途停止時只計已完成的批次

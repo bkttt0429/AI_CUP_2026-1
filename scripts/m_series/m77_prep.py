@@ -39,14 +39,14 @@ def pack(sgfs):  # 平行轉換多局並堆疊
 
 
 def main():  # 主流程
-    t0 = time.time()  # 開始時間
+    start_time = time.time()  # 開始時間
     rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 讀入全部訓練列
     players = np.array(sorted(rows.player_id.unique()))  # 排序後的玩家清單
     pidx = {p: i for i, p in enumerate(players)}  # 玩家代號對應到索引
     plab = rows.drop_duplicates("player_id").set_index("player_id")["rank"].reindex(players).map(RANK).to_numpy()  # 每位玩家的等級標籤
     folds = pd.read_csv(ROOT / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 玩家所屬的折
     POS, COL, LEN, HD = pack(rows.sgf_content.tolist())  # 轉換全部訓練局
-    print(f"training games packed: {POS.shape} ({time.time() - t0:.0f} s)", flush=True)  # 印出訓練局的陣列大小與耗時
+    print(f"training games packed: {POS.shape} ({time.time() - start_time:.0f} s)", flush=True)  # 印出訓練局的陣列大小與耗時
     recs = []  # 測試局的（題號, 棋譜, 執色）
     for h in ("public", "private"):  # Public 與 Private 測試檔
         df = pd.read_csv(ROOT / f"data/tests/rank_prediction_test_{h}.csv", dtype=str, keep_default_na=False)  # 讀入測試題
@@ -59,7 +59,7 @@ def main():  # 主流程
     np.savez(ROOT / "results/m77/data.npz", POS=POS, COL=COL, LEN=LEN, hd=HD, subj=(rows.color.to_numpy() == "W").astype(np.uint8), player=rows.player_id.map(pidx).to_numpy(np.int32),  # 寫出訓練局陣列、本人顏色與玩家
              fold=rows.player_id.map(folds).to_numpy(np.int8), key=(rows["rank"] + ":" + rows["game_id"]).to_numpy(str), players=players, plab=plab,  # 折、棋局鍵、玩家清單與標籤
              TPOS=TPOS, TCOL=TCOL, TLEN=TLEN, thd=THD, tsubj=np.array([r[2] == "W" for r in recs], np.uint8), tqid=np.array([r[0] for r in recs]))  # 測試局的陣列、本人顏色與題號
-    print(f"written: {len(rows)} training games ({int((HD >= 2).sum())} with HD >= 2, median length {int(np.median(LEN))}), {len(recs)} test games ({time.time() - t0:.0f} s)")  # 印出摘要
+    print(f"written: {len(rows)} training games ({int((HD >= 2).sum())} with HD >= 2, median length {int(np.median(LEN))}), {len(recs)} test games ({time.time() - start_time:.0f} s)")  # 印出摘要
 
 
 if __name__ == "__main__":  # 直接執行時

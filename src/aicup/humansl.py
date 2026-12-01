@@ -80,18 +80,18 @@ def score_positions(model, bins, globs, legal, target, colors, rows, batch=64): 
     n, s_count = len(target), rows.shape[0]  # 局面數與設定數
     out = np.empty((n, s_count), dtype=np.float32)  # 輸出 [N, S]
     with torch.no_grad():  # 只做推論
-        for i in range(0, n, batch):  # 逐批次
-            j = min(n, i + batch)  # 批次結尾
-            b = torch.as_tensor(bins[i:j], device=device).float()  # 盤面平面
-            g = torch.as_tensor(globs[i:j], device=device).float()  # 全域特徵
-            illegal = ~torch.as_tensor(legal[i:j], device=device)  # 非法點
-            tgt = torch.as_tensor(target[i:j], device=device).long()[:, None]  # 實際落點
-            col = torch.as_tensor(colors[i:j], device=device).long()  # 目標玩家的顏色，用來選 metadata 列
+        for batch_start in range(0, n, batch):  # 逐批次
+            batch_end = min(n, batch_start + batch)  # 批次結尾
+            b = torch.as_tensor(bins[batch_start:batch_end], device=device).float()  # 盤面平面
+            g = torch.as_tensor(globs[batch_start:batch_end], device=device).float()  # 全域特徵
+            illegal = ~torch.as_tensor(legal[batch_start:batch_end], device=device)  # 非法點
+            tgt = torch.as_tensor(target[batch_start:batch_end], device=device).long()[:, None]  # 實際落點
+            col = torch.as_tensor(colors[batch_start:batch_end], device=device).long()  # 目標玩家的顏色，用來選 metadata 列
             for s in range(s_count):  # 逐一設定，只換 metadata
                 outputs = model(b, g, input_meta=rows_t[s, col])  # 前向計算
                 logits = model.postprocess_output(outputs)[0][0][:, 0, :].float()  # 取 policy 第 0 通道
                 logp = torch.log_softmax(logits.masked_fill(illegal, float("-inf")), dim=1)  # 遮罩非法點後的 log-softmax
-                out[i:j, s] = logp.gather(1, tgt)[:, 0].cpu().numpy()  # 取實際落點的 log p
+                out[batch_start:batch_end, s] = logp.gather(1, tgt)[:, 0].cpu().numpy()  # 取實際落點的 log p
     return out  # 回傳 [N, S]
 
 
@@ -150,17 +150,17 @@ def target_move_logps(model, features, moves, target_color, meta, rules=None, st
     stones (x, y) of a handicap game, placed before the moves (aicup.sgf.setup_and_moves).
     """
     from aicup.pilot import start_state  # 在函式內才匯入建立起始局面的函式
-    gs = start_state(stones, rules)  # 含讓子石的起始局面
+    game_state = start_state(stones, rules)  # 含讓子石的起始局面
     out = []  # 每個目標落子一筆
     for t, (c, x, y) in enumerate(moves):  # 逐手重播
         pla = Board.BLACK if c == "B" else Board.WHITE  # 這一手的顏色
-        loc = Board.PASS_LOC if x is None else gs.board.loc(x, y)  # 這一手的位置（pass 沒有座標）
+        loc = Board.PASS_LOC if x is None else game_state.board.loc(x, y)  # 這一手的位置（pass 沒有座標）
         if c == target_color:  # 只為目標玩家的手評分
-            if gs.board.pla != pla:  # 輪到的一方與紀錄不符
-                raise ValueError(f"move {t}: {c} to play but board expects {gs.board.pla}")  # 拒絕
-            logp = _masked_policy_logp(model, features, gs, meta)  # 落子前的 policy
-            pos = features.pass_pos if x is None else features.loc_to_tensor_pos(loc, gs.board)  # 落點在 policy 中的索引
+            if game_state.board.pla != pla:  # 輪到的一方與紀錄不符
+                raise ValueError(f"move {t}: {c} to play but board expects {game_state.board.pla}")  # 拒絕
+            logp = _masked_policy_logp(model, features, game_state, meta)  # 落子前的 policy
+            pos = features.pass_pos if x is None else features.loc_to_tensor_pos(loc, game_state.board)  # 落點在 policy 中的索引
             out.append({"t": t, "gtp": "pass" if x is None else to_gtp(x, y),  # 手數索引與 GTP 座標
                         "logp": float(logp[pos]), "policy_logp": logp})  # 實際落子的 log p 與完整的 policy
-        gs.play(pla, loc)  # 下這一手
+        game_state.play(pla, loc)  # 下這一手
     return out  # 回傳每個目標落子的結果

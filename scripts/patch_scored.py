@@ -30,22 +30,22 @@ def main(argv=None):  # 命令列進入點
     ap.add_argument("--out", required=True, help="written: base with the patched games replaced")  # 輸出目錄：BASE 的內容，重評過的局換成 PATCH 的版本
     ap.add_argument("--folds", type=int, nargs="+", required=True)  # 要併回的折
     ap.add_argument("--summary", default=None, help="JSON with every fold's summary")  # 選用：各折摘要的 JSON 檔
-    a = ap.parse_args(argv)  # 解析參數
-    t0, out = time.time(), {}  # 起始時間與各折摘要
-    for f in a.folds:  # 逐折處理
+    args = ap.parse_args(argv)  # 解析參數
+    start_time, out = time.time(), {}  # 起始時間與各折摘要
+    for f in args.folds:  # 逐折處理
         try:  # 捕捉輸入或輸出目錄的問題
-            s = patch_fold(Path(a.base) / f"fold{f}", Path(a.patch) / f"fold{f}", Path(a.out) / f"fold{f}")  # 併回這一折並取得摘要
+            s = patch_fold(Path(args.base) / f"fold{f}", Path(args.patch) / f"fold{f}", Path(args.out) / f"fold{f}")  # 併回這一折並取得摘要
         except (FileNotFoundError, FileExistsError, ValueError) as e:  # 沒有完成的分段檔、輸出目錄已有分段檔，或 PATCH 與 BASE 對不上（局不在 BASE、玩家／等級／顏色或 sum 欄不同）
             print(f"fold {f}: {e}", file=sys.stderr)  # 印出是哪一折出錯
             return 2  # 以結束碼 2 表示輸入有問題
         out[str(f)] = s  # 記下這一折的摘要
         top = sorted(s["sum_mean_abs_change"].items(), key=lambda kv: -kv[1])[:3]  # 平均絕對變化最大的 3 個 sum 欄
         print(f"fold {f}: {s['patched']} of {s['games']} games patched, target moves {s['n_moves_before']} -> {s['n_moves_after']}; "  # 回報換掉的局數，以及這些局修正前後的本人手數總和
-              f"largest mean |change| " + " ".join(f"{c} {v:.3f}" for c, v in top) + f"  ({time.time() - t0:.0f} s)", flush=True)  # 以及變化最大的欄與累計耗時
-    if a.summary:  # 有指定摘要檔時
-        Path(a.summary).parent.mkdir(parents=True, exist_ok=True)  # 建立摘要檔的資料夾
-        Path(a.summary).write_text(to_json({"folds": out, "base": a.base, "patch": a.patch, "out": a.out, **environment("cpu")}, indent=1) + "\n")  # 寫入各折摘要、三個目錄與執行環境
-        print(f"wrote {a.summary}")  # 回報摘要檔位置
+              f"largest mean |change| " + " ".join(f"{c} {v:.3f}" for c, v in top) + f"  ({time.time() - start_time:.0f} s)", flush=True)  # 以及變化最大的欄與累計耗時
+    if args.summary:  # 有指定摘要檔時
+        Path(args.summary).parent.mkdir(parents=True, exist_ok=True)  # 建立摘要檔的資料夾
+        Path(args.summary).write_text(to_json({"folds": out, "base": args.base, "patch": args.patch, "out": args.out, **environment("cpu")}, indent=1) + "\n")  # 寫入各折摘要、三個目錄與執行環境
+        print(f"wrote {args.summary}")  # 回報摘要檔位置
     return 0  # 正常結束
 
 
