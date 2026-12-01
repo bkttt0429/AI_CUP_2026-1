@@ -119,7 +119,8 @@ def score_positions(model, heads, bins, globs, legal, target, colors, batch=64):
                 trunk, mask, mask_sum_hw, mask_sum = trunk_features(model, b, g, c, rows)  # 主幹特徵
             logits = heads(trunk.float(), mask.float(), mask_sum_hw.float(), mask_sum.float())  # 等級頭以 fp32 計算
             logp = masked_logp(logits, torch.as_tensor(np.asarray(legal[batch_start:j]), device=device))  # 遮罩後的 log p
-            tgt = torch.as_tensor(np.asarray(target[batch_start:j]), device=device).long()[:, None, None].expand(-1, heads.n_ranks, 1)  # 實際落點，擴展到每個頭
+            tgt = torch.as_tensor(np.asarray(target[batch_start:j]),  # 實際落點，擴展到每個頭
+                device=device).long()[:, None, None].expand(-1, heads.n_ranks, 1)  # 轉成長整數並擴展到每個等級頭
             out[batch_start:j] = logp.gather(2, tgt)[:, :, 0].float().cpu().numpy()  # 取實際落點的 log p
     return out  # 回傳 [N, n_ranks]
 
@@ -190,7 +191,8 @@ def load_heads(path, model, device="cpu"):  # 讀回並核對等級頭
             raise ValueError(f"{path}: the fine-tuned trunk {tp.name} is missing")  # 拒絕
         tsha = file_sha256(tp)  # 主幹檔的實際雜湊
         if meta.get("trunk_sha256") != tsha:  # 與側檔的記錄不符
-            raise ValueError(f"{tp}: sha256 {tsha[:12]} differs from the sidecar's {str(meta.get('trunk_sha256'))[:12]}")  # 拒絕
+            raise ValueError(  # 拒絕
+                f"{tp}: sha256 {tsha[:12]} differs from the sidecar's {str(meta.get('trunk_sha256'))[:12]}")  # 訊息：主幹的 sha256 與附屬檔記的不同
         try:  # 載入失敗時轉成 ValueError
             model.load_state_dict(torch.load(tp, map_location="cpu", weights_only=True))  # 把微調後的主幹就地載入模型
         except RuntimeError as e:  # 權重與模型不合

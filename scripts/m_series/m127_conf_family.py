@@ -69,7 +69,8 @@ def fuse(tag):  # 一個識別器的融合分數讀出（--stage fuse，需 GPU�
             for k in range(n_src):  # 逐一來源
                 Sk = parts[k].masked_fill(~valid, -float("inf"))  # 此來源的分數，同樣排除無效候選人
                 own = Sk.gather(1, t1)  # 融合第一名在此來源的分數
-                source_ranks[batch_start:batch_start + 2048, k] = (Sk > own).sum(1).clamp(max=255).cpu().numpy().astype(np.uint8)  # 融合第一名在此來源的名次（0 = 也排第一）
+                source_ranks[batch_start:batch_start + 2048,  # 融合第一名在此來源的名次（0 = 也排第一）
+                    k] = (Sk > own).sum(1).clamp(max=255).cpu().numpy().astype(np.uint8)  # 分數高於融合第一名的人數，上限 255 存成 uint8
                 rest = Sk.scatter(1, t1, -float("inf"))  # 遮掉融合第一名，只留其餘候選人
                 source_gaps[batch_start:batch_start + 2048, k] = (own[:, 0] - rest.max(1).values).cpu().numpy()  # 融合第一名在此來源與其餘最佳者的差距
         return top_values, best_candidate, source_ranks, source_gaps  # 回傳四種讀出
@@ -81,12 +82,15 @@ def fuse(tag):  # 一個識別器的融合分數讀出（--stage fuse，需 GPU�
     del blk  # 釋放區塊分數的記憶體
     o = slice(0, n_val_queries)  # 驗證對手側查詢的範圍
     ref = dict(np.load(RV / f"m84_{tag}_val.npz"))  # 已存的識別器驗證輸出
-    assert np.array_equal(plab[b[o]], ref["f_opp_lab"]) and np.allclose((TV[:, 0] - TV[:, 1])[o], ref["f_opp_m"], atol=1e-3), "the fused pass does not reproduce the stored identifier"  # 核對：必須重現已存識別器的標籤與 m12 邊際
+    assert np.array_equal(plab[b[o]], ref["f_opp_lab"]) and np.allclose((TV[:, 0] - TV[:, 1])[o],  # 核對：必須重現已存識別器的標籤與 m12 邊際
+        ref["f_opp_m"], atol=1e-3), "the fused pass does not reproduce the stored identifier"  # 邊際容許 1e-3 的誤差；附上失敗訊息
     hq = np.arange(2 * n_val_queries, 2 * n_val_queries + n_heldout)  # 留出本人對局的查詢編號
     HV, hb, HR, HG = run(hq, np.load(CACHE / "block_held.npy"))  # 留出本人對局的讀出
     hit = hb == queries["held_truth"]  # 留出局的第一名是否為正解玩家
-    np.savez_compressed(RV / f"m127_{tag}.npz", TV=TV, best=b, lab=plab[b], SR=SR, SG=SG, HV=HV, hit=hit, HR=HR, HG=HG, held_truth=queries["held_truth"])  # 寫出 m127_<tag>.npz
-    print(f"tag {tag}: fused ({n_src} sources), stored identifier reproduced; held-out first candidate right {float(hit.mean()):.3f} ({time.time() - start_time:.0f} s)", flush=True)  # 回報核對結果與留出正確率
+    np.savez_compressed(RV / f"m127_{tag}.npz", TV=TV, best=b, lab=plab[b], SR=SR,  # 寫出 m127_<tag>.npz
+        SG=SG, HV=HV, hit=hit, HR=HR, HG=HG, held_truth=queries["held_truth"])  # 來源差距、留出局的各項讀出與留出真值
+    print(f"tag {tag}: fused ({n_src} sources), stored identifier reproduced; held-out first candidate right "  # 回報核對結果與留出正確率
+        f"{float(hit.mean()):.3f} ({time.time() - start_time:.0f} s)", flush=True)  # 訊息後半：留出正確率與經過秒數；立即輸出
 
 
 def simple_stats(top_values):  # 由前 20 名分數算出各種把握統計量
@@ -100,7 +104,8 @@ def simple_stats(top_values):  # 由前 20 名分數算出各種把握統計量
 
 def features(top_values, source_ranks, source_gaps):  # 邏輯迴歸 lr 的特徵
     s = simple_stats(top_values)  # 先算簡單統計量
-    return np.column_stack([s["m12"], s["m15"], s["m110"], s["m120"], s["z20"], top_values[:, 1] - top_values[:, 2], np.clip(source_gaps, -8, 8), (source_ranks == 0).astype(np.float32)]).astype(np.float64)  # 統計量、第二名減第三名、各來源的差距與是否也排第一
+    return np.column_stack([s["m12"], s["m15"], s["m110"], s["m120"], s["z20"], top_values[:, 1] - top_values[:, 2],  # 統計量、第二名減第三名、各來源的差距與是否也排第一
+            np.clip(source_gaps, -8, 8), (source_ranks == 0).astype(np.float32)]).astype(np.float64)  # 來源差距截到正負 8，以及來源是否也排第一
 
 
 def fit_logistic(X, y, l2_penalty=1.0, iters=200):  # 以牛頓法擬合 L2 正則化的邏輯迴歸
@@ -141,8 +146,11 @@ def quick_write(tags, stat):  # 不做比較，直接寫出識別器檔（--stag
     for tag in tags:  # 逐一識別器
         z = dict(np.load(RV / f"m127_{tag}.npz"))  # 此識別器的融合讀出
         st = simple_stats(z["TV"])  # 由前 20 名分數算出的統計量
-        np.savez_compressed(RV / f"m84_{tag}~{stat}_val.npz", **base, f_opp_lab=z["lab"][o], f_opp_m=st[stat][o], f_opp_best=players[z["best"][o]], f_imp_lab=z["lab"][t_], f_imp_m=st[stat][t_])  # 驗證端識別器檔：以統計量 stat 當邊際
-        np.savez_compressed(RV / f"m84_{tag}~{stat}_test.npz", qid=t82["qid"], hd=t82["hd"], target_black=t82["target_black"], f_opp_lab=z["lab"][to], f_opp_m=st[stat][to], f_opp_best=players[z["best"][to]], f_tgt_lab=z["lab"][tt], f_tgt_m=st[stat][tt])  # 測試端識別器檔
+        np.savez_compressed(RV / f"m84_{tag}~{stat}_val.npz", **base, f_opp_lab=z["lab"][o],  # 驗證端識別器檔：以統計量 stat 當邊際
+            f_opp_m=st[stat][o], f_opp_best=players[z["best"][o]], f_imp_lab=z["lab"][t_], f_imp_m=st[stat][t_])  # 對手側邊際、最佳候選人與冒充者的標籤、邊際
+        np.savez_compressed(RV / f"m84_{tag}~{stat}_test.npz", qid=t82["qid"], hd=t82["hd"],  # 測試端識別器檔
+            target_black=t82["target_black"], f_opp_lab=z["lab"][to], f_opp_m=st[stat][to],  # 目標是否執黑、對手側的標籤與邊際
+            f_opp_best=players[z["best"][to]], f_tgt_lab=z["lab"][tt], f_tgt_m=st[stat][tt])  # 對手側最佳候選人與目標方的標籤、邊際
         print(f"identifier files m84_{tag}~{stat}_{{val,test}}.npz written", flush=True)  # 回報寫出的檔案
 
 
@@ -150,7 +158,9 @@ def report(tags, write):  # 比較各統計量（--stage report），可選擇�
     q = np.load(CACHE / "queries.npz")  # 讀入查詢檔
     n_val_queries, T = int(q["Q"]), int(q["T"])  # 驗證查詢數與測試查詢數
     players = q["players"]  # 候選人的玩家 id
-    val_opp_rows, val_imp_rows, test_opp_rows, test_tgt_rows = slice(0, n_val_queries), slice(n_val_queries, 2 * n_val_queries), slice(2 * n_val_queries, 2 * n_val_queries + T), slice(2 * n_val_queries + T, 2 * n_val_queries + 2 * T)  # 讀出列的四段：驗證對手側、驗證目標方（當冒充者）、測試對手側、測試目標方
+    val_opp_rows, val_imp_rows, test_opp_rows, test_tgt_rows = slice(0, n_val_queries), slice(n_val_queries,  # 讀出列的四段：驗證對手側、驗證目標方（當冒充者）、測試對手側、測試目標方
+        2 * n_val_queries), slice(2 * n_val_queries,  # 驗證目標方的終點與測試對手側的起點
+        2 * n_val_queries + T), slice(2 * n_val_queries + T, 2 * n_val_queries + 2 * T)  # 測試對手側的終點與測試目標方的範圍
     d82 = dict(np.load(RV / "m82_val.npz"))  # M82 的驗證端檔
     t82 = dict(np.load(RV / "m82_test.npz"))  # M82 的測試端檔（寫測試端識別器檔時取其欄位）
     base = {k: d82[k] for k in ("key", "pid", "fold", "y", "hd", "target_black")}  # M82 的查詢資訊欄位
@@ -167,13 +177,18 @@ def report(tags, write):  # 比較各統計量（--stage report），可選擇�
         cv = np.zeros(len(held_hit))  # 留出局的交叉擬合分數，先填 0
         for h in (0, 1):  # 交叉擬合
             cv[half == h] = fit_logistic(Xh[half != h], held_hit[half != h])(Xh[half == h])  # 一半擬合、另一半評分
-        query_stats["lr"] = fit_logistic(Xh, held_hit)(features(fused_readout["TV"], fused_readout["SR"], fused_readout["SG"])).astype(np.float32)  # 查詢用全部留出局擬合的模型評分
+        query_stats["lr"] = fit_logistic(Xh, held_hit)(  # 查詢用全部留出局擬合的模型評分
+            features(fused_readout["TV"], fused_readout["SR"], fused_readout["SG"])).astype(np.float32)  # 以查詢的讀出組成特徵，結果轉 float32
         held_stats["lr"] = cv  # 留出局用交叉擬合的分數
-        print(f"\n=== {tag}: held-out own games, AUC of 'first candidate is right': " + "  ".join(f"{k} {auc(v, held_hit):.4f}" for k, v in held_stats.items()))  # 各統計量在留出局上的 AUC
-        print("  statistic: share of recognised opponents (all / even / HD1-B / HD1-W), top bands same / within one, anchors vs m12 and vs m15 (seeds 0-2 | 6-8)")  # 表頭
+        print(f"\n=== {tag}: held-out own games, AUC of 'first candidate is right': "  # 各統計量在留出局上的 AUC
+            + "  ".join(f"{k} {auc(v, held_hit):.4f}" for k, v in held_stats.items()))  # 各統計量對留出命中的 AUC
+        print("  statistic: share of recognised opponents (all / even / HD1-B / HD1-W), top bands same / within one, "  # 表頭
+            "anchors vs m12 and vs m15 (seeds 0-2 | 6-8)")  # 表頭後半：對 m12、m15 的比較（兩組種子）
         anchor_scores = {}  # 各統計量與種子組的錨點分數
         for stat in ("m12", "m15", *[x for x in query_stats if x not in ("m12", "m15")]):  # 先算兩個參考統計量，再算其他
-            identifier = {**base, "opp_lab": fused_readout["lab"][val_opp_rows], "opp_m": query_stats[stat][val_opp_rows], "imp_m": query_stats[stat][val_imp_rows], "imp_lab": fused_readout["lab"][val_imp_rows]}  # 以統計量 stat 當邊際組出識別器
+            identifier = {**base, "opp_lab": fused_readout["lab"][val_opp_rows],  # 以統計量 stat 當邊際組出識別器
+                "opp_m": query_stats[stat][val_opp_rows], "imp_m": query_stats[stat][val_imp_rows],  # 對手側與冒充者的邊際取該統計量
+                "imp_lab": fused_readout["lab"][val_imp_rows]}  # 冒充者的標籤
             ones = np.ones(n_val_queries, bool)  # 全部驗證查詢都用來擬合
             edges, cal, band, g = s2.fit(identifier, ones)  # 擬合分帶：帶界、校準表、各查詢的帶與分組
             mass = {j: float(np.maximum(cal[j]["share"] - nominal, 0).sum()) for j in (0, 1, 2)}  # 各分組不需標籤的認出占比（同 m120_diag_mass.py）
@@ -181,7 +196,9 @@ def report(tags, write):  # 比較各統計量（--stage report），可選擇�
             wg /= wg.sum()  # 換成各分組的占比，當加權平均的權重
             top = (g == 0) & (band >= 5)  # HD0 組中最高幾帶的查詢
             dd = (identifier["opp_lab"] - identifier["y"])[top]  # 最高幾帶的標籤差（對手標籤減真值）
-            row = {"mass": float(sum(wg[j] * mass[j] for j in (0, 1, 2))), "mass_by_group": mass, "top_same": float((dd == 0).mean()), "top_within1": float((np.abs(dd) <= 1).mean()), "heldout_auc": auc(held_stats[stat], held_hit), "vs": {}}  # 此統計量的各項數字
+            row = {"mass": float(sum(wg[j] * mass[j] for j in (0, 1, 2))), "mass_by_group": mass,  # 此統計量的各項數字
+                "top_same": float((dd == 0).mean()), "top_within1": float((np.abs(dd) <= 1).mean()),  # 最高帶中同級與差一級以內的比例
+                "heldout_auc": auc(held_stats[stat], held_hit), "vs": {}}  # 留出局 AUC 與待填的比較
             line = f"  {stat:5s} {row['mass']:.4f} / {mass[0]:.4f} / {mass[1]:.4f} / {mass[2]:.4f}   {row['top_same']:.3f} / {row['top_within1']:.3f}  "  # 輸出列的前半
             for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
                 anchor_scores[(stat, seeds)] = m84.anchors(identifier, seeds)  # 加入此識別器錨點證據後的各折分數
@@ -191,17 +208,28 @@ def report(tags, write):  # 比較各統計量（--stage report），可選擇�
                 for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
                     a, c = anchor_scores[(stat, seeds)], anchor_scores[(ref, seeds)]  # 此統計量與參考統計量兩邊的各折結果
                     yy, n, pid = (np.concatenate([x[j] for x in a]) for j in (2, 3, 4))  # 合併各折的標籤、局數與玩家 id
-                    d = paired_diff(np.concatenate([x[0] for x in a]), np.concatenate([x[0] for x in c]), yy, pid, n, sizes=SIZES, n=2000)  # 成對差與信賴區間
-                    pf = [float(balanced_mean_over_n(u[0], u[2], u[3], sizes=SIZES) - balanced_mean_over_n(v_[0], v_[2], v_[3], sizes=SIZES)) for u, v_ in zip(a, c)]  # 各折的類別平衡分數差
+                    d = paired_diff(np.concatenate([x[0] for x in a]),  # 成對差與信賴區間
+                        np.concatenate([x[0] for x in c]), yy, pid, n, sizes=SIZES, n=2000)  # 對照組分數、標籤、玩家、局數與 2000 次 bootstrap
+                    pf = [float(balanced_mean_over_n(u[0], u[2], u[3], sizes=SIZES)  # 各折的類別平衡分數差
+                            - balanced_mean_over_n(v_[0], v_[2], v_[3], sizes=SIZES)) for u, v_ in zip(a, c)]  # 減去對照組在同一折的分數；逐折配對
                     row["vs"][f"{ref}|{seeds[0]}"] = {**d, "per_fold": pf}  # 記錄比較結果
-                line += f" vs {ref}: " + " | ".join(f"{row['vs'][f'{ref}|{s_}']['diff']:+.4f} [{row['vs'][f'{ref}|{s_}']['ci95'][0]:+.4f}, {row['vs'][f'{ref}|{s_}']['ci95'][1]:+.4f}] ({sum(e > 0 for e in row['vs'][f'{ref}|{s_}']['per_fold'])}/4)" for s_ in (0, 6))  # 接上兩組種子的差、區間與正的折數
+                line += f" vs {ref}: " + " | ".join(f"{row['vs'][f'{ref}|{s_}']['diff']:+.4f} "  # 接上兩組種子的差、區間與正的折數
+                    f"[{row['vs'][f'{ref}|{s_}']['ci95'][0]:+.4f}, {row['vs'][f'{ref}|{s_}']['ci95'][1]:+.4f}] ({sum(e > 0 for e in row['vs'][f'{ref}|{s_}']['per_fold'])}/4)"  # 信賴區間與四折中為正的折數
+                    for s_ in (0, 6))  # 走過種子組 0 與 6
             out[tag][stat] = row  # 此統計量的數字存入報告
             print(line, flush=True)  # 印出此統計量的輸出列
             if write and stat == write:  # 要求寫出這個統計量時
-                np.savez_compressed(RV / f"m84_{tag}~{stat}_val.npz", **base, f_opp_lab=fused_readout["lab"][val_opp_rows], f_opp_m=query_stats[stat][val_opp_rows], f_opp_best=players[fused_readout["best"][val_opp_rows]], f_imp_lab=fused_readout["lab"][val_imp_rows], f_imp_m=query_stats[stat][val_imp_rows])  # 驗證端識別器檔
-                np.savez_compressed(RV / f"m84_{tag}~{stat}_test.npz", qid=t82["qid"], hd=t82["hd"], target_black=t82["target_black"], f_opp_lab=fused_readout["lab"][test_opp_rows], f_opp_m=query_stats[stat][test_opp_rows], f_opp_best=players[fused_readout["best"][test_opp_rows]], f_tgt_lab=fused_readout["lab"][test_tgt_rows], f_tgt_m=query_stats[stat][test_tgt_rows])  # 測試端識別器檔
+                np.savez_compressed(RV / f"m84_{tag}~{stat}_val.npz", **base,  # 驗證端識別器檔
+                    f_opp_lab=fused_readout["lab"][val_opp_rows], f_opp_m=query_stats[stat][val_opp_rows],  # 對手側的標籤與邊際
+                    f_opp_best=players[fused_readout["best"][val_opp_rows]],  # 對手側的最佳候選人
+                    f_imp_lab=fused_readout["lab"][val_imp_rows], f_imp_m=query_stats[stat][val_imp_rows])  # 冒充者的標籤與邊際
+                np.savez_compressed(RV / f"m84_{tag}~{stat}_test.npz", qid=t82["qid"], hd=t82["hd"],  # 測試端識別器檔
+                    target_black=t82["target_black"], f_opp_lab=fused_readout["lab"][test_opp_rows],  # 目標是否執黑與對手側標籤
+                    f_opp_m=query_stats[stat][test_opp_rows], f_opp_best=players[fused_readout["best"][test_opp_rows]],  # 對手側邊際與最佳候選人
+                    f_tgt_lab=fused_readout["lab"][test_tgt_rows], f_tgt_m=query_stats[stat][test_tgt_rows])  # 目標方的標籤與邊際
                 print(f"    identifier files m84_{tag}~{stat}_{{val,test}}.npz written")  # 回報寫出的檔案
-    (RV / f"m127_conf_family{'_' + '_'.join(tags) if len(tags) < 3 else ''}.json").write_text(json.dumps(out, indent=1, default=float))  # 寫出報告（標籤少時檔名附上標籤）
+    (RV / f"m127_conf_family{'_' + '_'.join(tags) if len(tags) < 3 else ''}.json").write_text(  # 寫出報告（標籤少時檔名附上標籤）
+        json.dumps(out, indent=1, default=float))  # 內容為 out，縮排一格、數值轉 float
 
 
 if __name__ == "__main__":  # 直接執行時

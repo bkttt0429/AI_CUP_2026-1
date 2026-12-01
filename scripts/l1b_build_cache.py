@@ -50,9 +50,11 @@ def select_games(folds, max_games, min_games, folds_csv=FOLDS_CSV):  # 選出要
     """DataFrame (game_key, player_id, rank) of the chosen games of every player of `folds`, shuffled with
     RandomState(SHUFFLE_SEED) after a (rank, player_id) sort; and the number of players."""
     games, folds_df = player_games(), pd.read_csv(folds_csv)  # 訓練集所有棋局與分折表
-    players = pd.concat([fold_players(games, folds_df, f, max_games=max_games, min_games=min_games) for f in sorted(folds)],  # 各折依固定排列選局
+    players = pd.concat([fold_players(games, folds_df, f, max_games=max_games, min_games=min_games)  # 各折依固定排列選局
+            for f in sorted(folds)],  # 依折號遞增逐折處理
                         ignore_index=True).sort_values(["rank", "player_id"], kind="stable")  # 依等級與玩家排序
-    rows = [{"game_key": k, "player_id": p.player_id, "rank": p.rank} for p in players.itertuples() for k in p.game_keys]  # 展開成每局一列
+    rows = [{"game_key": k, "player_id": p.player_id, "rank": p.rank}  # 展開成每局一列
+        for p in players.itertuples() for k in p.game_keys]  # 走過每位玩家的每個局鍵
     table = pd.DataFrame(rows, columns=["game_key", "player_id", "rank"])  # 選局表
     perm = np.random.RandomState(SHUFFLE_SEED).permutation(len(table))  # 固定種子的打亂順序
     return table.iloc[perm].reset_index(drop=True), int(len(players))  # 打亂後的選局表與玩家人數
@@ -94,18 +96,22 @@ def build_parts(table, out, shard, nshards, part_size, workers, config, log=prin
                                   "rank": [info[k_][1] for k_ in part_keys], "color": [side[k_] for k_ in part_keys],  # 等級與被抽取的顏色
                                   "n_moves": [len(p["target"]) for p in parts]})  # 每局的局面數
             write_part(out, shard, part_index, games, parts)  # 寫出這個分段（先寫暫存檔再改名）
-            log(f"part {part_index}: {len(part_keys)} games, {int(games['n_moves'].sum())} positions, {time.time() - t0:.0f} s", flush=True)  # 回報這個分段的規模與耗時
+            log(f"part {part_index}: {len(part_keys)} games, {int(games['n_moves'].sum())} positions, "  # 回報這個分段的規模與耗時
+                f"{time.time() - t0:.0f} s", flush=True)  # 訊息後半：經過秒數；立即輸出
     return len(todo)  # 回傳寫出的分段數
 
 
 def shard_meta(out, shard, table, folds, max_games, min_games, nshards, n_players, opponent=False):  # 本分片的 meta
     """Counts of this shard's finished parts from their games tables (no npz is read); side = the colour extracted."""
-    frames = [pd.read_csv(part_paths(out, s, k)[1], dtype=str, keep_default_na=False) for s, k in completed_parts(out) if s == shard]  # 讀入本分片已完成分段的棋局表
+    frames = [pd.read_csv(part_paths(out, s, k)[1], dtype=str, keep_default_na=False)  # 讀入本分片已完成分段的棋局表
+        for s, k in completed_parts(out) if s == shard]  # 只取屬於本分片的已完成分段
     games = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["game_key", "rank", "n_moves"])  # 合併；沒有分段時用空表
     n_moves = games["n_moves"].astype(int) if len(games) else pd.Series(dtype=int)  # 每局的局面數
     per_rank = {lv: int(n_moves[games["rank"] == lv].sum()) if len(games) else 0 for lv in LEVELS}  # 各等級的局面數
-    return {"folds": [int(f) for f in sorted(folds)], "max_games": int(max_games), "min_games": int(min_games), "nshards": int(nshards),  # 選局設定
-            "shards": [int(shard)], "players": int(n_players), "games_selected": int(len(table)), "games": int(len(games)),  # 分片、玩家與棋局數
+    return {"folds": [int(f) for f in sorted(folds)], "max_games": int(max_games),  # 選局設定
+        "min_games": int(min_games), "nshards": int(nshards),  # 每位玩家最少局數與分片總數
+            "shards": [int(shard)], "players": int(n_players),  # 分片、玩家與棋局數
+            "games_selected": int(len(table)), "games": int(len(games)),  # 選中的局數與實際完成的局數
             "positions": int(n_moves.sum()), "per_rank_positions": per_rank, "games_sha256": games_sha256(table),  # 局面數與選局雜湊
             "side": "opponent" if opponent else "target", "model_input_config": None, **environment("cpu")}  # 抽取端、輸入設定（由呼叫端補上）與執行環境
 
@@ -120,7 +126,8 @@ def merge_meta(out):  # 合併各分片的 meta
             raise ValueError(f"the shard metas disagree on {key}")  # 中止，避免混到不同的選局
     if len({m.get("side", "target") for m in metas}) != 1:  # 抽取端不一致
         raise ValueError("the shard metas disagree on side (target / opponent)")  # 中止
-    merged = {**metas[0], "shards": sorted(s for m in metas for s in m["shards"]), "games": sum(m["games"] for m in metas),  # 以第一個分片為底，合併分片清單與局數
+    merged = {**metas[0], "shards": sorted(s for m in metas for s in m["shards"]),  # 以第一個分片為底，合併分片清單與局數
+        "games": sum(m["games"] for m in metas),  # 各分片的局數加總
               "positions": sum(m["positions"] for m in metas),  # 局面總數
               "per_rank_positions": {lv: sum(m["per_rank_positions"][lv] for m in metas) for lv in LEVELS}}  # 各等級的局面總數
     if len(merged["shards"]) != merged["nshards"]:  # 有分片的 meta 還沒寫出
@@ -139,10 +146,12 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--part-size", type=int, default=200)  # 每個分段的局數
     parser.add_argument("--shard", type=int, default=None)  # 本行程的分片編號
     parser.add_argument("--nshards", type=int, default=1)  # 分片總數
-    parser.add_argument("--model-config", default=DEFAULT_MODEL_CONFIG, help="KataGo config name (katago.train.modelconfigs) for the input features")  # 決定輸入特徵的 KataGo 設定
+    parser.add_argument("--model-config", default=DEFAULT_MODEL_CONFIG,  # 決定輸入特徵的 KataGo 設定
+        help="KataGo config name (katago.train.modelconfigs) for the input features")  # 說明：katago.train.modelconfigs 中的設定名稱
     parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
     parser.add_argument("--merge-meta", action="store_true", help="only combine <out>/meta_s*.json into meta.json")  # 只合併各分片的 meta
-    parser.add_argument("--opponent", action="store_true", help="the positions before the opponent's moves (the other colour), labelled with the target player's rank")  # 改抽對手落子前的局面
+    parser.add_argument("--opponent", action="store_true",  # 改抽對手落子前的局面
+        help="the positions before the opponent's moves (the other colour), labelled with the target player's rank")  # 說明：取另一色落子前的局面，標籤仍是目標玩家等級
     args = parser.parse_args(argv)  # 解析參數
     out = Path(args.out)  # 快取資料夾
     if args.merge_meta:  # 只做合併
@@ -161,7 +170,8 @@ def main(argv=None):  # 命令列進入點
           + ("; the OPPONENT's positions, labelled with the target player's rank" if args.opponent else ""), flush=True)  # 對手模式時另外標明
     out.mkdir(parents=True, exist_ok=True)  # 建立快取資料夾
     build_parts(table, out, shard, args.nshards, args.part_size, args.workers, config, opponent=args.opponent)  # 寫出本分片的分段
-    meta = {**shard_meta(out, shard, table, args.folds, args.max_games, args.min_games, args.nshards, n_players, opponent=args.opponent), "model_input_config": args.model_config}  # 本分片的 meta，補上輸入設定
+    meta = {**shard_meta(out, shard, table, args.folds, args.max_games, args.min_games, args.nshards,  # 本分片的 meta，補上輸入設定
+            n_players, opponent=args.opponent), "model_input_config": args.model_config}  # 玩家數與對手開關，另記輸入特徵設定
     (out / f"meta_s{shard}.json").write_text(to_json(meta, indent=1) + "\n")  # 寫出本分片的 meta
     if args.nshards == 1:  # 單一行程時
         merged = merge_meta(out)  # 直接合併成 meta.json

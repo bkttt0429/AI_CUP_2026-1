@@ -18,7 +18,8 @@ def restore_selection_order(player_id, keys, n_total, max_games=20, seed=42):  #
     rng = np.random.RandomState((int(player_id[:8], 16) + seed) % 2**32)  # 與 fold_players 相同的玩家種子
     sel = rng.permutation(int(n_total))[:max_games]  # 重現當初選中的索引（依選取順序）
     if len(sel) != len(keys):  # 評分的局數與選取數不符
-        raise ValueError(f"player {player_id}: {len(keys)} scored games but the selection of {n_total} games has {len(sel)}")  # 拒絕
+        raise ValueError(  # 拒絕
+            f"player {player_id}: {len(keys)} scored games but the selection of {n_total} games has {len(sel)}")  # 訊息：已評分局數與選局數不符
     ranks = np.argsort(np.argsort(sel))  # 每個選中索引在選中者之間的名次 -> 即在排序後局鍵中的位置
     return [keys[r] for r in ranks]  # 依選取順序排出局鍵
 
@@ -31,5 +32,7 @@ def players_from_scores(games, folds_df, max_games=20, seed=42):  # 由評分表
     for (rank, pid), idx in games.groupby(["rank", "player_id"], sort=True).indices.items():  # 依等級、玩家排序分組
         if pid not in n_total:  # 分折表中沒有這位玩家
             raise KeyError(f"player {pid} is not in the folds table")  # 拒絕
-        rows.append({"rank": rank, "player_id": pid, "game_keys": restore_selection_order(pid, games["game_key"].to_numpy()[idx], n_total[pid], max_games, seed)})  # 還原選局順序
+        rows.append({"rank": rank, "player_id": pid,  # 還原選局順序
+                "game_keys": restore_selection_order(pid,  # 棋局清單欄：依原本選局順序排列
+                    games["game_key"].to_numpy()[idx], n_total[pid], max_games, seed)})  # 該玩家的局鍵、總局數、上限與種子
     return pd.DataFrame(rows, columns=["rank", "player_id", "game_keys"])  # 欄位與 fold_players 相同

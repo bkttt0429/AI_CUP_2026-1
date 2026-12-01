@@ -55,7 +55,8 @@ def save_set_model(fitted, rung, seed, pt_path, extra=None):  # 儲存集合模�
     pt_path = Path(pt_path)  # 轉成 Path 物件
     pt_path.parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
     torch.save({k: v.detach().cpu() for k, v in fitted.model.state_dict().items()}, pt_path)  # 以 CPU 張量存下權重
-    meta = {"format": FORMAT, "rung": rung, "rep": SET_RUNGS[rung][0], "seed": int(seed), "d_in": int(len(fitted.tok_mean)),  # 格式、rung、向量表示、種子、輸入維度
+    meta = {"format": FORMAT, "rung": rung, "rep": SET_RUNGS[rung][0],  # 格式、rung、向量表示、種子、輸入維度
+        "seed": int(seed), "d_in": int(len(fitted.tok_mean)),  # 種子與 token 統計量的輸入維度
             "d_glob": int(len(fitted.glob_mean)), "train_cfg": asdict(fitted.cfg),  # 題目層維度與訓練設定
             **{k: np.asarray(getattr(fitted, k), dtype=np.float64).tolist() for k in STATS},  # 標準化統計量
             **{k: getattr(fitted, k) for k in INNER}, "losses": list(fitted.losses), "n_params": n_params(fitted.model),  # 內層紀錄、損失與參數量
@@ -102,12 +103,14 @@ def load_set_model(pt_path, device="cpu"):  # 載入集合模型並核對
                     stopped_early=meta["stopped_early"], n_inner_players=meta["n_inner_players"],  # 是否提早停止與內層玩家數
                     n_inner_questions=meta["n_inner_questions"])  # 內層題目數
     if len(fitted.tok_mean) != meta["d_in"] or len(fitted.glob_mean) != meta["d_glob"]:  # 統計量的維度與記錄不符
-        raise ValueError(f"{side}: statistics of {len(fitted.tok_mean)} / {len(fitted.glob_mean)} columns, d_in / d_glob say "  # 回報不一致的維度
+        raise ValueError(  # 回報不一致的維度
+            f"{side}: statistics of {len(fitted.tok_mean)} / {len(fitted.glob_mean)} columns, d_in / d_glob say "  # 訊息前半：兩組統計量實際的欄數
                          f"{meta['d_in']} / {meta['d_glob']}")  # 錯誤訊息的後半
     warnings = []  # 警告清單
     now = code_version()["code_sha256"]  # 目前程式的雜湊
     if meta.get("code_sha256") != now:  # 訓練時的程式與現在不同
-        warnings.append(f"{side.name}: trained by other training code (code_sha256 {str(meta.get('code_sha256'))[:12]}, "  # 只記警告，模型照存檔使用
+        warnings.append(  # 只記警告，模型照存檔使用
+            f"{side.name}: trained by other training code (code_sha256 {str(meta.get('code_sha256'))[:12]}, "  # 訊息前半：訓練時記錄的程式雜湊
                         f"now {now[:12]}); the model is used as saved")  # 警告訊息的後半
     return fitted, meta, warnings  # 回傳模型、附屬檔與警告
 

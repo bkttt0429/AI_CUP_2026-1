@@ -94,7 +94,8 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
 
 def _profile_shape(vec, game_rows):  # 每局曲線在剖面間的形狀
     """r_g = c_g - mean_r c_g [m, 18] with c_g = sums_g / n_g (float64)."""
-    c = vec["sums"][game_rows].astype(np.float64) / np.maximum(vec["n_moves"][game_rows].astype(np.float64), 1.0)[:, None]  # 逐手平均曲線 c_g
+    c = vec["sums"][game_rows].astype(np.float64) / np.maximum(vec["n_moves"][game_rows].astype(np.float64),  # 逐手平均曲線 c_g
+        1.0)[:, None]  # 手數至少為 1，並擴成欄向量供廣播
     return c - c.mean(axis=1, keepdims=True)  # 減去剖面平均，只留形狀
 
 

@@ -68,7 +68,8 @@ def main():  # 命令列進入點
     assert np.array_equal(queries["qkey"][:n_val_queries].astype(str), z["key"])  # 確認查詢檔與識別器輸出的對局順序一致
     players = queries["players"].astype(str)  # 訓練玩家（候選人）的 id
     plab = queries["plab"]  # 訓練玩家的等級標籤
-    pfold = pd.read_csv(ROOT / "splits/player_folds.csv", dtype=str).set_index("player_id").fold.astype(int).reindex(players).to_numpy()  # 訓練玩家所屬的折，依候選人順序排列
+    pfold = pd.read_csv(ROOT / "splits/player_folds.csv",  # 訓練玩家所屬的折，依候選人順序排列
+        dtype=str).set_index("player_id").fold.astype(int).reindex(players).to_numpy()  # 以 player_id 對齊 players 後取 fold
     v_ = np.load(CACHE / f"var_{VAR}.npz")  # 讀入 var_S4e 的向量檔
     query_vecs, prototypes = v_["qvec"], v_["protos"]  # var_S4e 的查詢向量與原型
     n_members = query_vecs.shape[0]  # 向量的成員（網路）數
@@ -93,7 +94,8 @@ def main():  # 命令列進入點
             np.add.at(question_vecs[m], qi, query_vecs[m, n_val_queries + gi].astype(np.float64))  # 目標方查詢向量（查詢檔第二段）加總到所屬題目
         question_vecs /= np.maximum(np.linalg.norm(question_vecs, axis=2, keepdims=True), 1e-9)  # 題目平均向量正規化成單位向量
         centred_reading = {}  # 本折讀數的初始值（稍後換成置中後的讀數）
-        lr_, smax, ent = reading(question_vecs, [prototypes[m, val_fold - 1][cand].astype(np.float64) for m in range(n_members)], plab[cand], BE)  # 對沒看過本折的網路 val_fold 的原型取讀數、最高相似度與熵
+        lr_, smax, ent = reading(question_vecs, [prototypes[m, val_fold - 1][cand].astype(np.float64)  # 對沒看過本折的網路 val_fold 的原型取讀數、最高相似度與熵
+                for m in range(n_members)], plab[cand], BE)  # 各成員的候選人原型、候選人標籤與 BE
         centred_reading = lr_ - lr_.mean(0, keepdims=True)  # 每個等級在本折的題目上置中
         val_stats.append(np.stack([game_counts, smax, ent], 1))  # 記下本折每題的局數、最高相似度與熵
         fold_data[val_fold] = (labels, game_counts, pid, recipe_evidence, centred_reading)  # 存下本折的資料
@@ -109,7 +111,8 @@ def main():  # 命令列進入點
         base_scores, ct75u_scores = {}, {}  # 基礎層與套用 ct75u 規則後的逐題分數，以權重為鍵
         for val_fold in FOLDS:  # 逐一驗證折
             yv, nv, _, recipe_evidence, centred_reading = fold_data[val_fold]  # 取出本折的標籤、局數、各配方證據與讀數
-            P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員在這組種子上的平均機率
+            P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員在這組種子上的平均機率
+                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
             d0, du = mf.rule75u(P, recipe_evidence)  # 不併入讀數時的基礎決策與 ct75u 規則決策
             base_scores.setdefault("base", []).append(SM[d0, yv])  # 基礎層的逐題基準分數
             ct75u_scores.setdefault("base", []).append(SM[du, yv])  # 套用 ct75u 規則後的逐題基準分數
@@ -119,26 +122,50 @@ def main():  # 命令列進入點
                 ct75u_scores.setdefault(w, []).append(SM[du, yv])  # 權重 w 下套用 ct75u 規則後的逐題分數
             base_scores[0.0] = base_scores["base"]  # 基礎層：權重 0 即為基準
             ct75u_scores[0.0] = ct75u_scores["base"]  # ct75u 規則後：權重 0 即為基準
-        fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES) for s_, yy, nn in zip(S[k], fold_labels, fold_game_counts)])  # noqa: E731  各折的類別平衡分數
-        fsz = lambda S, k, m: np.array([balanced_mean_over_n(s_, yy, nn, sizes=(m,)) for s_, yy, nn in zip(S[k], fold_labels, fold_game_counts)])  # noqa: E731  各折在單一局數的分數
+        fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES)  # noqa: E731  各折的類別平衡分數
+                for s_, yy, nn in zip(S[k], fold_labels, fold_game_counts)])  # 逐折配對分數、標籤與局數
+        fsz = lambda S, k, m: np.array([balanced_mean_over_n(s_, yy, nn, sizes=(m,))  # noqa: E731  各折在單一局數的分數
+                for s_, yy, nn in zip(S[k], fold_labels, fold_game_counts)])  # 逐折配對分數、標籤與局數
         if picks is None:  # 只在第一組種子上選權重
-            best = lambda fl, m: max(WEIGHT_GRID, key=lambda c: fsz(ct75u_scores, c, m)[[fold_position[v] for v in fl]].mean())  # noqa: E731  在指定折上該局數分數最高的權重
-            picks = {**{v: {m: best(half[1], m) for m in SIZES} for v in half[0]}, **{v: {m: best(half[0], m) for m in SIZES} for v in half[1]}}  # 每折用另一半選出的權重（交叉擬合）
+            best = lambda fl, m: max(WEIGHT_GRID,  # noqa: E731  在指定折上該局數分數最高的權重
+                key=lambda c: fsz(ct75u_scores, c, m)[[fold_position[v] for v in fl]].mean())  # 準則：該權重在這些折、該局數的平均分數
+            picks = {**{v: {m: best(half[1], m) for m in SIZES} for v in half[0]},  # 每折用另一半選出的權重（交叉擬合）
+                **{v: {m: best(half[0], m) for m in SIZES} for v in half[1]}}  # 後一半的折用前一半選出的權重
             final = {m: best(list(FOLDS), m) for m in SIZES}  # 四折全體選出的權重，供建檔
-            print(f"weights by question size picked on folds {half[0]}: { {m: best(half[0], m) for m in SIZES} } | on folds {half[1]}: { {m: best(half[1], m) for m in SIZES} } | on all four: {final}")  # 印出兩半與四折全體在各局數選到的權重
+            print(f"weights by question size picked on folds {half[0]}: { {m: best(half[0], m) for m in SIZES} } | on "  # 印出兩半與四折全體在各局數選到的權重
+                f"folds {half[1]}: { {m: best(half[1], m) for m in SIZES} } | on all four: {final}")  # 訊息後半：另一半折與四折全體選到的權重
             for m in SIZES:  # 逐一局數
-                print(f"    n={m}: after the ct75u rule, by weight: " + "  ".join(f"{w}: {fsz(ct75u_scores, w, m).mean() - fsz(ct75u_scores, 'base', m).mean():+.4f}" for w in WEIGHT_GRID[1:]))  # 各權重相對基準的差
-        new = [np.where(fold_data[v][1] == SIZES[0], ct75u_scores[picks[v][SIZES[0]]][fold_position[v]], np.where(fold_data[v][1] == SIZES[1], ct75u_scores[picks[v][SIZES[1]]][fold_position[v]], ct75u_scores[picks[v][SIZES[2]]][fold_position[v]])) for v in FOLDS]  # 每題依其局數取交叉擬合權重下的分數
+                print(f"    n={m}: after the ct75u rule, by weight: "  # 各權重相對基準的差
+                    + "  ".join(f"{w}: {fsz(ct75u_scores, w, m).mean() - fsz(ct75u_scores, 'base', m).mean():+.4f}"  # 各權重的分數減基準分數
+                        for w in WEIGHT_GRID[1:]))  # 走過基準以外的權重
+        new = [np.where(fold_data[v][1] == SIZES[0], ct75u_scores[picks[v][SIZES[0]]][fold_position[v]],  # 每題依其局數取交叉擬合權重下的分數
+                np.where(fold_data[v][1] == SIZES[1], ct75u_scores[picks[v][SIZES[1]]][fold_position[v]],  # 第二種局數的題取其權重下的分數
+                    ct75u_scores[picks[v][SIZES[2]]][fold_position[v]])) for v in FOLDS]  # 其餘取第三種局數的權重；逐折處理
         old = ct75u_scores["base"]  # 比較基準：不併入讀數的 ct75u 規則分數
         dd = paired_diff(np.concatenate(new), np.concatenate(old), labels, pid, game_counts, sizes=SIZES, n=5000)  # 對基準的成對差與信賴區間
-        pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES)) for a, c, yy, nn in zip(new, old, fold_labels, fold_game_counts)]  # 各折的類別平衡分數差
+        pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES))  # 各折的類別平衡分數差
+            for a, c, yy, nn in zip(new, old, fold_labels, fold_game_counts)]  # 逐折配對新舊分數、標籤與局數
         good = (dd["ci95"][0] > 0) and (dd["diff"] >= 0.0025) and (sum(e > 0 for e in pf) >= 3)  # M37 判定：區間下界 > 0、差 >= 0.0025、至少三折為正
         seed_verdicts.append(good)  # 收集此組種子的判定
         A_, B_ = np.concatenate(new), np.concatenate(old)  # 合併各折的新舊逐題分數，供分組報告
-        print(f"seeds {seeds}: ct75u rule on P' against the ct75u rule on P (cross-fitted picks): {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + f"  -> {'PASS' if good else 'no'}   (scores {fold_scores(ct75u_scores, 'base').mean():.4f} -> {np.mean([balanced_mean_over_n(a, yy, nn, sizes=SIZES) for a, yy, nn in zip(new, fold_labels, fold_game_counts)]):.4f}; answers changed {float((A_ != B_).mean()):.3f} of the questions by score)")  # 印出判定結果
-        print("    by size: " + "  ".join(f"n={m}: {float(np.mean([balanced_mean_over_n(a, yy, nn, sizes=(m,)) - balanced_mean_over_n(c, yy, nn, sizes=(m,)) for a, c, yy, nn in zip(new, old, fold_labels, fold_game_counts)])):+.4f}" for m in SIZES) + " | by true level: " + "  ".join(f"{LEVELS[c]} {float((A_ - B_)[labels == c].mean()):+.4f}" for c in range(10)), flush=True)  # 依局數與真實等級的差
-        ng_ = pd.read_csv(ROOT / "splits/player_folds.csv", dtype=str).set_index("player_id").n_games.astype(int).reindex(pid.astype(str)).to_numpy()  # 每題玩家在資料集中的局數
-        print("    by the player's number of games in the data set (plain mean of the score difference; all sizes | 5-game questions): " + "  ".join(f"{nm_}: {float((A_ - B_)[s_].mean()):+.4f} | {float((A_ - B_)[s_ & (game_counts == 5)].mean()):+.4f}" for nm_, s_ in (("1-25", ng_ <= 25), ("26-40", (ng_ > 25) & (ng_ <= 40)), ("41-70", (ng_ > 40) & (ng_ <= 70)), ("71-170", (ng_ > 70) & (ng_ <= 170)), ("171+", ng_ > 170))), flush=True)  # 依玩家局數分組的差
+        print(f"seeds {seeds}: ct75u rule on P' against the ct75u rule on P (cross-fitted picks): {dd['diff']:+.4f} "  # 印出判定結果
+            f"[{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 信賴區間與各折差
+            + f"  -> {'PASS' if good else 'no'}   (scores {fold_scores(ct75u_scores, 'base').mean():.4f} -> "  # PASS 判定與原本的分數
+            f"{np.mean([balanced_mean_over_n(a, yy, nn, sizes=SIZES) for a, yy, nn in zip(new, fold_labels, fold_game_counts)]):.4f}; answers changed {float((A_ != B_).mean()):.3f} of the questions by score)")  # 新的分數與答案改變的題目比例
+        print("    by size: "  # 依局數與真實等級的差
+            + "  ".join(  # 以兩格空白串接各局數的項目
+                f"n={m}: {float(np.mean([balanced_mean_over_n(a, yy, nn, sizes=(m,)) - balanced_mean_over_n(c, yy, nn, sizes=(m,)) for a, c, yy, nn in zip(new, old, fold_labels, fold_game_counts)])):+.4f}"  # 該局數下各折分數差的平均
+                for m in SIZES) + " | by true level: "  # 走過各局數，接上依真實等級的標頭
+            + "  ".join(f"{LEVELS[c]} {float((A_ - B_)[labels == c].mean()):+.4f}" for c in range(10)), flush=True)  # 各真實等級的平均分數差；立即輸出
+        ng_ = pd.read_csv(ROOT / "splits/player_folds.csv",  # 每題玩家在資料集中的局數
+            dtype=str).set_index("player_id").n_games.astype(int).reindex(pid.astype(str)).to_numpy()  # 以 player_id 對齊各題玩家後取 n_games
+        print("    by the player's number of games in the data set (plain mean of the score difference; all sizes | "  # 依玩家局數分組的差
+            "5-game questions): "  # 標題後半：5 局題那一欄
+            + "  ".join(  # 以兩格空白串接各組
+                f"{nm_}: {float((A_ - B_)[s_].mean()):+.4f} | {float((A_ - B_)[s_ & (game_counts == 5)].mean()):+.4f}"  # 全部題與 5 局題的平均分數差
+                for nm_, s_ in (("1-25", ng_ <= 25), ("26-40", (ng_ > 25) & (ng_ <= 40)),  # 玩家局數 1-25 與 26-40 兩組
+                    ("41-70", (ng_ > 40) & (ng_ <= 70)), ("71-170", (ng_ > 70) & (ng_ <= 170)), ("171+", ng_ > 170))),  # 玩家局數 41-70、71-170 與 171 以上三組
+            flush=True)  # 立即輸出
         rep[f"seeds_{seeds[0]}"] = {**dd, "per_fold": pf, "pass": bool(good)}  # 記錄此組種子的結果
     passed = bool(all(seed_verdicts))  # 兩組種子都過才算通過
     print(f"PRE-REGISTERED (M37 on both seed sets): {'PASS' if passed else 'NO'}")  # 印出預先登記檢定（M37）的結果
@@ -152,7 +179,8 @@ def main():  # 命令列進入點
     ct9_proba = pr[[f"p_{lv}" for lv in LEVELS]].to_numpy(float)  # ct9 的十級機率矩陣
     lev = np.array(LEVELS)  # 等級索引轉等級名稱用的陣列
     level_to_index = np.vectorize(b.RANK.get)  # 等級名稱轉等級索引的向量化函式
-    sub = lambda k: pd.read_csv(ROOT / f"submission_rank_{k}.csv", dtype=str).set_index("question_id").pred_rank.reindex(qids).to_numpy()  # noqa: E731  依題號讀取某個提交檔的答案
+    sub = lambda k: pd.read_csv(ROOT / f"submission_rank_{k}.csv",  # noqa: E731  依題號讀取某個提交檔的答案
+        dtype=str).set_index("question_id").pred_rank.reindex(qids).to_numpy()  # 以 question_id 對齊 qids 後取 pred_rank
     c9, c28, c44, c75u = (sub(k) for k in ("ct9", "ct28", "ct44", "ct75u"))  # 歷次提交檔 ct9、ct28、ct44、ct75u 的答案
     locked = c28 != c9  # ct28 的推移鎖定：與 ct9 不同的題
     l28 = level_to_index(c28)  # ct28 答案的等級索引，鎖定題沿用
@@ -160,11 +188,13 @@ def main():  # 命令列進入點
     nq_t = pd.Series(tqid).value_counts().reindex(qids).to_numpy()  # 每題的局數
     Tq = np.array([b.TN[int(m)] for m in nq_t])[:, None]  # 依每題局數的溫度
     pub = np.char.startswith(qids.astype(str), "pub_")  # Public 題的標記
-    Leq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, "enc", 0, 1, m3.R_ENC, 1)).groupby(test_outputs["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 編碼器的測試證據（每題加總）
+    Leq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, "enc", 0, 1, m3.R_ENC, 1)).groupby(  # 編碼器的測試證據（每題加總）
+        test_outputs["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
     LQ = {}  # 各配方的測試端每題證據
     for name in ("v44",) + FIVE:  # ct44 配方與五個投票配方
         idn, enc, class_cond, temp, pi0, bmin, scale = REC[name]  # 取出此配方的設定
-        Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, class_cond, pi0, scale, bmin)).groupby(test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 主識別器的每題證據（各局加總）
+        Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, class_cond, pi0, scale, bmin)).groupby(  # 主識別器的每題證據（各局加總）
+            test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
         LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 依配方加入編碼器並溫度縮放
 
     def compose(base_proba):  # 在給定的基礎機率上組出 ct44 與 ct75u 的答案
@@ -199,24 +229,31 @@ def main():  # 命令列進入點
         np.add.at(question_vecs[m], gq, query_vecs[m, tgt].astype(np.float64))  # 加總到所屬題目
     question_vecs /= np.maximum(np.linalg.norm(question_vecs, axis=2, keepdims=True), 1e-9)  # 題目平均向量正規化成單位向量
     own = float(((query_vecs[0, tgt].astype(np.float64) @ question_vecs[0].T).argmax(1) == gq).mean())  # 每局向量最接近自己題目平均向量的比例（對齊檢查）
-    print(f"alignment check (same member): a test game's target-side vector is closest to its own question's mean vector in {own:.3f} of the games")  # 印出對齊檢查的比例
+    print(f"alignment check (same member): a test game's target-side vector is closest to its own question's mean "  # 印出對齊檢查的比例
+        f"vector in {own:.3f} of the games")  # 訊息後半：符合的對局比例
     assert own > 0.5, "test games and questions are not aligned"  # 比例不到一半表示對局與題目沒對齊，中止
-    lr, smax20, ent20 = reading(question_vecs, [prototypes[m, 4].astype(np.float64) for m in range(n_members)], plab, BE)  # 對看過全部玩家的網路 -1 的原型取讀數、最高相似度與熵
+    lr, smax20, ent20 = reading(question_vecs,  # 對看過全部玩家的網路 -1 的原型取讀數、最高相似度與熵
+        [prototypes[m, 4].astype(np.float64) for m in range(n_members)], plab, BE)  # 各成員的全玩家原型、玩家標籤與 BE
     lr = lr - lr.mean(0, keepdims=True)  # 每個等級在測試題上置中
     wq = np.array([{5: final[5], 10: final[10], 15: (final[10] + final[20]) / 2, 20: final[20]}[int(m)] for m in nq_t])  # 每題的權重（15 局取 10 與 20 的平均）
     vs = np.concatenate(val_stats)  # 合併各折的驗證端讀數統計，供與測試端比較
-    print("the reading on test against validation (sharpness 20), by question size: mean top similarity | mean entropy of the level distribution")  # 測試端與驗證端讀數比較的標題
+    print("the reading on test against validation (sharpness 20), by question size: mean top similarity | mean entropy "  # 測試端與驗證端讀數比較的標題
+        "of the level distribution")  # 標題後半：等級分布的熵
     for m in (5, 10, 15, 20):  # 逐一局數
         s_t = nq_t == m  # 測試端此局數的題
         s_v = vs[:, 0] == m  # 驗證端此局數的題
-        print(f"    n={m}: test {smax20[s_t].mean():.3f} | {ent20[s_t].mean():.3f}" + (f"   validation {vs[s_v, 1].mean():.3f} | {vs[s_v, 2].mean():.3f}" if s_v.any() else "   (no validation questions of this size)"))  # 印出兩端的平均最高相似度與平均熵
+        print(f"    n={m}: test {smax20[s_t].mean():.3f} | {ent20[s_t].mean():.3f}"  # 印出兩端的平均最高相似度與平均熵
+            + (f"   validation {vs[s_v, 1].mean():.3f} | {vs[s_v, 2].mean():.3f}"  # 驗證端的平均最高相似度與平均熵
+                if s_v.any() else "   (no validation questions of this size)"))  # 驗證端沒有這種局數的題時改印說明
     d44_1, fin_1 = compose(pooled(ct9_proba, lr, wq))  # 在 P9' 上重建 ct75u 組合
     fin = lev[fin_1]  # 最終答案轉回等級名稱
     for nm, o in (("ct75u", c75u), ("ct44", c44), ("ct28", c28)):  # 與先前幾個檔比較
         ch = fin != o  # 與該檔答案不同的題
         jj = np.abs(level_to_index(fin) - level_to_index(o))  # 兩邊答案相差的級數
-        print(f"{NAME} vs {nm}: {int(ch.sum())} differ (Public {int((ch & pub).sum())}, Private {int((ch & ~pub).sum())}); one level {int((jj == 1).sum())}, two or more {int((jj >= 2).sum())}")  # 印出不同題數（分 Public、Private）與差幾級
-    print("predicted levels, ct75u -> " + NAME + ": " + "  ".join(f"{lv} {int((c75u == lv).sum())}->{int((fin == lv).sum())}" for lv in LEVELS))  # 各等級答案數的變化
+        print(f"{NAME} vs {nm}: {int(ch.sum())} differ (Public {int((ch & pub).sum())}, Private "  # 印出不同題數（分 Public、Private）與差幾級
+            f"{int((ch & ~pub).sum())}); one level {int((jj == 1).sum())}, two or more {int((jj >= 2).sum())}")  # 訊息後半：Private 題數、差一級與差兩級以上
+    print("predicted levels, ct75u -> " + NAME + ": "  # 各等級答案數的變化
+        + "  ".join(f"{lv} {int((c75u == lv).sum())}->{int((fin == lv).sum())}" for lv in LEVELS))  # 各等級在 ct75u 與新檔的答案數
     submission_path = ROOT / f"submission_rank_{NAME}.csv"  # 候選提交檔路徑
     if submission_path.exists():  # 不覆寫既有檔案
         sys.exit(f"{submission_path.name} exists already: nothing overwritten")  # 中止
@@ -227,7 +264,8 @@ def main():  # 命令列進入點
     raw = submission_path.read_bytes()  # 讀回提交檔的位元組
     md5 = hashlib.md5(raw).hexdigest()[:12]  # 計算 md5（取前 12 碼）
     (ROOT / "upload_next" / submission_path.name).write_bytes(raw)  # 複製到待上傳資料夾
-    print(f"{submission_path.name} written, md5 {md5}; weights by size = {final} (15 games: the mean of 10 and 20); passed the registered test: {passed}")  # 回報檔名、md5、各局數的權重與是否通過登記的檢定
+    print(f"{submission_path.name} written, md5 {md5}; weights by size = {final} (15 games: the mean of 10 and 20); "  # 回報檔名、md5、各局數的權重與是否通過登記的檢定
+        f"passed the registered test: {passed}")  # 訊息後半：是否通過登記的檢定
 
 
 if __name__ == "__main__":  # 直接執行時

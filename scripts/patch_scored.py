@@ -40,11 +40,14 @@ def main(argv=None):  # 命令列進入點
             return 2  # 以結束碼 2 表示輸入有問題
         out[str(f)] = s  # 記下這一折的摘要
         top = sorted(s["sum_mean_abs_change"].items(), key=lambda kv: -kv[1])[:3]  # 平均絕對變化最大的 3 個 sum 欄
-        print(f"fold {f}: {s['patched']} of {s['games']} games patched, target moves {s['n_moves_before']} -> {s['n_moves_after']}; "  # 回報換掉的局數，以及這些局修正前後的本人手數總和
-              f"largest mean |change| " + " ".join(f"{c} {v:.3f}" for c, v in top) + f"  ({time.time() - start_time:.0f} s)", flush=True)  # 以及變化最大的欄與累計耗時
+        print(f"fold {f}: {s['patched']} of {s['games']} games patched, target moves {s['n_moves_before']} -> "  # 回報換掉的局數，以及這些局修正前後的本人手數總和
+            f"{s['n_moves_after']}; "  # 修正後的本人手數總和
+              f"largest mean |change| " + " ".join(f"{c} {v:.3f}" for c, v in top)  # 以及變化最大的欄與累計耗時
+              + f"  ({time.time() - start_time:.0f} s)", flush=True)  # 訊息結尾：累計秒數，立即輸出
     if args.summary:  # 有指定摘要檔時
         Path(args.summary).parent.mkdir(parents=True, exist_ok=True)  # 建立摘要檔的資料夾
-        Path(args.summary).write_text(to_json({"folds": out, "base": args.base, "patch": args.patch, "out": args.out, **environment("cpu")}, indent=1) + "\n")  # 寫入各折摘要、三個目錄與執行環境
+        Path(args.summary).write_text(to_json({"folds": out, "base": args.base,  # 寫入各折摘要、三個目錄與執行環境
+                    "patch": args.patch, "out": args.out, **environment("cpu")}, indent=1) + "\n")  # patch 與 out 目錄、執行環境；結尾加換行
         print(f"wrote {args.summary}")  # 回報摘要檔位置
     return 0  # 正常結束
 

@@ -43,7 +43,8 @@ def fit_thresholds(statistic, true_classes, n_classes=10, weights=None):  # 以�
     values, inverse = np.unique(statistic, return_inverse=True)  # 不重複的 statistic 值與每題對應的位置
     gain = np.zeros((len(values), n_classes))  # 每個 statistic 值判成每一類時的總得分
     for class_idx in range(n_classes):  # 逐類計算
-        gain[:, class_idx] = np.bincount(inverse, weights=[score(class_idx, t) * wi for t, wi in zip(true_classes, w)], minlength=len(values))  # 同一 statistic 值之題目的加權得分加總
+        gain[:, class_idx] = np.bincount(inverse,  # 同一 statistic 值之題目的加權得分加總
+            weights=[score(class_idx, t) * wi for t, wi in zip(true_classes, w)], minlength=len(values))  # 權重為各題對該級的得分乘題目權重
     best = np.empty_like(gain)  # best[value_idx, class_idx]：第 value_idx 個值判成 class_idx 時，前 value_idx + 1 個值的最佳總分
     back = np.zeros(gain.shape, dtype=int)  # 回溯用：前一個值的類別
     best[0] = gain[0]  # 第一個值可判成任一類
@@ -106,7 +107,8 @@ def bootstrap_ci_mean_over_sizes(scores, players, ranks, sizes, n=1000, seed=42,
     rng = np.random.RandomState(seed)  # 固定種子的亂數產生器
     size_values = np.unique(sizes)  # 出現的題長
     rank_values = np.unique(ranks)  # 出現的等級
-    groups = {r: [np.flatnonzero((players == p) & (ranks == r)) for p in np.unique(players[ranks == r])] for r in rank_values}  # 每級每位玩家的題目索引
+    groups = {r: [np.flatnonzero((players == p) & (ranks == r)) for p in np.unique(players[ranks == r])]  # 每級每位玩家的題目索引
+        for r in rank_values}  # 逐一走過各個等級
     means = np.empty(n)  # 每次重抽的統計量
     for i in range(n):  # 重抽 n 次
         idx = {r: np.concatenate([g[j] for j in rng.randint(len(g), size=len(g))]) for r, g in groups.items()}  # 每級抽一次玩家，各題長共用

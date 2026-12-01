@@ -121,18 +121,21 @@ def report(pred, true_ranks, questions, sizes=(5, 10, 20)):  # 彙整官方分�
     classes = range(len(LEVELS))  # 10 個等級索引
 
     def balanced(mask):  # 各級平均分數
-        return float(np.mean([question_scores[mask & (true_ranks == k)].mean() for k in classes if (mask & (true_ranks == k)).any()]))  # 只對有題目的等級取平均
+        return float(np.mean([question_scores[mask & (true_ranks == k)].mean()  # 只對有題目的等級取平均
+                    for k in classes if (mask & (true_ranks == k)).any()]))  # 逐級走過，略去沒有題目的等級
 
     def summary(mask):  # 完全正確率、差一級以內的比例與各級分數
         return {"exact": float((pred[mask] == true_ranks[mask]).mean()),  # 完全正確的比例
                 "within1": float((np.abs(pred[mask] - true_ranks[mask]) <= 1).mean()),  # 差一級以內的比例
-                "per_class": {LEVELS[k]: float(question_scores[mask & (true_ranks == k)].mean()) for k in classes if (mask & (true_ranks == k)).any()}}  # 各級的平均分數
+                "per_class": {LEVELS[k]: float(question_scores[mask & (true_ranks == k)].mean())  # 各級的平均分數
+                    for k in classes if (mask & (true_ranks == k)).any()}}  # 逐級走過，略去沒有題目的等級
 
     by_n = {}  # 各題長的結果
     for m in sizes:  # 逐一題長
         mask = game_counts == m  # 這個題長的題目
         by_n[m] = {"balanced": balanced(mask),  # 各級平均
-                   "balanced_ci95": list(bootstrap_ci(question_scores[mask], players[mask], true_ranks[mask], balanced=True)),  # 各級平均的 CI
+                   "balanced_ci95": list(bootstrap_ci(question_scores[mask],  # 各級平均的 CI
+                           players[mask], true_ranks[mask], balanced=True)),  # 同一遮罩下的玩家與真實等級，按級平衡
                    "question_mean": float(question_scores[mask].mean()),  # 題目平均
                    "question_mean_ci95": list(bootstrap_ci(question_scores[mask], players[mask], true_ranks[mask])),  # 題目平均的 CI
                    "n_questions": int(mask.sum()), **summary(mask)}  # 題數與其他摘要
@@ -142,7 +145,8 @@ def report(pred, true_ranks, questions, sizes=(5, 10, 20)):  # 彙整官方分�
     return {"balanced_by_n": {m: by_n[m]["balanced"] for m in sizes},  # 各題長的各級平均
             "balanced_by_n_ci95": {m: by_n[m]["balanced_ci95"] for m in sizes},  # 各題長的 CI
             "balanced_mean_over_n": float(np.mean([by_n[m]["balanced"] for m in sizes])),  # 主要指標：各題長的各級平均再平均
-            "balanced_mean_over_n_ci95": list(bootstrap_ci_mean_over_sizes(question_scores[keep], players[keep], true_ranks[keep], game_counts[keep])),  # 主要指標的 CI
+            "balanced_mean_over_n_ci95": list(bootstrap_ci_mean_over_sizes(question_scores[keep],  # 主要指標的 CI
+                    players[keep], true_ranks[keep], game_counts[keep])),  # 保留題的玩家、真實等級與局數
             "question_mean": float(question_scores.mean()),  # 全部題目的平均
             "question_mean_ci95": list(bootstrap_ci(question_scores, players, true_ranks)),  # 全部題目平均的 CI
             **summary(np.ones(len(question_scores), dtype=bool)),  # 全部題目的摘要

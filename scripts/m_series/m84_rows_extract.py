@@ -16,7 +16,8 @@ import pandas as pd  # 讀取已有向量的棋局表
 import torch  # 主幹網路推論
 
 ROOT = Path.cwd()  # 以目前目錄當專案根目錄
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "scripts/m_series"), str(Path.home() / "BK_AICUP_2026-2/src")]  # 加入本專案、scripts、同目錄與競賽一的程式
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"),  # 加入本專案、scripts、同目錄與競賽一的程式
+    str(ROOT / "scripts/m_series"), str(Path.home() / "BK_AICUP_2026-2/src")]  # 同目錄 m_series 與競賽一的 src
 import m81_tactic_id as m81  # noqa: E402  訓練列的載入
 import trunk_extract as te  # noqa: E402  與 scripts/trunk_extract.py 相同的重放、投影與向量計算
 from aicup.humansl import load_humansl  # noqa: E402  載入 KataGo Human SL 網路（humanv0）
@@ -51,7 +52,8 @@ def side_rows(ply_vecs, row, target, ply_index, n_g):  # 每局雙方的列與�
         s1 = np.add.reduceat(xs, starts, axis=0)  # 每局的一次和
         s2 = np.add.reduceat(xs * xs, starts, axis=0)  # 每局的平方和
         mean = s1 / ply_counts[has_plies][:, None]  # 每局的平均
-        out[side][has_plies] = np.hstack([mean, np.sqrt(np.maximum(s2 / ply_counts[has_plies][:, None] - mean * mean, 0.0))])  # 列＝平均接標準差，共 256 維
+        out[side][has_plies] = np.hstack([mean, np.sqrt(  # 列＝平均接標準差，共 256 維
+                    np.maximum(s2 / ply_counts[has_plies][:, None] - mean * mean, 0.0))])  # 標準差：平方平均減平均平方，下限 0
         cnt[side] = ply_counts  # 記下這一方每局的手數
         for k, pm in enumerate((ply_index < 60, (ply_index >= 60) & (ply_index < 150), ply_index >= 150)):  # 三個階段：手數索引 ply_index（0 起算）< 60、60-149、>= 150
             mm = side_mask & pm  # 這一方在本階段的手
@@ -60,7 +62,8 @@ def side_rows(ply_vecs, row, target, ply_index, n_g):  # 每局雙方的列與�
             has_plies = ply_counts > 0  # 本階段有手的棋局
             if has_plies.any():  # 有手才計算
                 order = np.argsort(ply_game, kind="stable")  # 本階段的手依棋局穩定排序
-                phase_means[side][has_plies, 128 * k:128 * (k + 1)] = np.add.reduceat(ply_vecs[mm][order], (np.cumsum(ply_counts) - ply_counts)[has_plies], axis=0) / ply_counts[has_plies][:, None]  # 本階段的平均向量（128 維），填入對應的區段
+                phase_means[side][has_plies, 128 * k:128 * (k + 1)] = np.add.reduceat(ply_vecs[mm][order],  # 本階段的平均向量（128 維），填入對應的區段
+                    (np.cumsum(ply_counts) - ply_counts)[has_plies], axis=0) / ply_counts[has_plies][:, None]  # 各局起點分段加總，再除以該局手數
     return out, phase_means, cnt  # 回傳列、階段平均與手數
 
 
@@ -87,7 +90,8 @@ def main():  # 主流程
     mine = mine[:args.limit] if args.limit else mine  # 有設局數上限時只取前幾局
     sgf = dict(zip(rows.game_key, zip(rows.sgf_content, rows.color)))  # 棋局鍵對應（棋譜, 執色）
     del rows  # 釋放訓練表
-    print(f"{len(have)} games have vectors, {len(todo)} do not; this shard: {len(mine)} ({time.time() - start_time:.0f} s)", flush=True)  # 印出待算局數
+    print(f"{len(have)} games have vectors, {len(todo)} do not; this shard: {len(mine)} "  # 印出待算局數
+        f"({time.time() - start_time:.0f} s)", flush=True)  # 訊息後半：經過秒數，立即輸出
     config = torch.load(te.CKPT, map_location="cpu", weights_only=True)["config"]  # 讀出網路設定，給工作行程建特徵
     pool = mp.get_context("fork").Pool(args.workers, initializer=te.init_worker, initargs=(config,))  # 重放用的工作行程池
     try:  # 確保最後關閉行程池
@@ -110,7 +114,8 @@ def main():  # 主流程
                 continue  # 略過
             if proj is None:  # 第一次需要建立投影
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度，以 bf16 推論
-                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(), torch.as_tensor(done[0][2][:1]).cuda(), torch.as_tensor(done[0][4][:1]).cuda().long(), nrows)  # 試算一個局面以取得主幹通道數
+                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(),  # 試算一個局面以取得主幹通道數
+                        torch.as_tensor(done[0][2][:1]).cuda(), torch.as_tensor(done[0][4][:1]).cuda().long(), nrows)  # 其餘輸入張量（各取第一筆）與列數 nrows
                 proj = te.projections(trunk.shape[1], trunk.device)  # 與 trunk_extract.py 同一種子的隨機投影
             lens = np.array([len(d[3]) for d in done])  # 各局手數
             bins = np.concatenate([d[1] for d in done])  # 合併各局每手的盤面輸入
@@ -119,14 +124,18 @@ def main():  # 主流程
             mover = np.concatenate([d[4] for d in done])  # 合併各局每手的落子方
             target = np.concatenate([d[5] for d in done])  # 合併各局每手是否為本人所下的標記
             g, l = te.vectors(model, bins, globs, pos, mover, proj[0], proj[1], nrows, args.batch)  # 每手的盤面平均與落點向量
-            out, ph, cnt = side_rows(np.hstack([g, l]).astype(np.float64), np.repeat(np.arange(len(done)), lens), target, np.concatenate([np.arange(n) for n in lens]), len(done))  # 每局雙方的列與階段平均
+            out, ph, cnt = side_rows(np.hstack([g, l]).astype(np.float64), np.repeat(np.arange(len(done)), lens),  # 每局雙方的列與階段平均
+                target, np.concatenate([np.arange(n) for n in lens]), len(done))  # 主體側、局內手序與局數
             tmp = path.with_name(path.name + ".tmp.npz")  # 暫存檔路徑
-            np.savez(tmp, key=np.array([d[0] for d in done]), T=out[0], O=out[1], PT=ph[0], PO=ph[1], nT=cnt[0], nO=cnt[1])  # 把雙方的列、階段平均與手數寫到暫存檔
+            np.savez(tmp, key=np.array([d[0] for d in done]), T=out[0],  # 把雙方的列、階段平均與手數寫到暫存檔
+                O=out[1], PT=ph[0], PO=ph[1], nT=cnt[0], nO=cnt[1])  # 對手列、雙方階段平均與雙方手數
             os.replace(tmp, path)  # 再改名成正式檔，避免留下不完整的檔
             plies += int(lens.sum())  # 累計已處理的手數
             if part_index % 20 == 0:  # 每 20 段報告一次
-                print(f"part {part_index + 1}/{(len(mine) + args.part - 1) // args.part}: {plies} plies, {plies / (time.time() - infer_start):.0f} plies/s, skipped {skipped}", flush=True)  # 印出進度與速度
-        print(f"done: {len(mine)} games, {plies} plies, skipped {skipped}, {(time.time() - start_time) / 60:.1f} min", flush=True)  # 印出完成摘要
+                print(f"part {part_index + 1}/{(len(mine) + args.part - 1) // args.part}: {plies} plies, "  # 印出進度與速度
+                    f"{plies / (time.time() - infer_start):.0f} plies/s, skipped {skipped}", flush=True)  # 訊息後半：每秒手數與略過局數
+        print(f"done: {len(mine)} games, {plies} plies, skipped {skipped}, {(time.time() - start_time) / 60:.1f} min",  # 印出完成摘要
+            flush=True)  # 立即輸出不緩衝
     finally:  # 無論成功與否
         pool.close()  # 不再接受新工作
         pool.join()  # 等工作行程結束，關閉工作行程池

@@ -36,8 +36,10 @@ import m210_profile_all as m10  # noqa: E402  M210 的子程序求解函式 one 
 LEV = led.LEVELS  # 十個等級的名稱
 SHARED_DATA = m10.ST  # 子程序求解時讀取的共用資料
 REF_FILE, REF_SCORE = "submission_rank_ct116.csv", 0.8394955  # 參考檔 ct116 與其 Public 分數
-OLD = {"upload_probe/used_20261117/probe_4D5D_locked.csv": 0.8347546, "upload_probe/used_20261117/probe_A2B.csv": 0.8363349, REF_FILE: REF_SCORE}  # 已有的讀數：11-17 的兩個探測檔與 ct116
-NEW = {"upload_probe/probe_2D3D.csv": 0.8347546, "upload_probe/probe_3D4D.csv": 0.8369955, "upload_probe/probe_C2B.csv": 0.8417364, "upload_probe/probe_5D4D.csv": 0.8363349}  # 11-18 四個邊界探測檔的讀數
+OLD = {"upload_probe/used_20261117/probe_4D5D_locked.csv": 0.8347546,  # 已有的讀數：11-17 的兩個探測檔與 ct116
+    "upload_probe/used_20261117/probe_A2B.csv": 0.8363349, REF_FILE: REF_SCORE}  # A→B 探測檔與參考檔的讀數
+NEW = {"upload_probe/probe_2D3D.csv": 0.8347546, "upload_probe/probe_3D4D.csv": 0.8369955,  # 11-18 四個邊界探測檔的讀數
+    "upload_probe/probe_C2B.csv": 0.8417364, "upload_probe/probe_5D4D.csv": 0.8363349}  # C→B 與 5D→4D 兩個探測檔的讀數
 SPECIAL = {"pub_q_0103": "B", "pub_q_0157": "4D"}  # ct117 的兩題特別改動
 
 
@@ -52,7 +54,9 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
     up = {**led.KNOWN_SCORES, **json.load(open(led.LEDGER)), **OLD, **NEW}  # 合併全部讀數：既有分數、帳本、舊探測與四個新探測
     questions, cand, obs = led.build(up, prior)  # 建成聯立問題：受約束的題、候選真值與各上傳的觀測
     for o in obs[-len(NEW):]:  # 四個新的探測檔
-        print(f"  {o['name']}: against ct9 {len(o['moves'])} changed questions, exact {o['X']:+d}, within one {o['Y']:+d}")  # 印出改動題數與解出的兩個計數
+        print(  # 印出改動題數與解出的兩個計數
+            f"  {o['name']}: against ct9 {len(o['moves'])} changed questions, exact {o['X']:+d}, within one {o['Y']:+d}"  # 上傳名稱、相對 ct9 的改動題數與兩個計數
+            )  # 結束此探測檔的 print 呼叫
     comp = json.load(open(ROOT / "results/trunk_seq/es/public_composition.json"))["counts"]  # 讀入 Public 各等級的題數
     counts = {i: int(comp[l]) for i, l in enumerate(LEV)}  # Public 的等級組成，改以等級索引為鍵
     ref = led.decisions(REF_FILE)  # ct116 的答案
@@ -60,7 +64,8 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
     cand2 = {q: (cand[q] if q in cand else list(range(10))) for q in pub}  # 各題的候選真值，未受約束的題給全部十級
     SHARED_DATA.update(pub=pub, cand=cand2, obs=obs, prior=prior, counts=counts)  # 放進共用資料，供子程序求解使用
     m0, c0 = ledger_probe_m208.solve(pub, cand2, obs, prior, counts)  # 先解一次含組成的聯立問題，確認有解
-    print(f"{len(obs)} uploads, {len(questions)} constrained Public questions; joint problem with the composition: " + (f"cost {c0:.2f}" if isinstance(m0, dict) else f"NOT solved ({m0})"), flush=True)  # 印出上傳數、受約束題數與聯立問題的成本
+    print(f"{len(obs)} uploads, {len(questions)} constrained Public questions; joint problem with the composition: "  # 印出上傳數、受約束題數與聯立問題的成本
+        + (f"cost {c0:.2f}" if isinstance(m0, dict) else f"NOT solved ({m0})"), flush=True)  # 解出時印成本，否則印未解出的原因
     if not isinstance(m0, dict):  # 無解時
         sys.exit("the joint problem with the new readings has no solution within the candidate sets - nothing written")  # 不寫任何檔就中止
     tasks = [(q, c) for q in questions for c in cand2[q]]  # 求解工作清單：每個（題目, 候選真值）一次
@@ -79,11 +84,14 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
         weights = {c: math.exp(-(v - m)) for c, v in d.items()}  # 權重＝exp(-(成本 - 最小值))
         t = sum(weights.values())  # 權重總和，用來正規化
         prof[question] = {c: v / t for c, v in weights.items()}  # 正規化後存成這題的真值權重
-    (ROOT / "results/r_variants/m220_profiles.json").write_text(json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 寫出各題的真值權重，鍵改用等級名稱
-    print(f"profiles of {len(prof)} questions written to results/r_variants/m220_profiles.json; solves that hit the time limit: {late}", flush=True)  # 回報寫出的題數與逾時的求解次數
+    (ROOT / "results/r_variants/m220_profiles.json").write_text(  # 寫出各題的真值權重，鍵改用等級名稱
+        json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 等級索引換成名稱後轉成 JSON
+    print(f"profiles of {len(prof)} questions written to results/r_variants/m220_profiles.json; solves that hit the "  # 回報寫出的題數與逾時的求解次數
+        f"time limit: {late}", flush=True)  # 訊息結尾：逾時的求解次數
     score_matrix = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：各答案對各真值的官方得分
     n_obs = {q: sum(q in o["moves"] for o in obs[:-len(NEW)]) for q in questions}  # 支持數＝今晚探測之前已記錄、改過該題的上傳數
-    old = json.load(open(ROOT / "results/r_variants/m210_profiles.json")) if (ROOT / "results/r_variants/m210_profiles.json").exists() else {}  # M210 的舊權重（有的話，供對照）
+    old = (json.load(open(ROOT / "results/r_variants/m210_profiles.json"))  # M210 的舊權重（有的話，供對照）
+        if (ROOT / "results/r_variants/m210_profiles.json").exists() else {})  # 檔案不存在時用空字典
 
     def wv(question):  # 一題的十級真值權重向量
         v = np.zeros(10)  # 預設為 0
@@ -96,7 +104,12 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
         es = score_matrix @ w  # 各答案在這組權重下的期望分數
         cur = int(ref[question])  # ct116 對這題的答案
         top = np.argsort(-w)[:3]  # 權重最高的前三個真值
-        return f"  {question}: ct116 {LEV[cur]:>2}; weights " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} ({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(question, 0)}" + ("; M210 weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(old[question].items(), key=lambda t_: -t_[1])[:2]) if question in old else "") + note  # 權重、最佳答案與增益、支持數與 M210 的舊權重
+        return (f"  {question}: ct116 {LEV[cur]:>2}; weights "  # 權重、最佳答案與增益、支持數與 M210 的舊權重
+            + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} "  # 權重至少 0.005 的等級與最佳答案
+            f"({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(question, 0)}"  # 相對 ct116 的增益與改過這題的上傳數
+            + ("; M210 weights " + " ".join(f"{k} {v:.2f}"  # 有 M210 舊權重時附上
+                    for k, v in sorted(old[question].items(), key=lambda t_: -t_[1])[:2]) if question in old else "")  # 取舊權重最高的兩個，沒有時留空
+            + note)  # 接上呼叫端給的附註
 
     read_answers = lambda f: {r["question_id"]: r["pred_rank"] for r in csv.DictReader(open(ROOT / f))}  # noqa: E731  讀成題號對答案的字典
     a116, a117 = read_answers(REF_FILE), read_answers("submission_rank_ct117.csv")  # ct116 與 ct117 的答案
@@ -107,7 +120,8 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
     for question in e117:  # ct117 改過的每一題
         weights = wv(question)  # 這題在新權重下的真值權重
         expected_scores = score_matrix @ weights  # 新權重下各答案的期望分數
-        print(show(question, f"; ct117 answers {a117[question]} ({expected_scores[LEV.index(a117[question])] - expected_scores[int(ref[question])]:+.3f})"))  # 印出說明行與 ct117 答案相對 ct116 的期望增益
+        print(show(question, f"; ct117 answers {a117[question]} "  # 印出說明行與 ct117 答案相對 ct116 的期望增益
+                f"({expected_scores[LEV.index(a117[question])] - expected_scores[int(ref[question])]:+.3f})"))  # ct117 答案相對 ct116 答案的期望分數差
     print("\n== the questions of tonight's probes under the new weights")  # 小標：今晚探測的題目
     for f in NEW:  # 每個新的探測檔
         d = read_answers(f)  # 讀入探測檔的答案
@@ -125,9 +139,11 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
             expected_scores = score_matrix @ wv(question)  # 新權重下各答案的期望分數
             if expected_scores[LEV.index(lv)] >= expected_scores[int(ref[question])]:  # 期望分數不低於 ct116 的答案
                 out[question] = lv  # 保留 ct117 的特別改動
-                why[question] = f"(c) special edit of ct117 kept ({expected_scores[LEV.index(lv)] - expected_scores[int(ref[question])]:+.3f})"  # 記下理由：規則 (c) 保留，附期望分數差
+                why[  # 記下理由：規則 (c) 保留，附期望分數差
+                    question] = f"(c) special edit of ct117 kept ({expected_scores[LEV.index(lv)] - expected_scores[int(ref[question])]:+.3f})"  # 該題的理由字串：保留並附期望分數差
             else:  # 期望分數較低
-                why[question] = f"(c) special edit of ct117 DROPPED ({expected_scores[LEV.index(lv)] - expected_scores[int(ref[question])]:+.3f})"  # 放棄特別改動，維持 ct116
+                why[  # 放棄特別改動，維持 ct116
+                    question] = f"(c) special edit of ct117 DROPPED ({expected_scores[LEV.index(lv)] - expected_scores[int(ref[question])]:+.3f})"  # 該題的理由字串：放棄並附期望分數差
     c2b = read_answers("upload_probe/probe_C2B.csv")  # probe_C2B 的答案
     for question in [q for q in a116 if a116[q] != c2b[q]]:  # 規則 (d)：probe_C2B 改動的題
         if question not in why:  # (b) 沒有處理過
@@ -135,17 +151,22 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
             why[question] = "(d) probe_C2B"  # 記下理由：規則 (d)，來自 probe_C2B
     assert all(out[q] == a116[q] for q in a116 if not q.startswith("pub")), "a Private row changed"  # Private 列必須與 ct116 完全相同
     ch = [q for q in a116 if out[q] != a116[q]]  # 與 ct116 不同的 Public 題
-    print(f"\n== ct118: {len(ch)} Public answers differ from ct116 ({len([q for q in ch if q in e117 and out[q] == a117[q]])} of them as in ct117); Private rows identical")  # 印出不同的題數，以及其中與 ct117 相同的題數
+    print(f"\n== ct118: {len(ch)} Public answers differ from ct116 "  # 印出不同的題數，以及其中與 ct117 相同的題數
+        f"({len([q for q in ch if q in e117 and out[q] == a117[q]])} of them as in ct117); Private rows identical")  # 其中與 ct117 相同的題數；Private 列不變
     for question in sorted(set(ch) | set(why) | set(e117)):  # 所有相關的題
-        print(f"  {question}: ct116 {a116[question]:>2} | ct117 {a117[question]:>2} | ct118 {out[question]:>2}   {why.get(question, 'not edited (rule (b) no longer holds)' if question in e117 else '')}")  # 印出三個檔的答案與理由
-    es_gain = sum(float((score_matrix @ wv(q))[LEV.index(out[q])] - (score_matrix @ wv(q))[int(ref[q])]) for q in ch if q in prof)  # 新權重下 ct118 對 ct116 的期望增益（名目值）
-    print(f"expected gain of ct118 over ct116 under the new weights: {es_gain:+.2f} points (nominal; attribution to single questions is soft)")  # 印出期望增益，並註明單題的歸因並不精確
+        print(f"  {question}: ct116 {a116[question]:>2} | ct117 {a117[question]:>2} | ct118 {out[question]:>2}   "  # 印出三個檔的答案與理由
+            f"{why.get(question, 'not edited (rule (b) no longer holds)' if question in e117 else '')}")  # 理由；ct117 改過但未採用時註明規則 (b) 不成立
+    es_gain = sum(float((score_matrix @ wv(q))[LEV.index(out[q])] - (score_matrix @ wv(q))[int(ref[q])])  # 新權重下 ct118 對 ct116 的期望增益（名目值）
+        for q in ch if q in prof)  # 只算有真值權重的改動題
+    print(f"expected gain of ct118 over ct116 under the new weights: {es_gain:+.2f} points (nominal; attribution to "  # 印出期望增益，並註明單題的歸因並不精確
+        f"single questions is soft)")  # 訊息結尾：單題的歸因不精確
     import io  # 在記憶體中寫 CSV 以便比對
     buf = io.StringIO(newline="")  # 記憶體中的文字緩衝，不轉換換行
     wr = csv.writer(buf, lineterminator="\n")  # 與正式輸出相同設定的 CSV 寫入器（只用 LF 換行）
     wr.writerow(["question_id", "pred_rank"])  # 寫入標題列
     wr.writerows((q, a116[q]) for q in a116)  # 用同樣的寫法重寫 ct116 的各列，供逐位元組比對
-    assert buf.getvalue().encode() == (ROOT / REF_FILE).read_bytes(), "the writer does not reproduce ct116 byte for byte"  # 寫法必須逐位元組重現 ct116
+    assert buf.getvalue().encode() == (ROOT  # 寫法必須逐位元組重現 ct116
+        / REF_FILE).read_bytes(), "the writer does not reproduce ct116 byte for byte"  # 參考檔的位元組；不符時的錯誤訊息
     path = ROOT / "submission_rank_ct118.csv"  # ct118 的輸出路徑
     assert not path.exists(), "submission_rank_ct118.csv exists already - nothing overwritten"  # 輸出檔不可已存在（絕不覆寫）
     with open(path, "w", newline="") as fh:  # 寫出 ct118

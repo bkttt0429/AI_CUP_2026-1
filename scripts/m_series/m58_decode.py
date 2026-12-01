@@ -23,8 +23,10 @@ RANK = {lv: i for i, lv in enumerate(LEVELS)}  # 等級名稱轉成索引
 E1 = math.exp(-1.0)  # 差一級時的官方得分 e^-1
 LEDGER = ROOT / "results/trunk_seq/es/public_ledger.json"  # 歷次上傳 Public 分數的帳本
 REF = "submission_rank_ct9.csv"  # 解碼的參考檔
-KNOWN_SCORES = {"submission_rank_ct7.csv": 0.7687835, "submission_rank_ct9.csv": 0.7622032, "submission_rank_ct10.csv": 0.7701047, "submission_rank_ct12.csv": 0.7656229,  # 帳本建立前已知的上傳分數
-                "submission_rank_ct13.csv": 0.7748456, "submission_rank_ct14.csv": 0.7732653, "submission_rank_ct15.csv": 0.7676047}  # 已知分數（續）
+KNOWN_SCORES = {"submission_rank_ct7.csv": 0.7687835, "submission_rank_ct9.csv": 0.7622032,  # 帳本建立前已知的上傳分數
+    "submission_rank_ct10.csv": 0.7701047, "submission_rank_ct12.csv": 0.7656229,  # ct10 與 ct12 的分數
+                "submission_rank_ct13.csv": 0.7748456, "submission_rank_ct14.csv": 0.7732653,  # 已知分數（續）
+                "submission_rank_ct15.csv": 0.7676047}  # ct15 的分數，結束字典
 PRIOR_SIGNAL_RATE, SIGNAL_PRECISION = 0.05, 0.8  # 2026-11-08 19:00：在任何後續讀數之前，先驗訊號率 PRIOR_SIGNAL_RATE 由 0.1 降為 0.05（M61 + 報告〈測試端新訊號來源〉）；SIGNAL_PRECISION 是訊號精確率
 
 
@@ -36,11 +38,13 @@ def s(decision, true_level):  # 單題的官方得分
 def xy(old_decision, new_decision, true_level):  # 單題改答案時對 (X, Y) 的貢獻
     """(x, y) increments of one question whose decision moves old_decision -> new_decision when its truth is true_level: 1 = (1, 1), 1 - e^-1 = (1, 0), e^-1 = (0, 1)."""
     dd = round(s(new_decision, true_level) - s(old_decision, true_level), 6)  # 這題得分的變化量
-    return {1.0: (1, 1), -1.0: (-1, -1), round(1 - E1, 6): (1, 0), round(E1 - 1, 6): (-1, 0), round(E1, 6): (0, 1), round(-E1, 6): (0, -1), 0.0: (0, 0)}[dd]  # 查表換成 (x, y)
+    return {1.0: (1, 1), -1.0: (-1, -1), round(1 - E1, 6): (1, 0), round(E1 - 1, 6): (-1, 0),  # 查表換成 (x, y)
+        round(E1, 6): (0, 1), round(-E1, 6): (0, -1), 0.0: (0, 0)}[dd]  # 只動差一級內計數與沒有變化的情形，再以 dd 查表
 
 
 def decompose(delta400, nmax):  # 把 400 倍的分數差拆成 (X, Y)
-    sols = [(X, Y) for X in range(-nmax, nmax + 1) for Y in range(-nmax, nmax + 1) if abs((1 - E1) * X + E1 * Y - delta400) < 3e-4]  # 枚舉所有吻合的整數解
+    sols = [(X, Y) for X in range(-nmax, nmax + 1) for Y in range(-nmax, nmax + 1)  # 枚舉所有吻合的整數解
+        if abs((1 - E1) * X + E1 * Y - delta400) < 3e-4]  # 條件：加權和與 400 題的分數差吻合
     return sols  # 回傳全部解（應只有一個）
 
 
@@ -104,7 +108,8 @@ def solve(questions, cand, obs, prior_P, fix=None, forbid=None, time_limit=None)
         lb[idx[fix]] = 1  # 下界設為 1
     if forbid:  # 要排除某題的某等級
         ub[idx[forbid]] = 0  # 上界設為 0
-    res = milp(cost, constraints=LinearConstraint(constraint_matrix.tocsr(), constraint_lower, constraint_upper), integrality=np.ones(len(var)), bounds=Bounds(lb, ub),  # 求解 0/1 整數規劃
+    res = milp(cost, constraints=LinearConstraint(constraint_matrix.tocsr(), constraint_lower, constraint_upper),  # 求解 0/1 整數規劃
+        integrality=np.ones(len(var)), bounds=Bounds(lb, ub),  # 全部為整數變數與上下界
                options={"time_limit": time_limit} if time_limit else None)  # 可選的時間上限
     if res.status == 1:  # 碰到時間上限：結果未知
         return "timeout"  # 回傳逾時標記
@@ -127,7 +132,8 @@ def feasible_sets(questions, cand, obs, prior_P, mapa, only=None, time_limit=Non
 
 def determined(questions, cand, obs, prior_P, mapa, only=None, time_limit=None):  # 每題是否被唯一決定
     """{q: True if no feasible assignment gives q a class other than its MAP class} -- one MILP per question."""
-    return {q: solve(questions, cand, obs, prior_P, forbid=(q, mapa[q]), time_limit=time_limit) is None for q in (only or questions)}  # 排除 MAP 等級後無解即為唯一決定
+    return {q: solve(questions, cand, obs, prior_P, forbid=(q, mapa[q]), time_limit=time_limit) is None  # 排除 MAP 等級後無解即為唯一決定
+        for q in (only or questions)}  # 走遍指定的題，未指定時為全部題
 
 
 def prior_from_ct9():  # 以 ct9 的測試後驗當先驗
@@ -168,9 +174,11 @@ def report():  # 解碼所有已記錄的上傳並寫出結果
         wrong = sum(1 for q in ch if mapa[q] == base13[q])  # 改錯的題數：MAP 真值等於 ct13 的原答案
         undet = sum(1 for q in ch if len(fsets[q]) > 1)  # 未決定的題數：可行等級不只一個
         p0 = 0.4  # 虛無精確率 P0
-        print(f"  {file_name:28s} {dict(moves)}: right {right}, wrong {wrong}, other {len(ch) - right - wrong}, undetermined {undet}; "  # 印出對錯統計
+        print(f"  {file_name:28s} {dict(moves)}: right {right}, wrong {wrong}, other {len(ch) - right - wrong}, "  # 印出對錯統計
+            f"undetermined {undet}; "  # 訊息段落結尾：無法判定的題數
               f"P(push is signal) {keep_rule(right, wrong, p0):.2f} -> {'KEEP' if keep_rule(right, wrong, p0) > 0.5 else 'drop'}")  # 以及保留判定
-    out = {"map": {q: LEVELS[c] for q, c in mapa.items()}, "feasible": {q: [LEVELS[c] for c in fs] for q, fs in fsets.items()}, "determined": det}  # 解碼結果
+    out = {"map": {q: LEVELS[c] for q, c in mapa.items()},  # 解碼結果
+        "feasible": {q: [LEVELS[c] for c in fs] for q, fs in fsets.items()}, "determined": det}  # 各題可行的等級與是否唯一決定
     Path(ROOT / "results/trunk_seq/es/public_ledger_decoded.json").write_text(json.dumps(out, indent=1))  # 寫出解碼結果
     print("written results/trunk_seq/es/public_ledger_decoded.json")  # 印出寫出的檔案路徑
 

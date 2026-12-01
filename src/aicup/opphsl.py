@@ -29,8 +29,10 @@ def per_game_curve(opp_sums, opp_n):  # 每局對手的相對似然曲線
 def question_features(own_sums, opp_sums, opp_n):  # 一個題目的對手 HSL 特徵
     """[N_OPP_HSL] of one question: own_sums [G, 18] (the target's HSL sums), opp_sums [G, 18] and opp_n [G] (the opponent's)."""
     own_sums, opp_sums = np.asarray(own_sums, dtype=float), np.asarray(opp_sums, dtype=float)  # 轉成浮點陣列
-    if own_sums.shape != opp_sums.shape or own_sums.ndim != 2 or own_sums.shape[1] != len(PROFILES) or len(opp_n) != len(opp_sums):  # 形狀不一致
-        raise ValueError(f"own sums {own_sums.shape}, opponent sums {opp_sums.shape}, {len(opp_n)} move counts: expected [G, {len(PROFILES)}] each")  # 拒絕錯位的輸入
+    if (own_sums.shape != opp_sums.shape or own_sums.ndim != 2  # 形狀不一致
+            or own_sums.shape[1] != len(PROFILES) or len(opp_n) != len(opp_sums)):  # 欄數不是剖面數，或手數陣列長度不符
+        raise ValueError(f"own sums {own_sums.shape}, opponent sums {opp_sums.shape}, {len(opp_n)} move counts: "  # 拒絕錯位的輸入
+            f"expected [G, {len(PROFILES)}] each")  # 訊息後半：預期的形狀
     C = per_game_curve(opp_sums, opp_n)  # 每局對手的置中曲線
     pm, hm = posterior_mean_index(opp_sums), posterior_mean_index(own_sums)  # 每局對手與本人的 pmi
     return np.concatenate([C.mean(axis=0), C.std(axis=0), [pm.mean(), pm.std(), hm.mean() - pm.mean()]])  # 依 OPP_HSL_FEATURE_NAMES 的順序串接

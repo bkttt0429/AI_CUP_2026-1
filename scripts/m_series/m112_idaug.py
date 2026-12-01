@@ -47,7 +47,8 @@ def sym_table():  # 盤面對稱的點索引對照表（供其他實驗匯入）
     p = np.arange(361)  # 棋盤上 361 個點的索引
     x, y = p % 19, p // 19  # 每個點的橫座標 x 與縱座標 y
     T = np.tile(np.arange(363), (8, 1))  # [8, 363] 的對照表，每列先設為恆等對應
-    for k, (a, b_) in enumerate(((x, y), (18 - x, y), (x, 18 - y), (18 - x, 18 - y), (y, x), (18 - y, x), (y, 18 - x), (18 - y, 18 - x))):  # 八種對稱（翻轉與轉置）
+    for k, (a, b_) in enumerate(((x, y), (18 - x, y), (x, 18 - y), (18 - x, 18 - y),  # 八種對稱（翻轉與轉置）
+                (y, x), (18 - y, x), (y, 18 - x), (18 - y, 18 - x))):  # 後四種：先轉置再翻轉
         T[k, :361] = b_ * 19 + a  # 換算回點索引
     return T  # 回傳 [8, 363] 對照表
 
@@ -104,8 +105,10 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
     net.sd.copy_(torch.as_tensor(flat.std(0) + 1e-6))  # 把各維標準差寫入模型（加小值避免除以 0）
     del sample, flat  # 釋放抽樣資料的記憶體
     opt = torch.optim.AdamW(net.parameters(), lr=base.LR, weight_decay=weight_decay_coef)  # AdamW 最佳化器，使用變體的權重衰減
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / base.WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 學習率排程：先線性暖身，再餘弦衰減
-    to_tensor = lambda a, dt=None: torch.as_tensor(a, device=dev) if dt is None else torch.as_tensor(a, device=dev, dtype=dt)  # noqa: E731  陣列轉成 GPU 張量
+    sched = torch.optim.lr_scheduler.LambdaLR(opt,  # 學習率排程：先線性暖身，再餘弦衰減
+        lambda s: min(1.0, (s + 1) / base.WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 暖身比例乘上餘弦衰減係數
+    to_tensor = lambda a, dt=None: torch.as_tensor(a,  # noqa: E731  陣列轉成 GPU 張量
+        device=dev) if dt is None else torch.as_tensor(a, device=dev, dtype=dt)  # 沒指定型別時沿用原型別，否則轉成 dt
     SYM = sym_table()  # 八種盤面對稱的點索引對照表
     ar_c = np.arange(crop)  # 視窗內 0 到 crop-1 的位移
 
@@ -113,7 +116,8 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
         """As SeqID.forward, with the window's true ply indices and an optional mask of hidden plies."""
         B, T = pos.shape  # 批次大小與視窗手數
         tix = (t_start[:, None] + torch.arange(T, device=pos.device)[None]).clamp(max=base.T_MAX - 1)  # 視窗內每手在原局的手數（不超過 T_MAX - 1）
-        x = net.gl((gl.float() - net.mu) / net.sd) + net.pos(pos) + net.side((mov == subj[:, None]).long()) + net.col(mov) + net.tpos(tix) + net.dprev(net.disp(pos, 1)) + net.down(net.disp(pos, 2))  # 主幹向量、落點、是否主角方、顏色、手數與位移的嵌入相加
+        x = (net.gl((gl.float() - net.mu) / net.sd) + net.pos(pos) + net.side((mov == subj[:, None]).long())  # 主幹向量、落點、是否主角方、顏色、手數與位移的嵌入相加
+            + net.col(mov) + net.tpos(tix) + net.dprev(net.disp(pos, 1)) + net.down(net.disp(pos, 2)))  # 顏色、手數，以及相對上一手、同方上一手的位移嵌入
         x = torch.cat([net.cls.expand(B, -1, -1), net.norm(x)], dim=1)  # 嵌入正規化後，在前面加上 CLS
         pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 超出實際長度的位置標為 padding 遮住
         if hide is not None:  # 有隨機遮手時
@@ -126,10 +130,13 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不記錄梯度、bf16 計算
             for i in range(0, len(rows), 1024):  # 每批 1024 局
                 r = rows[i:i + 1024]  # 取出這一批的對局列號
-                res[i:i + 1024] = net(to_tensor(games["GL"][r]), to_tensor(games["POS"][r].astype(np.int64)), to_tensor(games["MOV"][r].astype(np.int64)), to_tensor(games["LEN"][r].astype(np.int64)), to_tensor(games["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 算出這批完整對局的向量並存入結果
+                res[i:i + 1024] = net(to_tensor(games["GL"][r]), to_tensor(games["POS"][r].astype(np.int64)),  # 算出這批完整對局的向量並存入結果
+                    to_tensor(games["MOV"][r].astype(np.int64)), to_tensor(games["LEN"][r].astype(np.int64)),  # 顏色序列與各局手數
+                    to_tensor(games["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 主角方；結果搬回 CPU 轉成陣列
         net.train()  # 切回訓練模式
         return res  # 回傳各局的向量
-    held_rows = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2 * int(queries["Q"]) + int(queries["H"])] if k in gidx], dtype=np.int64)  # 留出的本人對局（查詢檔中的 H 段）在 games 的列號
+    held_rows = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2  # 留出的本人對局（查詢檔中的 H 段）在 games 的列號
+                * int(queries["Q"]) + int(queries["H"])] if k in gidx], dtype=np.int64)  # H 段的終點；略過不在 gidx 的鍵
     h_truth = owner[held_rows] if len(held_rows) else held_rows  # 留出局的正確玩家
     hist = []  # 歷次評估結果的清單
 
@@ -143,13 +150,17 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
         if len(held_rows):  # 有留出對局時
             S = embed(held_rows) @ Pm.T  # 留出局對每位玩家原型的相似度
             r = (S > S[np.arange(len(held_rows)), h_truth][:, None]).sum(1)  # 正確玩家的名次：相似度高過它的玩家數
-            res.update(n=int(len(held_rows)), top1=float((r == 0).mean()), top5=float((r < 5).mean()), top20=float((r < 20).mean()))  # 記下留出局數與 top-1/5/20
+            res.update(n=int(len(held_rows)), top1=float((r == 0).mean()),  # 記下留出局數與 top-1/5/20
+                top5=float((r < 5).mean()), top20=float((r < 20).mean()))  # 名次在前 5、前 20 的比例
             # 同一批留出對局，只在 255 位隨機的其他玩家中排名：可與訓練 episode 的準確率相比
             sub = np.stack([rng2.choice(n_players, 255, replace=False) for _ in range(len(held_rows))])  # 每個留出局各抽 255 位隨機玩家來比較
-            res["held_top1_of_256"] = float((S[np.arange(len(held_rows))[:, None], sub] > S[np.arange(len(held_rows)), h_truth][:, None]).sum(1).__eq__(0).mean())  # 256 人中的 top-1：抽到的玩家都沒贏過正確玩家的比例
-            log(f"  step {step}: held-out own games ({len(held_rows)}) top-1 / top-5 / top-20 {res['top1']:.3f} / {res['top5']:.3f} / {res['top20']:.3f}; among 256 random players {res['held_top1_of_256']:.3f} (training games in their episodes: {train_acc:.3f})")  # 記錄評估結果
+            res["held_top1_of_256"] = float((S[np.arange(len(held_rows))[:, None], sub]  # 256 人中的 top-1：抽到的玩家都沒贏過正確玩家的比例
+                    > S[np.arange(len(held_rows)), h_truth][:, None]).sum(1).__eq__(0).mean())  # 與正確玩家的分數相比，沒人勝過才算對
+            log(f"  step {step}: held-out own games ({len(held_rows)}) top-1 / top-5 / top-20 {res['top1']:.3f} / "  # 記錄評估結果
+                f"{res['top5']:.3f} / {res['top20']:.3f}; among 256 random players {res['held_top1_of_256']:.3f} (training games in their episodes: {train_acc:.3f})")  # 訊息後半：top-5/20、256 人中的 top-1 與訓練準確率
         hist.append(res)  # 把這次評估結果加入歷史
-        (RV / f"m112_{name}{'_smoke' if smoke else ''}.json").write_text(json.dumps({"spec": spec, "history": hist}, indent=1))  # 寫出變體設定與全部評估紀錄的 JSON
+        (RV / f"m112_{name}{'_smoke' if smoke else ''}.json").write_text(  # 寫出變體設定與全部評估紀錄的 JSON
+            json.dumps({"spec": spec, "history": hist}, indent=1))  # 內容為 spec 與 hist，縮排一格
     net.train()  # 模型設為訓練模式
     player_slots = np.arange(P_EP)  # episode 內的玩家編號 0 到 P_EP-1，當分類目標
     loss_sum = acc_sum = 0.0  # 累計的損失與準確率，先歸零
@@ -163,7 +174,8 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
             c = int(rng2.integers(10))  # 隨機選一個等級
             cand = eligible_players[plab[eligible_players] == c]  # 該等級的可訓練玩家
             cand = cand if len(cand) >= P_EP else eligible_players[np.abs(plab[eligible_players] - c) <= 1]  # 人數不夠時放寬到相鄰等級
-            pl = rng2.choice(cand, P_EP, replace=False) if len(cand) >= P_EP else rng.choice(eligible_players, P_EP, replace=False)  # 夠人就從候選抽 P_EP 位，仍不夠則從全部可訓練玩家抽
+            pl = rng2.choice(cand, P_EP,  # 夠人就從候選抽 P_EP 位，仍不夠則從全部可訓練玩家抽
+                replace=False) if len(cand) >= P_EP else rng.choice(eligible_players, P_EP, replace=False)  # 不重複抽樣；不足時改從 eligible_players 抽
         else:  # 一般 episode
             pl = rng.choice(eligible_players, P_EP, replace=False)  # 隨機抽玩家
         u = rng.random((P_EP, max_games))  # 每位玩家在每個表位置各給一個隨機數
@@ -173,18 +185,21 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
         if crop < base.T_MAX:  # 視窗變體
             window_start = (rng2.random(len(rows)) * (np.maximum(ln - crop, 0) + 1)).astype(np.int64)  # 每局隨機選視窗的起點
             ix = window_start[:, None] + ar_c[None]  # 視窗內各手在原局的位置
-            trunk_vecs, pos, mov = games["GL"][rows[:, None], ix], games["POS"][rows[:, None], ix].astype(np.int64), games["MOV"][rows[:, None], ix].astype(np.int64)  # 切出視窗內的主幹向量、落點與顏色
+            trunk_vecs, pos, mov = games["GL"][rows[:, None], ix], games["POS"][rows[:, None],  # 切出視窗內的主幹向量、落點與顏色
+                ix].astype(np.int64), games["MOV"][rows[:, None], ix].astype(np.int64)  # 落點轉 int64，以及視窗內的顏色
             window_len = np.minimum(ln - window_start, crop)  # 視窗內的實際手數
         else:  # 完整對局
             window_start = np.zeros(len(rows), np.int64)  # 起點全為 0：從第 0 手開始
-            trunk_vecs, pos, mov, window_len = games["GL"][rows], games["POS"][rows].astype(np.int64), games["MOV"][rows].astype(np.int64), ln  # 取完整對局的主幹向量、落點、顏色與原手數
+            trunk_vecs, pos, mov, window_len = (games["GL"][rows],  # 取完整對局的主幹向量、落點、顏色與原手數
+                games["POS"][rows].astype(np.int64), games["MOV"][rows].astype(np.int64), ln)  # 落點、顏色轉 int64，視窗長度取原手數 ln
         if sym == "episode":  # 整個 episode 同一種對稱
             pos = SYM[int(rng2.integers(0, 8))][pos]  # 套用同一個對稱
         elif sym:  # 每局各自隨機對稱
             pos = SYM[rng2.integers(0, 8, len(rows))[:, None], pos]  # 每列套用自己的對稱
         hide = to_tensor(rng2.random(pos.shape) < pdrop) if pdrop else None  # 隨機遮手的遮罩
         with torch.autocast("cuda", dtype=torch.bfloat16):  # bf16 混合精度
-            z = forward(to_tensor(trunk_vecs), to_tensor(pos), to_tensor(mov), to_tensor(window_len), to_tensor(games["SUBJ"][rows].astype(np.int64)), to_tensor(window_start), hide)  # 每局的單位向量
+            z = forward(to_tensor(trunk_vecs), to_tensor(pos), to_tensor(mov), to_tensor(window_len),  # 每局的單位向量
+                to_tensor(games["SUBJ"][rows].astype(np.int64)), to_tensor(window_start), hide)  # 主角方、視窗起點與遮蔽設定 hide
         z = z.float().reshape(P_EP, M_EP, D_OUT)  # 向量整理成 [玩家, 局, 維度]
         tot = z.sum(1)  # 每位玩家的向量和（尚未正規化的原型）
         sim_scale = net.log_scale.exp()  # 可學習的相似度縮放係數
@@ -202,7 +217,8 @@ def run_variant(name, spec, games, gpu, steps, jid, smoke):  # 在子行程中�
         acc_sum += float((logits.argmax(1) == tgt).float().mean())  # 累計 episode 內準確率
         if (step + 1) % every == 0:  # 定期記錄
             last_acc = acc_sum / every  # 這段期間的平均 episode 準確率
-            log(f"  step {step + 1}/{steps}: loss {loss_sum / every:.4f}, episode top-1 {last_acc:.3f} of {P_EP}, scale {float(sim_scale):.1f}, {(time.time() - t_last) / every:.2f} s/step")  # 印出平均損失、準確率、縮放係數與每步秒數
+            log(f"  step {step + 1}/{steps}: loss {loss_sum / every:.4f}, episode top-1 {last_acc:.3f} of {P_EP}, "  # 印出平均損失、準確率、縮放係數與每步秒數
+                f"scale {float(sim_scale):.1f}, {(time.time() - t_last) / every:.2f} s/step")  # 訊息後半：縮放係數與每步秒數
             loss_sum = acc_sum = 0.0  # 累計的損失與準確率歸零
             t_last = time.time()  # 重新開始計時
         if (step + 1) in ev_steps:  # 到評估步數
@@ -259,7 +275,9 @@ def main():  # 命令列進入點
         f = RV / f"m112_{name}{'_smoke' if args.smoke else ''}.json"  # 該變體的評估紀錄
         if f.exists():  # 有紀錄才印
             h = json.load(open(f))["history"]  # 讀入該變體歷次評估的紀錄
-            print(f"  {name:22s} " + "  ".join(f"{x['step'] // 1000}k: {x.get('top1', float('nan')):.3f} / {x.get('top20', float('nan')):.3f} (train {x['train_episode_top1']:.2f}, held of 256 {x.get('held_top1_of_256', float('nan')):.2f})" for x in h))  # 印出每次評估的 top-1 / top-20 與訓練準確率
+            print(f"  {name:22s} " + "  ".join(f"{x['step'] // 1000}k: {x.get('top1', float('nan')):.3f} / "  # 印出每次評估的 top-1 / top-20 與訓練準確率
+                    f"{x.get('top20', float('nan')):.3f} (train {x['train_episode_top1']:.2f}, held of 256 {x.get('held_top1_of_256', float('nan')):.2f})"  # top-20、訓練準確率與 256 人中的留出 top-1
+                    for x in h))  # 走過每次評估紀錄
     sys.exit(1 if bad else 0)  # 有變體失敗時以 1 結束
 
 

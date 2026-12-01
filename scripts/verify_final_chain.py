@@ -92,7 +92,8 @@ def parse(raw, label, show=True):  # 檢查格式並解析提交檔
     good &= check(len(body) == 800 and all(len(r) == 2 for r in body), f"{label}: 800 rows of two fields", show)  # 800 列，每列兩欄
     ids = [r[0] for r in body]  # 題號
     good &= check(len(set(ids)) == 800 and sum(q.startswith("pub_q_") for q in ids) == 400  # 題號不重複、Public 400 題
-                  and sum(q.startswith("priv_q_") for q in ids) == 400, f"{label}: 400 Public + 400 Private, no repeats", show)  # Private 400 題
+                  and sum(q.startswith("priv_q_") for q in ids) == 400,  # Private 400 題
+                  f"{label}: 400 Public + 400 Private, no repeats", show)  # 這項檢查的說明文字與是否顯示
     good &= check(all(r[1] in LEVELS for r in body), f"{label}: every answer is one of the 10 levels", show)  # 每個答案都是合法的等級
     if not good:  # 格式不合
         sys.exit(f"{label} is not a valid submission file - stop")  # 無法再核對，直接結束（結束碼 1）
@@ -114,13 +115,15 @@ def apply(rows, edits, forward, label):  # 套用或還原一個步驟的改動
             bad.append(f"{q} holds {out[pos[q]][1] if q in pos else 'nothing'}, expected {have}")  # 記下實際與預期的答案
             continue  # 不改這一題
         out[pos[q]][1] = want  # 改成目標答案
-    check(not bad, f"{label}: the {len(edits)} listed questions hold the expected answers" + (f" ({'; '.join(bad)})" if bad else ""))  # 列出的每一題都必須符合預期
+    check(not bad, f"{label}: the {len(edits)} listed questions hold the expected answers"  # 列出的每一題都必須符合預期
+        + (f" ({'; '.join(bad)})" if bad else ""))  # 有不符時在訊息後列出各題
     return [tuple(r) for r in out]  # 回傳新的各列
 
 
 def report(name, raw, write_dir):  # 核對一個檔的 md5，需要時寫出
     md5_hex = hashlib.md5(raw).hexdigest()  # 算 md5
-    check(md5_ok(name, md5_hex), f"{name}: md5 {md5_hex} {'matches' if md5_ok(name, md5_hex) else 'DIFFERS FROM'} the registered {MD5[name]}"  # md5 必須符合登記值
+    check(md5_ok(name, md5_hex),  # md5 必須符合登記值
+        f"{name}: md5 {md5_hex} {'matches' if md5_ok(name, md5_hex) else 'DIFFERS FROM'} the registered {MD5[name]}"  # 訊息：算出的 md5 是否符合登記值
           f" (Public {PUBLIC[name]})")  # 附上 Public 讀數
     if write_dir:  # 要寫出中間檔
         f = write_dir / f"submission_rank_{name}.csv"  # 輸出檔名
@@ -137,7 +140,8 @@ def main():  # 命令列進入點
     ap.add_argument("final", help="the final file, submission_rank_ct118e_a2b4.csv")  # 要核對的最終檔
     for name in ("ct112", "ct116", "ct117", "ct118d", "ct118e"):  # 每個中間檔都可以另給一份
         ap.add_argument(f"--{name}", type=Path, default=None, help=f"a stored or rebuilt copy of {name} to compare")  # 保存或重建的副本
-    ap.add_argument("--write", type=Path, default=None, help="write the rebuilt intermediate files here (never overwrites)")  # 寫出重建的中間檔
+    ap.add_argument("--write", type=Path, default=None,  # 寫出重建的中間檔
+        help="write the rebuilt intermediate files here (never overwrites)")  # 說明文字：寫到這個資料夾，絕不覆寫
     args = ap.parse_args()  # 解析參數
     if args.write:  # 要寫出中間檔
         args.write.mkdir(parents=True, exist_ok=True)  # 先建立目錄
@@ -169,7 +173,9 @@ def main():  # 命令列進入點
         rows = parse(built["ct112"], "rebuilt ct112", False)  # 解析（只在失敗時印出）
     for name, src, entry, why, edits in STEPS:  # 依序套用每一步
         n_pub = sum(q.startswith("pub_q_") for q, _, _ in edits)  # 這一步改了幾題 Public
-        print(f"  -- {name} = {src} + {len(edits)} changes (Public {n_pub}, Private {len(edits) - n_pub}); {entry}: {why}")  # 說明這一步
+        print(  # 說明這一步
+            f"  -- {name} = {src} + {len(edits)} changes (Public {n_pub}, Private {len(edits) - n_pub}); {entry}: {why}"  # 訊息：來源檔、改動數、Public 與 Private 題數及理由
+            )  # 結束說明這一步的 print 呼叫
         rows = apply(rows, edits, True, f"{src} -> {name}")  # 套用改動
         out = render(rows)  # 得到這一步的檔
         report(name, out, None)  # 核對 md5
@@ -181,9 +187,11 @@ def main():  # 命令列進入點
     pub = [d for d in diff if d[0].startswith("pub_q_")]  # Public 的改動
     priv = [d for d in diff if d[0].startswith("priv_q_")]  # Private 的改動
     print(f"  Public {len(pub)} answers (all from Public readings): " + ", ".join(f"{q} {x}->{y}" for q, x, y in pub))  # 列出 Public 的改動
-    print(f"  Private {len(priv)} answers (all participant's decisions): " + ", ".join(f"{q} {x}->{y}" for q, x, y in priv))  # 列出 Private 的改動
+    print(f"  Private {len(priv)} answers (all participant's decisions): "  # 列出 Private 的改動
+        + ", ".join(f"{q} {x}->{y}" for q, x, y in priv))  # 逐題列出原答案與新答案
     want_priv = {q for s in STEPS for q, _, _ in s[4] if q.startswith("priv_q_")}  # STEPS 列出的 Private 題目
-    check({q for q, _, _ in priv} == want_priv and len(priv) == 12, "Private: exactly the 12 listed questions differ from ct112")  # Private 恰好就是列出的 12 題
+    check({q for q, _, _ in priv} == want_priv and len(priv) == 12,  # Private 恰好就是列出的 12 題
+        "Private: exactly the 12 listed questions differ from ct112")  # 檢查說明：恰好這 12 題與 ct112 不同
     e118 = dict(parse(built["ct118e"], "rebuilt ct118e", False))  # 重建的 ct118e
     check(all(e118[q] == x for q, x in final if q.startswith("pub_q_")), "Public: all 400 answers identical to ct118e")  # Public 400 題與 ct118e 完全相同
 
@@ -196,7 +204,8 @@ def main():  # 命令列進入點
             check(got == built[name], f"stored {name}: identical to the rebuilt one")  # 必須與重建的相同
             report(name, got, None)  # 核對 md5
 
-    print("\n== result: " + ("every check passed" if not FAILED else f"{len(FAILED)} check(s) FAILED:\n  - " + "\n  - ".join(FAILED)))  # 總結
+    print("\n== result: " + ("every check passed" if not FAILED  # 總結
+            else f"{len(FAILED)} check(s) FAILED:\n  - " + "\n  - ".join(FAILED)))  # 有失敗時逐條列出失敗的檢查
     return 0 if not FAILED else 1  # 全部通過為 0，否則為 1
 
 

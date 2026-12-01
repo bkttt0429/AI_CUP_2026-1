@@ -89,7 +89,8 @@ def _masked_mean(hidden_states, mask):  # 只對有效步驟取平均
 
 
 def _masked_max(hidden_states, mask):  # 只對有效步驟取最大值
-    return hidden_states.masked_fill(~mask.unsqueeze(-1), float("-inf")).max(dim=1).values.masked_fill(~mask.any(dim=1, keepdim=True), 0.0)  # 補齊處設為 -inf；整局沒有步驟時填 0
+    return hidden_states.masked_fill(~mask.unsqueeze(-1),  # 補齊處設為 -inf；整局沒有步驟時填 0
+        float("-inf")).max(dim=1).values.masked_fill(~mask.any(dim=1, keepdim=True), 0.0)  # 沿步驟取最大值；沒有步驟的局填 0
 
 
 class ConvEncoder(_Encoder):  # 一維卷積編碼器
@@ -142,7 +143,8 @@ class CTMSeqEncoder(_Encoder):  # 每手一個 tick 的 CTM 編碼器
         self.A0 = nn.Parameter(torch.empty(n_neurons, hist).uniform_(-b_a, b_a))  # 可學的初始前激活歷史
         self.z0 = nn.Parameter(torch.empty(n_neurons).uniform_(-b_z, b_z))  # 可學的初始潛在向量
         self.enc = nn.Sequential(nn.Linear(d_in, cfg.hidden), nn.LayerNorm(cfg.hidden), nn.SiLU())  # 步驟輸入的編碼層
-        self.synapse = nn.Sequential(nn.Linear(n_neurons + cfg.hidden, 2 * n_neurons), nn.GLU(), nn.LayerNorm(n_neurons))  # 深度 1 的 synapse
+        self.synapse = nn.Sequential(nn.Linear(n_neurons + cfg.hidden, 2 * n_neurons),  # 深度 1 的 synapse
+            nn.GLU(), nn.LayerNorm(n_neurons))  # GLU 後接層正規化
         self.nlm = _NLM(n_neurons, hist, cfg.nlm_hidden)  # 神經元層級模型
         self.out = zero_linear(cfg.n_sync)  # 由同步量讀出的零初始化輸出層
 
@@ -187,7 +189,8 @@ class TransformerEncoder(_Encoder):  # 自注意力編碼器
         super().__init__(d_in)  # 建立標準化參數
         h = cfg.hidden  # 隱藏寬度
         self.proj = nn.Linear(d_in, h)  # 把步驟投影到隱藏寬度
-        layer = nn.TransformerEncoderLayer(h, cfg.heads, dim_feedforward=2 * h, dropout=0.0, activation="gelu", batch_first=True, norm_first=True)  # 單層設定：pre-norm、不用 dropout
+        layer = nn.TransformerEncoderLayer(h, cfg.heads, dim_feedforward=2 * h,  # 單層設定：pre-norm、不用 dropout
+            dropout=0.0, activation="gelu", batch_first=True, norm_first=True)  # 不用 dropout、GELU、批次維在前、先正規化
         self.layers = nn.TransformerEncoder(layer, cfg.layers, norm=nn.LayerNorm(h), enable_nested_tensor=False)  # 堆疊 cfg.layers 層
         self.head = nn.Sequential(nn.Linear(2 * h, h), nn.ReLU())  # 池化後的隱藏層
         self.out = zero_linear(h)  # 零初始化的輸出層
@@ -252,7 +255,8 @@ class MambaEncoder(_Encoder):  # Mamba 編碼器
         return self.out(self.head(torch.cat([h.gather(1, last).squeeze(1), _masked_mean(h, mask)], dim=-1)))  # 最後狀態＋遮罩平均後輸出
 
 
-ENCODERS = {"sum": SumEncoder, "conv": ConvEncoder, "gru": GRUEncoder, "ctm_seq": CTMSeqEncoder, "transformer": TransformerEncoder, "mamba": MambaEncoder}  # 結構名稱對應編碼器類別
+ENCODERS = {"sum": SumEncoder, "conv": ConvEncoder, "gru": GRUEncoder,  # 結構名稱對應編碼器類別
+    "ctm_seq": CTMSeqEncoder, "transformer": TransformerEncoder, "mamba": MambaEncoder}  # CTM、transformer 與 mamba 三種編碼器
 
 
 def make_encoder(cfg, d_in=STEP_DIM):  # 依設定建立編碼器
@@ -272,7 +276,8 @@ def _batches(seq, idx, batch, rng=None):  # 把棋局索引切成批次
 
 def _to_device(seq, idx, device):  # 取出一批並搬到裝置上
     X, mask, base, y = pad_batch(seq, idx)  # 補齊成陣列
-    return (torch.from_numpy(X).to(device), torch.from_numpy(mask).to(device), torch.from_numpy(base).to(device, torch.float64),  # 輸入、遮罩與雙精度的 base
+    return (torch.from_numpy(X).to(device), torch.from_numpy(mask).to(device),  # 輸入、遮罩與雙精度的 base
+        torch.from_numpy(base).to(device, torch.float64),  # base 轉成雙精度放上裝置
             torch.from_numpy(y).to(device))  # 等級標籤
 
 
@@ -299,13 +304,15 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
     lower CE. Weights: every rank the same total weight over the training games."""
     start_time = time.time()  # 開始計時
     device = cfg.device  # 執行裝置
-    inner = inner_players(seq["player_id"], seq["rank_idx"], cfg.inner_frac, INNER_SEED) if cfg.inner_frac > 0 else np.zeros(len(seq["rank_idx"]), dtype=bool)  # 標出內層驗證玩家的棋局
+    inner = inner_players(seq["player_id"], seq["rank_idx"], cfg.inner_frac,  # 標出內層驗證玩家的棋局
+        INNER_SEED) if cfg.inner_frac > 0 else np.zeros(len(seq["rank_idx"]), dtype=bool)  # 內層種子；比例為 0 時全為 False
     train_idx, inner_idx = np.flatnonzero(~inner), np.flatnonzero(inner)  # 訓練與內層的棋局索引
     if len(train_idx) == 0:  # 沒有訓練資料
         raise ValueError("no training games")  # 無法訓練
     model = make_encoder(cfg).to(device)  # 建立編碼器
     # 以訓練棋局的步驟計算步驟輸入的標準化參數（旗標欄為常數時標準差維持 1）
-    steps = np.concatenate([seq["X"][seq["offsets"][g]:seq["offsets"][g + 1]] for g in train_idx]) if len(train_idx) else seq["X"]  # 收集訓練棋局的所有步驟
+    steps = (np.concatenate([seq["X"][seq["offsets"][g]:seq["offsets"][g + 1]] for g in train_idx])  # 收集訓練棋局的所有步驟
+        if len(train_idx) else seq["X"])  # 沒有訓練棋局時用全部步驟
     mean, std = steps.mean(axis=0), steps.std(axis=0)  # 每欄的平均與標準差
     std[std < 1e-6] = 1.0  # 常數欄不縮放
     model.x_mean.copy_(torch.from_numpy(mean.astype(np.float32)))  # 平均存入模型
@@ -337,7 +344,8 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
             best, since = {"ce": ce, "dsq": dsq, "step": step, "epoch": epoch, "state": snapshot()}, 0  # 更新最佳狀態並重設計數
         else:  # 沒有進步
             since += 1  # 累計未進步次數
-        log(f"  epoch {epoch:.2f} inner CE {ce:.4f} mean|Δ|² {dsq:.3f} (best {best['ce']:.4f} @ {best['epoch']:.2f})", flush=True)  # 輸出評估進度
+        log(f"  epoch {epoch:.2f} inner CE {ce:.4f} mean|Δ|² {dsq:.3f} (best {best['ce']:.4f} @ {best['epoch']:.2f})",  # 輸出評估進度
+            flush=True)  # 立即輸出並結束呼叫
         return since >= cfg.patience  # 達到耐心上限就停止
 
     evaluate()  # 第 0 步先評估一次
@@ -348,7 +356,8 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
             X, mask, base, y = _to_device(seq, b, device)  # 搬到裝置
             w = torch.from_numpy(w_all[b]).to(device, torch.float64)  # 這批棋局的權重
             logits = model(X, mask, base)  # 取得 base + Δ
-            loss = (F.cross_entropy(logits, y, reduction="none") * w).sum() / w.sum() + cfg.gamma * (logits - base).pow(2).sum(dim=-1).mean()  # 加權交叉熵 + gamma ‖Δ‖²
+            loss = (F.cross_entropy(logits, y, reduction="none")  # 加權交叉熵 + gamma ‖Δ‖²
+                * w).sum() / w.sum() + cfg.gamma * (logits - base).pow(2).sum(dim=-1).mean()  # 除以權重和，再加 gamma 乘 logits 與 base 差的平方
             if not torch.isfinite(loss):  # 損失出現非有限值
                 raise FloatingPointError(f"non-finite loss at step {step}")  # 立即中止
             opt.zero_grad(set_to_none=True)  # 清除梯度
@@ -370,8 +379,10 @@ def fit_seq_encoder(seq, cfg, log=print):  # 訓練一個序列編碼器
             "n_inner_players": int(len(np.unique(seq["player_id"][inner_idx]))) if len(inner_idx) else 0,  # 內層玩家數
             "inner_ce_init": history[0][1] if history else None, "inner_ce_best": best["ce"] if best else None,  # 初始與最佳的內層 CE
             "inner_dsq_best": best["dsq"] if best else None, "best_epoch": best["epoch"] if best else float(cfg.epochs),  # 最佳時的 ‖Δ‖² 與 epoch
-            "stopped_early": bool(stopped), "history": [(float(e), float(c), float(d)) for e, c, d in history], "losses": losses,  # 是否提早停止、評估紀錄與損失
-            "steps_run": int(step), "n_params": int(sum(p.numel() for p in model.parameters())), "wall_seconds": time.time() - start_time,  # 步數、參數量與耗時
+            "stopped_early": bool(stopped),  # 是否提早停止、評估紀錄與損失
+            "history": [(float(e), float(c), float(d)) for e, c, d in history], "losses": losses,  # 評估紀錄轉成浮點數組，以及損失
+            "steps_run": int(step), "n_params": int(sum(p.numel() for p in model.parameters())),  # 步數、參數量與耗時
+            "wall_seconds": time.time() - start_time,  # 經過秒數
             "step_names_mean": mean.tolist(), "step_names_std": std.tolist()}  # 步驟輸入的標準化參數
     return model, meta  # 回傳模型與紀錄
 
@@ -394,7 +405,8 @@ def state_sha256(model):  # 計算權重的雜湊
 
 
 def save_encoder(model, cfg, meta, path):  # 編碼器存檔
-    torch.save({"state": {k: v.detach().cpu() for k, v in model.state_dict().items()}, "cfg": asdict(cfg), "meta": meta, "d_in": int(model.x_mean.numel())}, path)  # 存下權重、設定、紀錄與輸入維度
+    torch.save({"state": {k: v.detach().cpu() for k, v in model.state_dict().items()},  # 存下權重、設定、紀錄與輸入維度
+            "cfg": asdict(cfg), "meta": meta, "d_in": int(model.x_mean.numel())}, path)  # 設定、紀錄與輸入維度，寫到 path
 
 
 def load_encoder(path, device="cpu"):  # 載入編碼器

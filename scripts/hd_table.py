@@ -21,7 +21,8 @@ def main(argv=None):  # 命令列進入點
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
     ap.add_argument("--train-dir", default=str(TRAIN_DIR))  # 訓練集 CSV 所在資料夾
     ap.add_argument("--out", required=True, help="the HD table (CSV)")  # HD 表的輸出路徑
-    ap.add_argument("--keys-out", default=None, help="also write the game keys with HD >= --min-hd (a CSV with game_key, color, hd) for --game-keys")  # 另寫重新評分用的局清單
+    ap.add_argument("--keys-out", default=None,  # 另寫重新評分用的局清單
+        help="also write the game keys with HD >= --min-hd (a CSV with game_key, color, hd) for --game-keys")  # 說明：HD 達 --min-hd 的局鍵 CSV，供 --game-keys 用
     ap.add_argument("--min-hd", type=int, default=2)  # 列入局清單的最小 HD 值
     args = ap.parse_args(argv)  # 解析參數
     t0 = time.time()  # 開始計時
@@ -31,7 +32,8 @@ def main(argv=None):  # 命令列進入點
         print(e, file=sys.stderr)  # 印出錯誤訊息
         return 2  # 結束碼 2 表示缺少輸入
     s = hd_summary(handicap_table)  # 各 HD 值的局數，以及 HD>=1、HD>=2 的比例
-    print(f"{s['games']} games; HD {s['hd']}; share HD>=1 {s['share_hd1']:.4f}, HD>=2 {s['share_hd2']:.4f} ({time.time() - t0:.0f} s)")  # 印出覆蓋率摘要
+    print(f"{s['games']} games; HD {s['hd']}; share HD>=1 {s['share_hd1']:.4f}, HD>=2 {s['share_hd2']:.4f} "  # 印出覆蓋率摘要
+        f"({time.time() - t0:.0f} s)")  # 訊息結尾：經過秒數
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
     handicap_table.to_csv(args.out, index=False)  # 寫出 HD 表
     print(f"wrote {args.out}")  # 回報輸出位置

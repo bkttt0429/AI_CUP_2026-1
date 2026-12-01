@@ -36,9 +36,12 @@ def main():  # 由 ct118d 建出 ct118e
         assert best == new, (q, best, new)  # 新答案必須是更新後期望分數最高者
         out[q] = new  # 這題改成新答案
         tot += es[LEV.index(new)] - es[LEV.index(old)]  # 累計新答案相對原答案的期望增益
-        print(f"  {q}: ct116 {a116[q]:>2} | ct118d {old:>2} -> {new:>2}; weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(weights[q].items(), key=lambda t: -t[1])[:3]) + f"; expected score {es[LEV.index(old)]:.3f} -> {es[LEV.index(new)]:.3f}")  # 印出各檔答案、前三個真值權重與期望分數
+        print(f"  {q}: ct116 {a116[q]:>2} | ct118d {old:>2} -> {new:>2}; weights "  # 印出各檔答案、前三個真值權重與期望分數
+            + " ".join(f"{k} {v:.2f}" for k, v in sorted(weights[q].items(), key=lambda t: -t[1])[:3])  # 權重最高的三個真值
+            + f"; expected score {es[LEV.index(old)]:.3f} -> {es[LEV.index(new)]:.3f}")  # 新舊答案的期望分數
     assert all(out[q] == a116[q] for q in a116 if not q.startswith("pub")), "a Private row changed"  # Private 列必須與 ct116 完全相同
-    print(f"expected gain against ct118d under the update: {tot:+.2f} points ({tot / 400:+.4f}); Public answers that differ from ct116: {sum(out[q] != a116[q] for q in a116)}, from ct118d: {sum(out[q] != a118[q] for q in a116)}; Private rows identical to ct116")  # 回報期望增益與相對 ct116、ct118d 的差異題數
+    print(f"expected gain against ct118d under the update: {tot:+.2f} points ({tot / 400:+.4f}); Public answers that "  # 回報期望增益與相對 ct116、ct118d 的差異題數
+        f"differ from ct116: {sum(out[q] != a116[q] for q in a116)}, from ct118d: {sum(out[q] != a118[q] for q in a116)}; Private rows identical to ct116")  # 與 ct116、ct118d 不同的題數；Private 列不變
     path = ROOT / "submission_rank_ct118e.csv"  # 輸出檔 ct118e 的路徑
     assert not path.exists(), f"{path.name} exists already - nothing overwritten"  # 輸出檔不可已存在（絕不覆寫）
     with open(path, "w", newline="") as fh:  # 寫出提交檔

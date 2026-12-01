@@ -59,7 +59,8 @@ class SoftmaxModel:  # 多項邏輯迴歸
 
     def fit(self, X, y, w=None):  # 擬合
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
-        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
+        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y))  # 未給權重時預設類別平衡
+            if w is None else np.asarray(w, float))  # 未給權重且不平衡時全為 1，否則用傳入的權重
         self.mean, self.std = _standardise(X)  # 記下標準化統計量
         Xt = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
         yt, wt = torch.tensor(y), torch.tensor(w, dtype=torch.float64)  # 標籤與權重張量
@@ -99,7 +100,8 @@ class MLPModel:  # 單隱藏層 MLP
     metric_kernel=True (architecture v2 section 4F) trains on metric_loss.kernel_targets, the official score's kernel normalised
     per class, in place of the one-hot or label-smoothed targets; finetune_expected_score is that section's second stage."""
 
-    def __init__(self, hidden=64, l2=1e-4, epochs=300, lr=1e-2, seed=0, balanced=True, label_smoothing=0.0, l1=0.0, metric_kernel=False):  # 設定超參數
+    def __init__(self, hidden=64, l2=1e-4, epochs=300, lr=1e-2, seed=0,  # 設定超參數
+            balanced=True, label_smoothing=0.0, l1=0.0, metric_kernel=False):  # 類別平衡、標籤平滑、L1 與度量核
         self.hidden, self.l2, self.epochs, self.lr, self.seed, self.balanced = hidden, l2, epochs, lr, seed, balanced  # 基本超參數
         self.label_smoothing, self.l1, self.metric_kernel = float(label_smoothing), float(l1), bool(metric_kernel)  # 目標與正則化選項
         self.best_epoch = None  # 提早停止時保留參數的 epoch
@@ -115,7 +117,8 @@ class MLPModel:  # 單隱藏層 MLP
 
     def fit(self, X, y, w=None, val=None, eval_every=10, patience=5):  # 訓練
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
-        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
+        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y))  # 未給權重時預設類別平衡
+            if w is None else np.asarray(w, float))  # 未給權重且不平衡時全為 1，否則用傳入的權重
         self.mean, self.std = _standardise(X)  # 記下標準化統計量
         scaled_inputs = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
         label_tensor, sample_weights = torch.tensor(y), torch.tensor(w, dtype=torch.float64)  # 標籤與權重張量
@@ -124,7 +127,8 @@ class MLPModel:  # 單隱藏層 MLP
         if self.metric_kernel:  # section 4F 的核目標
             soft = torch.tensor(kernel_targets(y), dtype=torch.float64)  # 官方分數核的軟目標
         else:  # 一般的目標
-            soft = torch.tensor(ordinal_targets(y, self.label_smoothing), dtype=torch.float64) if self.label_smoothing > 0 else None  # 有平滑時用序數軟目標，否則用 one-hot
+            soft = torch.tensor(ordinal_targets(y, self.label_smoothing),  # 有平滑時用序數軟目標，否則用 one-hot
+                dtype=torch.float64) if self.label_smoothing > 0 else None  # 轉成 float64；沒有平滑時為 None
         if val is not None:  # 有驗證資料時準備提早停止
             Xv, yv = np.asarray(val[0], dtype=float), np.asarray(val[1], dtype=int)  # 驗證特徵與標籤
             Xvt, yvt = torch.tensor((Xv - self.mean) / self.std, dtype=torch.float64), torch.tensor(yv)  # 以訓練集統計量標準化
@@ -137,7 +141,8 @@ class MLPModel:  # 單隱藏層 MLP
                 ce = torch.nn.functional.cross_entropy(self.net(scaled_inputs), label_tensor, reduction="none")  # 逐樣本交叉熵
             else:  # 軟目標
                 ce = -(soft * torch.log_softmax(self.net(scaled_inputs), dim=1)).sum(dim=1)  # 對軟目標的交叉熵
-            loss = (ce * sample_weights).sum() / sample_weights.sum() + self.l2 * sum((p ** 2).sum() for n, p in self.net.named_parameters() if "weight" in n)  # 加權平均加權重的 L2
+            loss = (ce * sample_weights).sum() / sample_weights.sum() + self.l2 * sum((p ** 2).sum()  # 加權平均加權重的 L2
+                for n, p in self.net.named_parameters() if "weight" in n)  # 只對名稱含 weight 的參數計算
             if self.l1 > 0:  # 啟用 L1
                 loss = loss + self.l1 * self.net[0].weight.abs().sum()  # 只懲罰輸入層權重
             loss.backward()  # 反向傳播
@@ -148,7 +153,8 @@ class MLPModel:  # 單隱藏層 MLP
                     score = float((cev * wvt).sum() / wvt.sum())  # 類別平衡的驗證交叉熵
                 if score < best - 1e-12:  # 有改善
                     best, bad = score, 0  # 更新最佳值並重設計數
-                    best_state, self.best_epoch = {k: v.detach().clone() for k, v in self.net.state_dict().items()}, epoch + 1  # 複製目前參數並記錄 epoch
+                    best_state, self.best_epoch = ({k: v.detach().clone() for k, v in self.net.state_dict().items()},  # 複製目前參數並記錄 epoch
+                        epoch + 1)  # 目前的 epoch（從 1 起算）
                 else:  # 沒有改善
                     bad += 1  # 累計未改善次數
                     if bad >= patience:  # 連續 patience 次沒改善
@@ -166,7 +172,8 @@ class MLPModel:  # 單隱藏層 MLP
         evaluations without improvement; ft_epoch records the epochs of the kept parameters (0: the start). Without val it
         runs exactly `epochs` epochs."""
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
-        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
+        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y))  # 未給權重時預設類別平衡
+            if w is None else np.asarray(w, float))  # 未給權重且不平衡時全為 1，否則用傳入的權重
         scaled_inputs = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 沿用 fit 的標準化統計量
         label_tensor, sample_weights = torch.tensor(y), torch.tensor(w, dtype=torch.float64)  # 標籤與權重張量
         opt = torch.optim.Adam(self.net.parameters(), lr=lr)  # 第二階段另建 Adam，學習率用參數 lr（預設 1e-3）
@@ -185,14 +192,16 @@ class MLPModel:  # 單隱藏層 MLP
         for epoch in range(epochs):  # 最多 epochs 個 epoch
             opt.zero_grad()  # 清除梯度
             es = expected_score_loss_torch(self.net(scaled_inputs), label_tensor)  # 逐樣本負期望分
-            loss = (es * sample_weights).sum() / sample_weights.sum() + self.l2 * sum((p ** 2).sum() for n, p in self.net.named_parameters() if "weight" in n)  # 加權平均加同樣的 L2
+            loss = (es * sample_weights).sum() / sample_weights.sum() + self.l2 * sum((p ** 2).sum()  # 加權平均加同樣的 L2
+                for n, p in self.net.named_parameters() if "weight" in n)  # 只對名稱含 weight 的參數計算
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數
             if val is not None and (epoch + 1) % eval_every == 0:  # 每 eval_every 個 epoch 評估一次
                 cur = val_loss()  # 目前的驗證損失
                 if cur < best - 1e-12:  # 有改善
                     best, bad = cur, 0  # 更新最佳值並重設計數
-                    best_state, self.ft_epoch = {k: v.detach().clone() for k, v in self.net.state_dict().items()}, epoch + 1  # 複製目前參數並記錄 epoch
+                    best_state, self.ft_epoch = ({k: v.detach().clone() for k, v in self.net.state_dict().items()},  # 複製目前參數並記錄 epoch
+                        epoch + 1)  # 目前的 epoch（從 1 起算）
                 else:  # 沒有改善
                     bad += 1  # 累計未改善次數
                     if bad >= patience:  # 連續 patience 次沒改善
@@ -208,8 +217,10 @@ class MLPModel:  # 單隱藏層 MLP
         return _softmax(z)  # 轉成機率
 
     def state_dict(self):  # 可寫入 JSON 的狀態
-        return {"type": "mlp", "hidden": self.hidden, "l2": self.l2, "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 模型類型與超參數
-                "label_smoothing": self.label_smoothing, "l1": self.l1, "best_epoch": self.best_epoch, "mean": self.mean.tolist(), "std": self.std.tolist(),  # 訓練選項與標準化統計量
+        return {"type": "mlp", "hidden": self.hidden, "l2": self.l2,  # 模型類型與超參數
+            "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 訓練 epoch 數、學習率與種子
+                "label_smoothing": self.label_smoothing, "l1": self.l1,  # 訓練選項與標準化統計量
+                "best_epoch": self.best_epoch, "mean": self.mean.tolist(), "std": self.std.tolist(),  # 最佳 epoch 與標準化的平均、標準差
                 "params": {k: v.tolist() for k, v in self.net.state_dict().items()}}  # 網路參數
 
 
@@ -239,7 +250,8 @@ def from_state(state):  # 由 state_dict 還原模型
         model.mean, model.std, model.W, model.b = (np.array(state[k], dtype=float) for k in ("mean", "std", "W", "b"))  # 還原標準化統計量與參數
         return model  # 還原好的模型
     if state["type"] == "mlp":  # MLP 模型
-        model = MLPModel(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"], lr=state["lr"], seed=state["seed"], label_smoothing=state.get("label_smoothing", 0.0),  # 還原超參數（舊檔沒有平滑欄時取 0）
+        model = MLPModel(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"],  # 還原超參數（舊檔沒有平滑欄時取 0）
+            lr=state["lr"], seed=state["seed"], label_smoothing=state.get("label_smoothing", 0.0),  # 學習率、種子與標籤平滑（舊檔取 0）
                      l1=state.get("l1", 0.0))  # 舊檔沒有 l1 時取 0
         model.best_epoch = state.get("best_epoch")  # 保留參數（最佳評估）時的 epoch；舊檔沒有時為 None
         model.mean, model.std = np.array(state["mean"], dtype=float), np.array(state["std"], dtype=float)  # 標準化統計量

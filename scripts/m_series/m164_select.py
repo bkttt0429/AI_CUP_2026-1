@@ -28,14 +28,20 @@ def main():  # 依登錄的規則選出一個識別器
             print(f"{tag}: no evaluation file, skipped", file=sys.stderr)  # 在標準錯誤提示這個識別器沒有評估報告
             continue  # 略過這個識別器
         d = json.loads(f.read_text())  # 讀入這個識別器的評估報告
-        rows.append((tag, d["test opponent side"]["largest_excess"], d["validation opponent side"]["largest_excess"], d["heldout"]["fused with the prior"]["top1_rows"], d["beta"], d["sources"]))  # 取出測試端與驗證端的最大超額、留出局 top-1、beta 與來源
+        rows.append((tag, d["test opponent side"]["largest_excess"], d["validation opponent side"]["largest_excess"],  # 取出測試端與驗證端的最大超額、留出局 top-1、beta 與來源
+                d["heldout"]["fused with the prior"]["top1_rows"], d["beta"], d["sources"]))  # 留出局列數加權 top-1、beta 與來源
     if not rows:  # 沒有可選的識別器
         sys.exit("no identifier to choose from")  # 中止
     best = max(r[1] for r in rows)  # 各識別器中最高的測試端最大超額
     chosen = next(r for r in rows if r[1] >= best - args.tol)  # 容許差內依給定順序取第一個，即最簡單的
     for tag, te, va, h, beta, src in rows:  # 每個識別器印一列
-        print(f"{tag:6s} test-side largest excess {te:.4f} | validation side {va:.4f} | held-out top-1 by rows (with the prior) {h:.3f} | beta {beta:.2f} | block + {'+'.join(src)}" + ("   <- chosen" if tag == chosen[0] else ""), file=sys.stderr)  # 表格印到標準錯誤並標出選中者
-    (RV / "m164_selected.json").write_text(json.dumps({"chosen": chosen[0], "tol": args.tol, "rows": [{"tag": r[0], "test": r[1], "validation": r[2], "heldout_rows": r[3], "beta": r[4], "sources": r[5]} for r in rows]}, indent=1))  # 寫出選擇紀錄
+        print(f"{tag:6s} test-side largest excess {te:.4f} | validation side {va:.4f} | held-out top-1 by rows (with "  # 表格印到標準錯誤並標出選中者
+            f"the prior) {h:.3f} | beta {beta:.2f} | block + {'+'.join(src)}"  # 留出局 top-1、beta 與來源組成
+            + ("   <- chosen" if tag == chosen[0] else ""), file=sys.stderr)  # 選中者加上標記，輸出到標準錯誤
+    (RV / "m164_selected.json").write_text(json.dumps(  # 寫出選擇紀錄
+            {"chosen": chosen[0], "tol": args.tol,  # 選中的標籤與容許差
+                "rows": [{"tag": r[0], "test": r[1], "validation": r[2], "heldout_rows": r[3],  # 每個候選的標籤、兩側超額與留出局 top-1
+                        "beta": r[4], "sources": r[5]} for r in rows]}, indent=1))  # beta 與來源，走遍各候選；JSON 縮排 1 格
     print(chosen[0])  # 標準輸出只印選中的名稱，供 shell 接收
 
 

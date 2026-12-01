@@ -34,7 +34,8 @@ from aicup.humansl import load_humansl  # noqa: E402  載入 Human SL 網路
 from aicup.l1b import load_heads, neutral_rows, trunk_features  # noqa: E402  匯入 L1b 等級頭、中性 metadata 與主幹輸出
 from aicup.ladder import FOLDS_CSV  # noqa: E402  預設的玩家分折表
 from aicup.pilot import start_state  # noqa: E402  建立開局局面（含讓子石）
-from aicup.scoring import fold_players, load_games, make_features, part_paths, player_games, read_game_keys, restrict_players, resume_plan  # noqa: E402  與評分相同的選局與分段續跑
+from aicup.scoring import (fold_players, load_games, make_features,  # noqa: E402  與評分相同的選局與分段續跑
+    part_paths, player_games, read_game_keys, restrict_players, resume_plan)  # 其餘匯入：分段路徑、玩家棋局、棋局鍵清單、限定棋局與續跑規劃
 from aicup.sgf import setup_and_moves  # noqa: E402  讓子修正後的重播方式
 
 CKPT = ROOT / "models" / "katago" / "b18c384nbt-humanv0.ckpt"  # 原始 humanv0 檢查點
@@ -55,7 +56,8 @@ def trunk_info(heads_path):  # 決定 trunk.json 的內容
     meta = json.loads(hp.with_suffix(".json").read_text())  # 讀入它的側檔
     if not meta.get("trunk_file"):  # 側檔沒有微調主幹
         raise SystemExit(f"{hp}: not a stage-2 run (no fine-tuned trunk in its sidecar)")  # 不是 stage-2 的訓練，拒絕
-    return {"trunk": "fine-tuned", "heads": hp.name, "trunk_file": meta["trunk_file"], "trunk_sha256": meta["trunk_sha256"]}  # 微調主幹：等級頭檔名、主幹檔與 sha256
+    return {"trunk": "fine-tuned", "heads": hp.name,  # 微調主幹：等級頭檔名、主幹檔與 sha256
+        "trunk_file": meta["trunk_file"], "trunk_sha256": meta["trunk_sha256"]}  # 主幹檔名與其 sha256
 
 
 def check_trunk_meta(fold_dir, info):  # 確保一個資料夾只放同一個主幹的向量
@@ -96,13 +98,15 @@ def replay(task):  # 在 worker 中重播一局
         mover.append(0 if c == "B" else 1)  # 0 為黑、1 為白
         target.append(c == color)  # 是否為本人的手
         game_state.play(pla, loc)  # 走這一手，前進到下一個局面
-    return idx, np.stack(bins), np.stack(globs), np.asarray(pos, np.int16), np.asarray(mover, np.int8), np.asarray(target, bool)  # 回傳整局堆疊好的陣列
+    return idx, np.stack(bins), np.stack(globs), np.asarray(pos,  # 回傳整局堆疊好的陣列
+        np.int16), np.asarray(mover, np.int8), np.asarray(target, bool)  # 手序轉 int16，落子方與本人遮罩
 
 
 def projections(channels, device):  # 建立兩個固定的隨機投影矩陣
     gen = torch.Generator().manual_seed(PROJ_SEED)  # 固定種子，訓練端與測試端得到同一組投影
     scale = channels ** 0.5  # 以 √通道數縮放，保持投影後的尺度
-    return (torch.randn(channels, PROJ_DIM, generator=gen) / scale).to(device), (torch.randn(channels, PROJ_DIM, generator=gen) / scale).to(device)  # 池化向量與落點向量各用一個
+    return ((torch.randn(channels, PROJ_DIM, generator=gen) / scale).to(device),  # 池化向量與落點向量各用一個
+        (torch.randn(channels, PROJ_DIM, generator=gen) / scale).to(device))  # 第二個投影矩陣，給落點向量
 
 
 def vectors(model, bins, globs, pos, mover, proj_g, proj_l, rows, batch):  # 計算一疊局面的兩種投影向量
@@ -113,7 +117,8 @@ def vectors(model, bins, globs, pos, mover, proj_g, proj_l, rows, batch):  # 計
     with torch.no_grad():  # 只做推論
         for batch_start in range(0, n, batch):  # 分批送進網路
             batch_end = min(n, batch_start + batch)  # 這一批的結尾
-            b, g = torch.as_tensor(bins[batch_start:batch_end], device=device), torch.as_tensor(globs[batch_start:batch_end], device=device)  # 盤面與全域特徵
+            b, g = torch.as_tensor(bins[batch_start:batch_end],  # 盤面與全域特徵
+                device=device), torch.as_tensor(globs[batch_start:batch_end], device=device)  # 放到裝置上，以及同一批的全域特徵
             c = torch.as_tensor(mover[batch_start:batch_end], device=device).long()  # 下子方，用來選 metadata 列
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):  # GPU 上以 bf16 加速
                 trunk, _, _, _ = trunk_features(model, b, g, c, rows)  # 主幹最後一層的特徵圖
@@ -144,7 +149,8 @@ def write_part(fold_dir, shard, part_index, done, meta, model, proj_g, proj_l, r
     if QUANT is not None:  # section 4M M135：以 mu 為中心、sd / 20 為單位存成 int8（讀取端 trunk_seq_check.part_gl 會還原 g、l）
         mu, sd = QUANT  # 量化用的平均與標準差
         q8 = lambda x, m, s: np.clip(np.rint((x.astype(np.float32) - m) / s * 20.0), -127, 127).astype(np.int8)  # noqa: E731  量化函式：四捨五入並截在 ±127
-        np.savez(tmp, gq=q8(pooled_vecs, mu[:PROJ_DIM], sd[:PROJ_DIM]), lq=q8(point_vecs, mu[PROJ_DIM:], sd[PROJ_DIM:]), pos=pos, mover=mover, target=target, game_row=game_row, t=t)  # 前 64 維統計量給 pooled_vecs、後 64 維給 point_vecs
+        np.savez(tmp, gq=q8(pooled_vecs, mu[:PROJ_DIM], sd[:PROJ_DIM]), lq=q8(point_vecs, mu[PROJ_DIM:], sd[PROJ_DIM:]),  # 前 64 維統計量給 pooled_vecs、後 64 維給 point_vecs
+            pos=pos, mover=mover, target=target, game_row=game_row, t=t)  # 手序、落子方、本人遮罩與所屬局列
     else:  # 不量化
         np.savez(tmp, g=pooled_vecs, l=point_vecs, pos=pos, mover=mover, target=target, game_row=game_row, t=t)  # 直接存 fp16 向量
     os.replace(tmp, npz_path)  # npz 先改成正式檔名
@@ -164,11 +170,16 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--part-size", type=int, default=100)  # 每個分段檔的局數
     parser.add_argument("--batch", type=int, default=256)  # 送進網路的批次大小
     parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 玩家分折表
-    parser.add_argument("--trunk", default=None, help="section 4M M3: a stage-2 heads .pt whose fine-tuned trunk replaces the pristine one")  # 改用微調主幹（section 4M M3）
-    parser.add_argument("--max-games", type=int, default=20, help="scoring.fold_players' cap per player (section 4M M8: 40 with --game-keys)")  # 每位玩家最多幾局
-    parser.add_argument("--game-keys", default=None, help="only these games of each fold's selection (a CSV with a game_key column)")  # 只處理清單上的局
-    parser.add_argument("--allow-fold0", action="store_true", help="section 4M (fold 0 joins the submission's training players, the user's decision)")  # 允許處理 fold 0（fold 0 併入提交模型的訓練玩家時用）
-    parser.add_argument("--quant8", default=None, help="section 4M M135: an npz with mu, sd [128] (results/m90/glstats.npz); g and l are stored as int8 in units of sd / 20, the statistics are copied to <fold dir>/quant8.npz")  # 以 int8 量化儲存（section 4M M135）
+    parser.add_argument("--trunk", default=None,  # 改用微調主幹（section 4M M3）
+        help="section 4M M3: a stage-2 heads .pt whose fine-tuned trunk replaces the pristine one")  # 說明文字：以階段二等級頭的微調主幹取代
+    parser.add_argument("--max-games", type=int, default=20,  # 每位玩家最多幾局
+        help="scoring.fold_players' cap per player (section 4M M8: 40 with --game-keys)")  # 說明文字：上限來源與 M8 的 40 局
+    parser.add_argument("--game-keys", default=None,  # 只處理清單上的局
+        help="only these games of each fold's selection (a CSV with a game_key column)")  # 說明文字：清單檔的格式
+    parser.add_argument("--allow-fold0", action="store_true",  # 允許處理 fold 0（fold 0 併入提交模型的訓練玩家時用）
+        help="section 4M (fold 0 joins the submission's training players, the user's decision)")  # 說明文字：fold 0 併入訓練是使用者的決定
+    parser.add_argument("--quant8", default=None, help="section 4M M135: an npz with mu, sd [128] "  # 以 int8 量化儲存（section 4M M135）
+        "(results/m90/glstats.npz); g and l are stored as int8 in units of sd / 20, the statistics are copied to <fold dir>/quant8.npz")  # 說明後半：統計量檔、int8 單位與複製位置
     args = parser.parse_args(argv)  # 解析參數
     if 0 in args.folds and not args.allow_fold0:  # 預設保護 fold 0
         parser.error("fold 0 is not used here (--allow-fold0 for the submission's training set)")  # 沒有 --allow-fold0 就拒絕
@@ -190,7 +201,8 @@ def main(argv=None):  # 命令列進入點
             _, side, warnings = load_heads(args.trunk, model, "cuda")  # 把微調主幹原地載入 `model`（核對 sha256）
             for w in warnings:  # 逐一印出載入警告
                 print(f"warning: {w}", flush=True)  # 警告內容
-            print(f"trunk: fine-tuned, {Path(args.trunk).name} -> {side['trunk_file']} (sha256 {side['trunk_sha256'][:12]})", flush=True)  # 回報使用的主幹檔與 sha256
+            print(f"trunk: fine-tuned, {Path(args.trunk).name} -> {side['trunk_file']} (sha256 "  # 回報使用的主幹檔與 sha256
+                f"{side['trunk_sha256'][:12]})", flush=True)  # 訊息後半：sha256 前 12 碼，立即輸出
         model.eval()  # 推論模式
         proj_g, proj_l = None, None  # 投影矩陣在第一個分段時依通道數建立
         rows = neutral_rows()  # 中性的 metadata 列（黑、白各一）
@@ -198,7 +210,8 @@ def main(argv=None):  # 命令列進入點
             players = fold_players(all_games, folds_df, fold, max_games=args.max_games, min_games=5)  # 與評分相同的選局
             if only is not None:  # 有指定局清單時
                 players = restrict_players(players, only)  # 只保留清單上的局
-            meta = {k: {"game_key": k, "player_id": r.player_id, "rank": r.rank} for r in players.itertuples() for k in r.game_keys}  # 每局的表格欄位
+            meta = {k: {"game_key": k, "player_id": r.player_id, "rank": r.rank}  # 每局的表格欄位
+                for r in players.itertuples() for k in r.game_keys}  # 走過每位玩家的每一個局鍵
             keys = sorted(meta)[args.shard::args.nshards]  # 本分片負責的局
             fold_dir = Path(args.out) / f"fold{fold}"  # 這一折的輸出資料夾
             fold_dir.mkdir(parents=True, exist_ok=True)  # 建立資料夾
@@ -216,12 +229,16 @@ def main(argv=None):  # 命令列進入點
                 done = list(pool.imap(replay, tasks, chunksize=1))  # 以 CPU 程序池重播，保持順序
                 if proj_g is None:  # 第一次才建立投影
                     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 推論、bf16
-                        trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(), torch.as_tensor(done[0][2][:1]).cuda(),  # 用一個局面取得主幹的通道數
+                        trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(),  # 用一個局面取得主幹的通道數
+                            torch.as_tensor(done[0][2][:1]).cuda(),  # 同一個局面的全域特徵
                                                         torch.as_tensor(done[0][4][:1]).cuda().long(), rows)  # 下子方與 metadata 列
                     proj_g, proj_l = projections(trunk.shape[1], trunk.device)  # 依通道數建立固定的投影
-                plies += write_part(fold_dir, args.shard, part_index, done, meta, model, proj_g, proj_l, rows, args.batch)  # 計算並寫出這個分段
-                print(f"fold {fold} part {n_part + 1}/{len(plan)}: {plies} plies, {plies / (time.time() - start_time):.0f} plies/s", flush=True)  # 回報進度與速度
-            print(f"fold {fold} done: {len(keys)} games in this shard, {plies} plies this run, {(time.time() - start_time) / 60:.1f} min", flush=True)  # 回報這一折的局數、手數與耗時
+                plies += write_part(fold_dir, args.shard, part_index,  # 計算並寫出這個分段
+                    done, meta, model, proj_g, proj_l, rows, args.batch)  # 已編碼的局、表格欄位、模型、投影與批次大小
+                print(f"fold {fold} part {n_part + 1}/{len(plan)}: {plies} plies, "  # 回報進度與速度
+                    f"{plies / (time.time() - start_time):.0f} plies/s", flush=True)  # 訊息後半：每秒手數，立即輸出
+            print(f"fold {fold} done: {len(keys)} games in this shard, {plies} plies this run, "  # 回報這一折的局數、手數與耗時
+                f"{(time.time() - start_time) / 60:.1f} min", flush=True)  # 訊息後半：耗時分鐘數，立即輸出
     finally:  # 無論成功或失敗
         pool.close()  # 不再接受任務
         pool.join()  # 等待 worker 結束

@@ -84,6 +84,7 @@ def paired_diff(s_a, s_b, y_true, player_id, n_games, sizes=SIZES, n=5000, seed=
     s_a, s_b, y_true, player_id, n_games = s_a[keep], s_b[keep], y_true[keep], player_id[keep], n_games[keep]  # 套用篩選
     by_a, by_b = _balanced_by_n(s_a, y_true, n_games, sizes), _balanced_by_n(s_b, y_true, n_games, sizes)  # 兩者在各大小的分數
     lo, hi = bootstrap_ci_mean_over_sizes(s_a - s_b, player_id, y_true, n_games, n=n, seed=seed)  # 對逐題差值做玩家 bootstrap
-    return {"diff": balanced_mean_over_n(s_a, y_true, n_games, sizes) - balanced_mean_over_n(s_b, y_true, n_games, sizes),  # 標題分數的差
+    return {"diff": balanced_mean_over_n(s_a, y_true, n_games, sizes)  # 標題分數的差
+        - balanced_mean_over_n(s_b, y_true, n_games, sizes),  # 減去 b 的標題分數
             "ci95": [lo, hi],  # 95% 信賴區間
             "by_n": {m: by_a[m] - by_b[m] for m in by_a}}  # 各題目大小的差

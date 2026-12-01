@@ -25,6 +25,9 @@ if len(allch) != n:  # 探測檔也改了 Private 題
     print(f"note: the file also changes {len(allch) - n} Private answers (not readable from the Public score)")  # 提示這些改動無法從 Public 分數讀出
 # 真實分數落在 [s, s + 1e-7)：兩個真實值的差與 400 * (probe_score - ref_score) 相差在 (-4e-5, +4e-5) 之內
 d = 400.0 * (probe_score - s0)  # 分數差換成 400 題的點數
-sol = [(de, dw) for de in range(-n, n + 1) for dw in range(-n, n + 1) if abs((1 - E1) * de + E1 * dw - d) < 4.2e-5 and abs(dw - de) <= n]  # 列舉與分數差相容的 (dE, dW) 整數對
-print(f"{probe}: {n} Public answers changed ({', '.join(f'{q} {a[q]}->{b[q]}' for q in ch[:12])}{' ...' if n > 12 else ''}); score {probe_score:.7f} against {s0:.7f} = {d:+.4f} points")  # 印出改動的題目與分數差
-print("compatible (exact change dE, within-one change dW): " + (", ".join(f"({de:+d}, {dw:+d})" for de, dw in sol) if sol else "NONE - check the digits"))  # 印出所有相容的解，沒有解時提示檢查位數
+sol = [(de, dw) for de in range(-n, n + 1) for dw in range(-n, n + 1)  # 列舉與分數差相容的 (dE, dW) 整數對
+    if abs((1 - E1) * de + E1 * dw - d) < 4.2e-5 and abs(dw - de) <= n]  # 條件：分數差吻合且兩者相差不超過 n
+print(f"{probe}: {n} Public answers changed "  # 印出改動的題目與分數差
+    f"({', '.join(f'{q} {a[q]}->{b[q]}' for q in ch[:12])}{' ...' if n > 12 else ''}); score {probe_score:.7f} against {s0:.7f} = {d:+.4f} points")  # 最多列 12 題的改動，再接探測分數與基準的差
+print("compatible (exact change dE, within-one change dW): "  # 印出所有相容的解，沒有解時提示檢查位數
+    + (", ".join(f"({de:+d}, {dw:+d})" for de, dw in sol) if sol else "NONE - check the digits"))  # 有解時逐一列出，否則提示檢查位數

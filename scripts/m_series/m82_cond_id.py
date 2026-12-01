@@ -93,16 +93,19 @@ def stage_rows():  # rows 階段：建立每局雙方的列與留出局清單
     rows_train["pid"] = rows_train["pid"].astype(str)  # 玩家代號轉成字串陣列
     assert len(np.unique(rows_train["key"])) == len(rows_train["key"]), "a game key appears in two parts"  # 每局只能出現一次
     np.savez(OUT / "rows_train.npz", **rows_train)  # 寫出訓練列
-    log(f"training rows: {len(rows_train['key'])} games, {len(np.unique(rows_train['pid']))} players, {int((rows_train['nO'] < 2).sum())} opponent sides with < 2 plies")  # 記錄局數、玩家數與對手不足 2 手的局數
+    log(f"training rows: {len(rows_train['key'])} games, {len(np.unique(rows_train['pid']))} players, "  # 記錄局數、玩家數與對手不足 2 手的局數
+        f"{int((rows_train['nO'] < 2).sum())} opponent sides with < 2 plies")  # 訊息後半：對手側不足 2 手的局數
     task = np.concatenate([t["task"].to_numpy().astype(int) for t, _, _ in res])  # 各測試局的原始序號
     o = np.argsort(task)  # 依測試局的原始順序排序
     assert np.array_equal(task[o], np.arange(len(task)))  # 確認序號從 0 起連續無缺
-    np.savez(OUT / "rows_test.npz", qid=np.concatenate([t["question_id"].to_numpy() for t, _, _ in res]).astype(str)[o], T=np.concatenate([x[0] for _, x, _ in res])[o], O=np.concatenate([x[1] for _, x, _ in res])[o])  # 寫出測試列
+    np.savez(OUT / "rows_test.npz", qid=np.concatenate([t["question_id"].to_numpy() for t, _, _ in res]).astype(str)[o],  # 寫出測試列
+        T=np.concatenate([x[0] for _, x, _ in res])[o], O=np.concatenate([x[1] for _, x, _ in res])[o])  # 本人列 T 與對手列 O，同樣依 o 重排
     log(f"test rows: {len(task)} games")  # 記錄測試局數
     # 融合權重用的留出本人對局：每位玩家從第 21-40 局（有向量）中取 2 局，絕不使用驗證題的局
     rows = m81.load_rows()  # 讀入全部訓練對局的訓練列
     players = np.array(sorted(rows.player_id.unique()))  # 玩家清單
-    hd = {k: (int(m.group(1)) if (m := re.search(r"HD\[(\d+)\]", s)) else 0) for k, s in zip(rows.game_key, rows.sgf_content)}  # 從 SGF 取出每局的讓子數，沒有 HD 記 0
+    hd = {k: (int(m.group(1)) if (m := re.search(r"HD\[(\d+)\]", s)) else 0)  # 從 SGF 取出每局的讓子數，沒有 HD 記 0
+        for k, s in zip(rows.game_key, rows.sgf_content)}  # 走訪每局的棋局鍵與 SGF 內容
     used = set()  # 驗證題用到的棋局鍵
     for v in (1, 2, 3, 4):  # 四個驗證折
         m = json.load(open(ROOT / f"results/trunk_seq/r_val{v}.json"))["val"]  # 本折的驗證題
@@ -120,7 +123,8 @@ def stage_rows():  # rows 階段：建立每局雙方的列與留出局清單
         if len(cand) >= 8:  # 至少 8 局才留出
             held += rng.choice(cand, 2, replace=False).tolist()  # 每人留出 2 局
     (OUT / "held_keys.json").write_text(json.dumps(held))  # 寫出留出局清單
-    log(f"held-out own games: {len(held)} of {len(held) // 2} players; validation-question games with vectors: {len(used & set(rows_train['key']))} of {len(used)}")  # 記錄留出局數與驗證題中有向量的局數
+    log(f"held-out own games: {len(held)} of {len(held) // 2} players; validation-question games with vectors: "  # 記錄留出局數與驗證題中有向量的局數
+        f"{len(used & set(rows_train['key']))} of {len(used)}")  # 訊息後半：驗證題棋局中有向量的局數
 
 
 def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入（GPU）
@@ -173,15 +177,18 @@ def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入�
             rows = tab_t[b].gather(1, u.argsort(dim=1))  # 玩家的局以隨機順序排列，空位排在最後
             zq = net(std_target_rows[rows[:, 0]])  # 第一局當查詢，算出查詢向量
             sm = ar[None, 1:] < c[:, None]  # 其餘位置中有效局的遮罩
-            zs = net(std_target_rows[rows[:, 1:].clamp(min=0)].reshape(-1, 256)).reshape(episode_size, SUPPORT - 1, -1) * sm[..., None]  # 其他局的向量，空位歸 0
+            zs = net(std_target_rows[rows[:, 1:].clamp(min=0)].reshape(-1, 256)).reshape(episode_size,  # 其他局的向量，空位歸 0
+                SUPPORT - 1, -1) * sm[..., None]  # 重排成 [回合, SUPPORT-1, 維度] 並乘遮罩 sm
             logits = net.log_scale.exp() * zq @ torch.nn.functional.normalize(zs.sum(1), dim=-1).T  # 查詢對各玩家原型的相似度
-            loss = 0.5 * (torch.nn.functional.cross_entropy(logits, tgt) + torch.nn.functional.cross_entropy(logits.T, tgt))  # 雙向交叉熵
+            loss = 0.5 * (torch.nn.functional.cross_entropy(logits, tgt)  # 雙向交叉熵
+                + torch.nn.functional.cross_entropy(logits.T, tgt))  # 加上反方向（轉置 logits）的交叉熵
             opt.zero_grad()  # 清除上一步的梯度
             loss.backward()  # 反向傳播
             opt.step()  # 更新網路參數
             sched.step()  # 推進學習率排程
             if step % 1000 == 0 or step == STEPS - 1:  # 定期記錄
-                log(f"  net {net_fold}: step {step}, loss {float(loss):.4f}, episode top-1 {float((logits.argmax(1) == tgt).float().mean()):.3f} of {episode_size}, scale {float(net.log_scale.exp()):.1f}")  # 損失、回合內 top-1 與縮放
+                log(f"  net {net_fold}: step {step}, loss {float(loss):.4f}, episode top-1 "  # 損失、回合內 top-1 與縮放
+                    f"{float((logits.argmax(1) == tgt).float().mean()):.3f} of {episode_size}, scale {float(net.log_scale.exp()):.1f}")  # 訊息後半：回合內 top-1、回合大小與縮放值
         net.eval()  # 切到評估模式
         with torch.no_grad():  # 推論不需梯度
             enc = lambda A: np.concatenate([net(std(A[i:i + 65536])).cpu().numpy() for i in range(0, len(A), 65536)])  # noqa: E731  分批計算嵌入
@@ -192,7 +199,8 @@ def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入�
                 np.save(OUT / "emb_test_T.npy", enc(rows_test["T"]))  # 另外輸出測試局本人側的嵌入
                 np.save(OUT / "emb_test_O.npy", enc(rows_test["O"]))  # 另外輸出測試局對手側的嵌入
         emb[net_fold] = eT  # 保留本人側嵌入供報告
-        rep[f"net_{net_fold}"] = {"players_trained": int(len(train_players)), "rows": int(use.sum()), "final_loss": float(loss)}  # 記錄訓練規模與最後的損失
+        rep[f"net_{net_fold}"] = {"players_trained": int(len(train_players)),  # 記錄訓練規模與最後的損失
+            "rows": int(use.sum()), "final_loss": float(loss)}  # 使用的列數與最後一步的損失
         log(f"net {net_fold}: {len(train_players)} players, {int(use.sum())} rows; embeddings written")  # 記錄完成
     # 報告：留出的本人對局對所有候選人的原型（不含留出列）：樣本內的玩家（網路 -1），以及每個折 net_fold，
     # 折 net_fold 玩家的同一批查詢在網路 net_fold 下的結果（網路從未看過的玩家）
@@ -205,14 +213,17 @@ def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入�
         Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
         S = emb[net_fold][held_idx[sel]] @ Pm.T  # 選中的留出查詢對各玩家原型的相似度
         r = (S > S[np.arange(sel.sum()), truth[sel]][:, None]).sum(1)  # 真正玩家的名次（0 為第一名）
-        return {"queries": int(sel.sum()), "top1": float((r == 0).mean()), "top5": float((r < 5).mean()), "top20": float((r < 20).mean())}  # 查詢數與 top-1／5／20
+        return {"queries": int(sel.sum()), "top1": float((r == 0).mean()),  # 查詢數與 top-1／5／20
+            "top5": float((r < 5).mean()), "top20": float((r < 20).mean())}  # top-5 與 top-20 的比例
     rep["heldout_all_net"] = ident(-1, np.ones(len(held_idx), bool))  # 全部玩家網路認出留出局的準度
-    log(f"held-out own games, all-players net: top-1 / top-5 / top-20 {rep['heldout_all_net']['top1']:.3f} / {rep['heldout_all_net']['top5']:.3f} / {rep['heldout_all_net']['top20']:.3f} ({len(held_idx)} queries, {len(players)} candidates)")  # 記錄全部玩家網路的 top-1／5／20
+    log(f"held-out own games, all-players net: top-1 / top-5 / top-20 {rep['heldout_all_net']['top1']:.3f} / "  # 記錄全部玩家網路的 top-1／5／20
+        f"{rep['heldout_all_net']['top5']:.3f} / {rep['heldout_all_net']['top20']:.3f} ({len(held_idx)} queries, {len(players)} candidates)")  # 訊息後半：top-5、top-20、查詢數與候選人數
     for net_fold in (1, 2, 3, 4):  # 逐折比較沒看過與看過
         sel = pfold[truth] == net_fold  # 留出查詢中屬於折 net_fold 玩家的
         a, b = ident(net_fold, sel), ident(-1, sel)  # 網路 net_fold（沒看過）與網路 -1（看過）的準度
         rep[f"unseen_fold{net_fold}"] = {"unseen": a, "seen": b}  # 兩者一起存入報告
-        log(f"  fold {net_fold} players' held-out games ({a['queries']}): network that never saw them top-1 {a['top1']:.3f} / top-20 {a['top20']:.3f}; all-players network {b['top1']:.3f} / {b['top20']:.3f}")  # 記錄兩者的準度
+        log(f"  fold {net_fold} players' held-out games ({a['queries']}): network that never saw them top-1 "  # 記錄兩者的準度
+            f"{a['top1']:.3f} / top-20 {a['top20']:.3f}; all-players network {b['top1']:.3f} / {b['top20']:.3f}")  # 訊息後半：沒看過的網路與全部玩家網路的準度
     (OUT / "embed_report.json").write_text(json.dumps(rep, indent=1))  # 寫出嵌入報告
     log("written")  # 回報已寫出
 
@@ -222,7 +233,8 @@ def raw_scores(query_index):  # 第 query_index 個查詢的七成分原始分�
     sc = G["pools"][v[0]].scores([v])  # 在對應視角的候選池算五成分分數
     u, cnt = np.unique(G["qtac"][query_index], return_counts=True)  # 查詢的戰術 token 與出現次數
     tac = cnt.astype(np.float64) @ G["logpT"][u] if len(u) else np.zeros(G["C"])  # 戰術成分（M81）
-    return np.vstack([np.stack([sc[c] for c in COMPS]), tac[None], (G["protos"][G["qnet"][query_index]] @ G["qvec"][query_index]).astype(np.float64)[None]])  # 形狀 [7, C]：五成分、戰術、配對器
+    return np.vstack([np.stack([sc[c] for c in COMPS]), tac[None],  # 形狀 [7, C]：五成分、戰術、配對器
+            (G["protos"][G["qnet"][query_index]] @ G["qvec"][query_index]).astype(np.float64)[None]])  # 配對器：所屬網路的原型與查詢向量的內積
 
 
 def score_chunk(idx):  # 一批查詢在四種融合下的 top-1
@@ -301,9 +313,11 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     bg = counts.sum(0)  # 候選池全體各 token 值的總次數
     p_bg = (bg + 5.0 / V) / (bg.sum() + 5.0)  # 平滑後的背景分布
     precision = m81.eb_precision(counts, p_bg)  # 以背景分布估計的 Dirichlet 精度
-    logpT = np.ascontiguousarray(np.log((counts + precision * p_bg) / (counts.sum(1, keepdims=True) + precision)).T.astype(np.float32))  # 向背景收縮後的對數機率 [V, n_candidates]
+    logpT = np.ascontiguousarray(np.log((counts + precision * p_bg) / (counts.sum(1, keepdims=True) + precision))  # 向背景收縮後的對數機率 [V, n_candidates]
+        .T.astype(np.float32))  # 轉置並轉成 float32
     del counts  # 釋放次數表的記憶體
-    qtac = [train.get(2 * r + 1) for r in qrow] + [train.get(2 * r) for r in qrow] + [train.get(2 * r) for r in held] + [test.get(2 * j + 1) for j in range(n_test)] + [test.get(2 * j) for j in range(n_test)]  # 各查詢的 token，順序同 qviews
+    qtac = [train.get(2 * r + 1) for r in qrow] + [train.get(2 * r) for r in qrow] + [train.get(2 * r)  # 各查詢的 token，順序同 qviews
+        for r in held] + [test.get(2 * j + 1) for j in range(n_test)] + [test.get(2 * j) for j in range(n_test)]  # 走訪留出局；接測試局的對手側與本人側 token
     log(f"tactic pool fitted (Dirichlet precision {precision:.1f})")  # 記錄精度
     # 配對器成分：每個網路一組原型，每個查詢一個向量
     R = np.load(OUT / "rows_train.npz")  # 讀入 rows 階段寫出的訓練列
@@ -313,7 +327,8 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     keep = np.array([k_ not in heldset for k_ in rkey])  # 非留出局的遮罩
     cand = np.array([pidx[p_] for p_ in R["pid"]])  # 每列所屬的候選人
     Rt = np.load(OUT / "rows_test.npz")  # 讀入測試列
-    assert np.array_equal(Rt["qid"], np.array([q for q, _ in test_games])), "test rows are not in the order of the test games"  # 測試列必須與測試局同序
+    assert np.array_equal(Rt["qid"], np.array([q  # 測試列必須與測試局同序
+                for q, _ in test_games])), "test rows are not in the order of the test games"  # 走訪測試局的題號；不符時的錯誤訊息
     protos = np.zeros((len(NETS), n_candidates, 128), np.float32)  # 各網路的候選人原型
     qvec = np.zeros((len(qviews), 128), np.float32)  # 每個查詢的向量
     qnet = np.zeros(len(qviews), np.int8)  # 每個查詢所用的網路
@@ -337,8 +352,10 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
             qvec[2 * n_val + n_held:2 * n_val + n_held + n_test] = np.load(OUT / "emb_test_O.npy")  # 測試對手側查詢的嵌入
             qvec[2 * n_val + n_held + n_test:] = np.load(OUT / "emb_test_T.npy")  # 測試本人側查詢的嵌入
             qnet[2 * n_val:] = j  # 留出局與測試查詢都用全部玩家的網路
-    log(f"matcher: prototypes of {int((np.linalg.norm(protos[-1], axis=1) > 0).sum())} of {n_candidates} candidates; validation query games without vectors: {missing}")  # 記錄原型數與缺向量的查詢
-    G.update(qviews=qviews, pools=pools, excl=excl, C=n_candidates, qtac=qtac, logpT=logpT, protos=protos, qvec=qvec, qnet=qnet)  # 放進全域給子行程使用
+    log(f"matcher: prototypes of {int((np.linalg.norm(protos[-1], axis=1) > 0).sum())} of {n_candidates} candidates; "  # 記錄原型數與缺向量的查詢
+        f"validation query games without vectors: {missing}")  # 訊息後半：缺向量的驗證查詢局
+    G.update(qviews=qviews, pools=pools, excl=excl, C=n_candidates,  # 放進全域給子行程使用
+        qtac=qtac, logpT=logpT, protos=protos, qvec=qvec, qnet=qnet)  # 戰術 token、對數機率、原型、查詢向量與所屬網路
     held_start = 2 * n_val  # 留出查詢排在 2Q 個驗證查詢之後
     hidx = np.arange(held_start, held_start + n_held)  # 留出查詢的索引
     truth = row_player[held]  # 留出查詢真正的玩家
@@ -347,19 +364,27 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     full.sort(key=lambda x: x[0])  # 依查詢索引排序
     held_scores = np.stack([x[1] for x in full]).transpose(1, 0, 2)  # 疊成 [7, n_held, n_candidates]：成分、留出查詢、候選人
     std_scores = [ident_pool_mod.standardise(held_scores[j]) for j in range(7)]  # 七個成分各自標準化
-    fusion_weights = {name: ident_pool_mod.fit_weights([std_scores[j] for j in sel], truth) for name, sel in FUS.items()}  # 為四種融合各擬合權重
+    fusion_weights = {name: ident_pool_mod.fit_weights([std_scores[j] for j in sel], truth)  # 為四種融合各擬合權重
+        for name, sel in FUS.items()}  # 走訪 FUS 的每種融合與其成分索引
     rk = lambda F: (F > F[np.arange(len(truth)), truth][:, None]).sum(1)  # noqa: E731  真正玩家的名次（0 = 第一名）
     acc = {}  # 各成分與融合的認人準度
-    for name, F in [(c, std_scores[j]) for j, c in enumerate(NAMES)] + [(f"fused{name}", np.einsum("j,jqc->qc", fusion_weights[name], np.stack([std_scores[j] for j in sel]))) for name, sel in FUS.items()]:  # 七個成分各自與四種融合
+    for name, F in [(c, std_scores[j]) for j, c in enumerate(NAMES)] + [  # 七個成分各自與四種融合
+            (f"fused{name}", np.einsum("j,jqc->qc", fusion_weights[name], np.stack([std_scores[j] for j in sel])))  # 融合分數：以擬合的權重加權所選成分
+            for name, sel in FUS.items()]:  # 走訪 FUS 的每種融合
         r = rk(F)  # 真正玩家在這個成分或融合下的名次
-        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()), "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-1／5／20 與名次中位數
+        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()),  # top-1／5／20 與名次中位數
+            "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-20 比例與名次中位數（從 1 起算）
     for name, sel in FUS.items():  # 逐一融合
         log(f"weights ({name}) " + " ".join(f"{NAMES[j]} {x:.2f}" for j, x in zip(sel, fusion_weights[name])))  # 記錄權重
-    log("held-out own games, top-1 / top-5 / top-20: " + "; ".join(f"{k_} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k_, v in acc.items()))  # 記錄認人準度
+    log("held-out own games, top-1 / top-5 / top-20: "  # 記錄認人準度
+        + "; ".join(f"{k_} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k_, v in acc.items()))  # 各成分與融合的三項準度，以分號串接
     del full, held_scores, std_scores  # 釋放記憶體
     G.update(w=fusion_weights)  # 融合權重給子行程使用
     if shard == 0:  # 只有分片 0 寫報告
-        Path(OUT / "report.json").write_text(json.dumps({"weights": {name: {NAMES[j]: float(x) for j, x in zip(sel, fusion_weights[name])} for name, sel in FUS.items()}, "held_queries": int(n_held), "heldout_accuracy": acc, "dirichlet_precision": precision}, indent=1))  # 寫出權重、準度與精度
+        Path(OUT / "report.json").write_text(json.dumps(  # 寫出權重、準度與精度
+                {"weights": {name: {NAMES[j]: float(x) for j, x in zip(sel, fusion_weights[name])}  # 各融合的權重，以成分名稱為鍵
+                        for name, sel in FUS.items()}, "held_queries": int(n_held),  # 走訪各融合；另記留出查詢數
+                    "heldout_accuracy": acc, "dirichlet_precision": precision}, indent=1))  # 認人準度與 Dirichlet 精度；結束寫檔
         np.savez_compressed(OUT / "meta.npz", players=players, plab=plab, Q=n_val, H=n_held, T=n_test)  # 候選人、標籤與各類查詢數
     rest = np.concatenate([np.arange(held_start), np.arange(held_start + n_held, len(qviews))])  # 留出局以外的查詢（驗證與測試）
     mine = np.array_split(rest, n_shards)[shard]  # 切成 n_shards 份後取本分片

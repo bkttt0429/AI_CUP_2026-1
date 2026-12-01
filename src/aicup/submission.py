@@ -103,7 +103,8 @@ def check_game(sgf, color):  # 檢查一局是否可用
         info["passes"] += x is None  # 累計虛手
         info["target_moves"] += c == color  # 累計目標顏色的手數
         try:  # 重播可能失敗
-            game_state.play(Board.BLACK if c == "B" else Board.WHITE, Board.PASS_LOC if x is None else game_state.board.loc(x, y))  # 在棋盤上下這一手
+            game_state.play(Board.BLACK if c == "B" else Board.WHITE,  # 在棋盤上下這一手
+                Board.PASS_LOC if x is None else game_state.board.loc(x, y))  # 虛手用 PASS_LOC，否則換算成棋盤位置
         except Exception as err:  # IllegalMoveError 或其他重播無法處理的情況
             info["error"] = f"move {move_idx}: {err}"  # 記下錯誤
             return False, info  # 不可用
@@ -154,7 +155,9 @@ def validate_submission(path, expected_ids, expected_total=None, expected_prefix
     first_priv = next((k for k, i in enumerate(ids) if i.startswith("priv_")), None)  # 第一個 Private 題的列號
     last_pub = max((k for k, i in enumerate(ids) if i.startswith("pub_")), default=None)  # 最後一個 Public 題的列號
     if first_priv is not None and last_pub is not None and first_priv < last_pub:  # Private 題出現在 Public 題之前
-        problems.append(f"a priv_ question (row {first_priv}) comes before a pub_ question (row {last_pub}): public must come first")  # 記下問題
+        problems.append(  # 記下問題
+            f"a priv_ question (row {first_priv}) comes before a pub_ question (row {last_pub}): public must come first"  # 訊息：私有題排在公開題之前及兩者的列號
+            )  # 結束 problems.append 呼叫
     if expected_total is not None and len(expected_ids) != expected_total:  # 讀入的題數與官方總數不符
         problems.append(f"{len(expected_ids)} questions read from the inputs, expected {expected_total}")  # 記下問題（輸入檔可能被截斷）
     for prefix, want in (expected_prefix_counts or {}).items():  # 逐一核對各前綴的題數

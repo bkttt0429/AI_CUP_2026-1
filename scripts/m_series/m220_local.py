@@ -67,42 +67,53 @@ def main():  # 主流程：七題的局部精確更新並建出 ct118（--best �
     postw = {}  # 各題更新後的權重，稍後逐題填入
     for question in seven:  # 每一題
         rest = dist([r for r in seven if r != question])  # 其餘六題兩個計數加總的分布
-        weights = np.array([prior[question][0][c] * rest.get((X_OBS - inc[c][0], Y_OBS - inc[c][1]), 0.0) for c in range(10)])  # 這題真值的先驗乘上其餘六題湊足讀數的機率：精確的條件化
+        weights = np.array([prior[question][0][c] * rest.get((X_OBS - inc[c][0], Y_OBS - inc[c][1]), 0.0)  # 這題真值的先驗乘上其餘六題湊足讀數的機率：精確的條件化
+                for c in range(10)])  # 走遍十個可能的真值
         weights = weights / weights.sum()  # 正規化成更新後的權重
         postw[question] = weights  # 存入這一題更新後的權重
         expected_scores = score_matrix @ weights  # 各答案的期望分數
         top = np.argsort(-weights)[:4]  # 更新後權重最高的四個真值
         pt = np.argsort(-prior[question][0])[:3]  # 先驗最高的三個真值
-        print(f"  {question}: prior ({prior[question][1]}) " + " ".join(f"{LEV[c]} {prior[question][0][c]:.2f}" for c in pt) + " | after the reading " + " ".join(f"{LEV[c]} {weights[c]:.2f}" for c in top if weights[c] >= 0.005)  # 印出先驗與更新後的權重
-              + f" | expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A {expected_scores[3]:.3f}, D {expected_scores[0]:.3f}; ct117 answers {a117[question]}")  # 接上各答案的期望分數與 ct117 的答案
+        print(f"  {question}: prior ({prior[question][1]}) "  # 印出先驗與更新後的權重
+            + " ".join(f"{LEV[c]} {prior[question][0][c]:.2f}" for c in pt) + " | after the reading "  # 先驗最高的三個等級，再接讀數後的標題
+            + " ".join(f"{LEV[c]} {weights[c]:.2f}" for c in top if weights[c] >= 0.005)  # 更新後權重至少 0.005 的等級
+              + f" | expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A "  # 接上各答案的期望分數與 ct117 的答案
+              f"{expected_scores[3]:.3f}, D {expected_scores[0]:.3f}; ct117 answers {a117[question]}")  # A、D 的期望分數與 ct117 的答案
     out = dict(a117)  # 從 ct117 的答案出發
     why = {q: "ct117 edit kept" for q in a116 if a117[q] != a116[q]}  # ct117 相對於 ct116 的改動，理由記為保留
     focus_question = "pub_q_0286"  # 要個別決定答案的題：pub_q_0286
     expected_scores = score_matrix @ postw[focus_question]  # 這題在更新後權重下各答案的期望分數
     best = max(("C", "A", "B", "D"), key=lambda l: expected_scores[LEV.index(l)])  # 在 C、A、B、D 中取期望分數最高的答案
     out[focus_question] = best  # 寫入 pub_q_0286 的答案
-    why[focus_question] = f"local update: expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A {expected_scores[3]:.3f} -> {best}"  # 記下理由與各答案的期望分數
+    why[  # 記下理由與各答案的期望分數
+        focus_question] = f"local update: expected score C {expected_scores[1]:.3f}, B {expected_scores[2]:.3f}, A {expected_scores[3]:.3f} -> {best}"  # 該題的理由字串：C、B、A 的期望分數與選定答案
     best_mode = "--best" in sys.argv  # 2026-11-18 01:5x 的修訂：其餘六題各自取局部更新下期望分數最高的答案
     for question in seven:  # 七題之中
         if question != focus_question:  # 其餘六題
             e_ = score_matrix @ postw[question]  # 這題在更新後權重下各答案的期望分數
             lv = max(("C", "B", "A", "D"), key=lambda l: e_[LEV.index(l)]) if best_mode else "B"  # --best 時取期望分數最高者，否則一律改成 B
             out[question] = lv  # 寫入這題的答案
-            why[question] = (f"local update: expected score C {e_[1]:.3f}, B {e_[2]:.3f}, D {e_[0]:.3f} -> {lv}" if best_mode else "probe_C2B (the six together are positive for every truth of pub_q_0286)")  # 寫入理由：局部更新的期望分數，或 probe_C2B 的整體判斷
+            why[question] = (f"local update: expected score C {e_[1]:.3f}, B {e_[2]:.3f}, D {e_[0]:.3f} -> {lv}"  # 寫入理由：局部更新的期望分數，或 probe_C2B 的整體判斷
+                if best_mode else "probe_C2B (the six together are positive for every truth of pub_q_0286)")  # 非 best_mode 時改記 probe_C2B 的整體判斷
     six = [q for q in seven if q != focus_question]  # pub_q_0286 以外的六題
     e6 = sum(float((score_matrix @ postw[q])[2] - (score_matrix @ postw[q])[1]) for q in six)  # 六題由 C 改成 B 的期望增益合計
     worst = min(0.8964 - ((1 - led.E1) * x + led.E1 * y) for x, y in set(inc))  # 不論 pub_q_0286 的真值為何，六題改 B 至少保證的點數
-    print(f"the six other questions -> B: expected {e6 * 1:+.3f} points under the local update; guaranteed minimum over the truths of {focus_question}: {worst:+.3f} points")  # 印出六題改 B 的期望增益與保證下限
+    print(f"the six other questions -> B: expected {e6 * 1:+.3f} points under the local update; guaranteed minimum "  # 印出六題改 B 的期望增益與保證下限
+        f"over the truths of {focus_question}: {worst:+.3f} points")  # 訊息後半：對該題各種真值都成立的下限
     assert all(out[q] == a116[q] for q in a116 if not q.startswith("pub")), "a Private row changed"  # Private 列必須與 ct116 完全相同
     ch = [q for q in a116 if out[q] != a116[q]]  # 答案與 ct116 不同的題
-    print(f"\n== {'ct118d' if best_mode else 'ct118'}: {len(ch)} Public answers differ from ct116; Private rows identical")  # 印出與 ct116 不同的 Public 題數（Private 列相同）
+    print(  # 印出與 ct116 不同的 Public 題數（Private 列相同）
+        f"\n== {'ct118d' if best_mode else 'ct118'}: {len(ch)} Public answers differ from ct116; Private rows identical"  # 檔名依模式而定，附不同的 Public 題數
+        )  # 結束差異題數的 print 呼叫
     for question in sorted(set(ch) | set(why)):  # 所有相關的題
-        print(f"  {question}: ct116 {a116[question]:>2} | ct117 {a117[question]:>2} | ct118 {out[question]:>2}   {why.get(question, '')}")  # 印出三個檔的答案與理由
+        print(f"  {question}: ct116 {a116[question]:>2} | ct117 {a117[question]:>2} | ct118 {out[question]:>2}   "  # 印出三個檔的答案與理由
+            f"{why.get(question, '')}")  # 訊息結尾：這題的理由
     buf = io.StringIO(newline="")  # 記憶體中的文字緩衝區，用來重寫 ct116
     wr = csv.writer(buf, lineterminator="\n")  # 與輸出檔相同寫法的 CSV 寫入器（只用 LF 換行）
     wr.writerow(["question_id", "pred_rank"])  # 寫入表頭
     wr.writerows((q, a116[q]) for q in a116)  # 依原順序寫入 ct116 的答案，供逐位元組比對
-    assert buf.getvalue().encode() == (ROOT / "submission_rank_ct116.csv").read_bytes(), "the writer does not reproduce ct116 byte for byte"  # 寫法必須逐位元組重現 ct116
+    assert buf.getvalue().encode() == (ROOT  # 寫法必須逐位元組重現 ct116
+        / "submission_rank_ct116.csv").read_bytes(), "the writer does not reproduce ct116 byte for byte"  # ct116 檔的位元組；不符時的錯誤訊息
     path = ROOT / ("submission_rank_ct118d.csv" if best_mode else "submission_rank_ct118.csv")  # 輸出檔路徑（--best 時為 ct118d）
     assert not path.exists(), f"{path.name} exists already - nothing overwritten"  # 輸出檔不可已存在，避免覆寫
     with open(path, "w", newline="") as fh:  # 寫出提交檔

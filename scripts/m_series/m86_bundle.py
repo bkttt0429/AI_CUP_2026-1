@@ -55,10 +55,13 @@ def sources(ids):  # 讀入各識別器在驗證端與測試端的輸出
     t82 = dict(np.load(RV / "m82_test.npz"))  # M82（5e）的測試端輸出
     tb_ = {k: t82[k] for k in ("qid", "hd", "target_black")}  # 測試端各識別器共用的欄位
     parts = [dict(np.load(ROOT / f"results/m77/val{v}.npz")) for v in FOLDS]  # M77 整局編碼器各折的驗證輸出
-    e = {k: np.concatenate([p[k] for p in parts]) for k in ("key", "fold", "y", "hd", "target_black", "opp_lab", "opp_m", "imp_lab", "imp_m")}  # 把各折的驗證輸出合併成一份
+    e = {k: np.concatenate([p[k] for p in parts])  # 把各折的驗證輸出合併成一份
+        for k in ("key", "fold", "y", "hd", "target_black", "opp_lab", "opp_m", "imp_lab", "imp_m")}  # 走訪要合併的各個欄位
     te = dict(np.load(ROOT / "results/m77/test.npz"))  # M77 整局編碼器的測試輸出
-    val_out = {"5e": {**base, "opp_lab": d82["f5e_opp_lab"], "opp_m": d82["f5e_opp_m"], "imp_lab": d82["f5e_imp_lab"], "imp_m": d82["f5e_imp_m"]}, "enc": e}  # 驗證端：5e 與編碼器
-    test_out = {"5e": {**tb_, "opp_lab": t82["f5e_opp_lab"], "opp_m": t82["f5e_opp_m"]}, "enc": {k: te[k] for k in ("qid", "hd", "target_black", "opp_lab", "opp_m")}}  # 測試端：5e 與編碼器
+    val_out = {"5e": {**base, "opp_lab": d82["f5e_opp_lab"], "opp_m": d82["f5e_opp_m"],  # 驗證端：5e 與編碼器
+            "imp_lab": d82["f5e_imp_lab"], "imp_m": d82["f5e_imp_m"]}, "enc": e}  # 5e 冒充者的等級與 margin；編碼器用合併後的 e
+    test_out = {"5e": {**tb_, "opp_lab": t82["f5e_opp_lab"], "opp_m": t82["f5e_opp_m"]},  # 測試端：5e 與編碼器
+        "enc": {k: te[k] for k in ("qid", "hd", "target_black", "opp_lab", "opp_m")}}  # 編碼器只取題號、讓子、顏色與對手側欄位
     used = ["5e"]  # used 記錄實際可用的識別器，5e 一定有
     for name in ids:  # 逐一要求的識別器
         if name == "5e":  # 5e 已經讀入
@@ -69,7 +72,8 @@ def sources(ids):  # 讀入各識別器在驗證端與測試端的輸出
             continue  # 略過該識別器
         dp, tp = dict(np.load(fv)), dict(np.load(ft))  # 讀入該識別器的驗證與測試輸出
         assert np.array_equal(dp["key"], base["key"])  # 確認查詢順序與 M82 相同
-        val_out[name] = {**base, "opp_lab": dp["f_opp_lab"], "opp_m": dp["f_opp_m"], "imp_lab": dp["f_imp_lab"], "imp_m": dp["f_imp_m"]}  # 該識別器在驗證端的等級與 margin（基本欄位沿用 M82）
+        val_out[name] = {**base, "opp_lab": dp["f_opp_lab"], "opp_m": dp["f_opp_m"],  # 該識別器在驗證端的等級與 margin（基本欄位沿用 M82）
+            "imp_lab": dp["f_imp_lab"], "imp_m": dp["f_imp_m"]}  # 冒充者的等級與 margin
         test_out[name] = {**tb_, "opp_lab": tp["f_opp_lab"], "opp_m": tp["f_opp_m"]}  # 該識別器在測試端的等級與 margin
         used.append(name)  # 記為可用的識別器
     return val_out, test_out, dict(zip(base["key"], base["pid"])), used  # 驗證、測試、局鍵→玩家、可用的識別器
@@ -84,14 +88,16 @@ def evidence(ident_out, val_fold, class_cond, pi0):  # 驗證折 val_fold 的每
     class_tables = m83.tables(ident_out, tr, cal, band_all, g_all, m83.KAPPA) if class_cond else None  # class_cond 開關時建依等級的證據表
     fold_queries = np.flatnonzero(ident_out["fold"] == val_fold)  # 取折 val_fold 的查詢
     tb = ident_out["target_black"][fold_queries]  # 這些查詢的本人是否執黑
-    band = np.where(tb, np.searchsorted(edges[False], ident_out["opp_m"][fold_queries]), np.searchsorted(edges[True], ident_out["opp_m"][fold_queries]))  # 每個查詢的 margin 帶，帶界依本人顏色選取
+    band = np.where(tb, np.searchsorted(edges[False], ident_out["opp_m"][fold_queries]),  # 每個查詢的 margin 帶，帶界依本人顏色選取
+        np.searchsorted(edges[True], ident_out["opp_m"][fold_queries]))  # 本人執白時改用黑方的帶界
     g = s2.group_of(ident_out["hd"][fold_queries], tb)  # 每個查詢的組別（HD 與本人顏色）
     lab = ident_out["opp_lab"][fold_queries]  # 每個查詢配到的對手等級
     out = np.zeros((len(fold_queries), 10))  # 每個查詢 10 級的對數證據，先設為 0
     for k in (0, 1, 2):  # 三組：HD0、HD1 本人執黑、HD1 本人執白
         s_ = g == k  # 屬於第 k 組的查詢
         a = cal[k]["a"][band[s_]][:, None]  # 各查詢所在帶的混合權重 a
-        ratio = class_tables[k][:, lab[s_]].T if class_cond else cal[k]["ratio"][lab[s_][:, None] - np.arange(10)[None, :] + 9]  # 各等級的比值：class_cond 時查依等級的表，否則查標籤差的表
+        ratio = (class_tables[k][:, lab[s_]].T if class_cond  # 各等級的比值：class_cond 時查依等級的表，否則查標籤差的表
+            else cal[k]["ratio"][lab[s_][:, None] - np.arange(10)[None, :] + 9])  # 否則依標籤差（位移 9）查共用的比值表
         out[s_] = np.log((1 - a) + a * ratio)  # e(c)＝(1 − a)＋a·比值，取對數
     return dict(zip(ident_out["key"][fold_queries], out))  # 局鍵→對數證據
 
@@ -113,7 +119,8 @@ def main():  # 打包檢定與建檔
     COMBOS = list(itertools.product(range(len(IDS)), (0, 1), (0, 1), (0, 1), pi0_options))  # 所有組合（識別器、enc、cc、temp、pi0）
     off = COMBOS[0]  # off＝全關的組合
     rep = {"ids": IDS, "floor": args.floor}  # 報告：識別器清單與證據帶下限
-    label = lambda c: "+".join(x for x in ((f"id={IDS[c[0]]}" if c[0] else ""), "enc" * c[1], "cc" * c[2], "temp" * c[3], "pi0" * c[4]) if x) or "all off"  # noqa: E731  組合的文字標籤
+    label = lambda c: "+".join(x for x in ((f"id={IDS[c[0]]}" if c[0] else ""),  # noqa: E731  組合的文字標籤
+            "enc" * c[1], "cc" * c[2], "temp" * c[3], "pi0" * c[4]) if x) or "all off"  # 各開關的名稱（enc、cc、temp、pi0）；全關時為 all off
     fold_data = {}  # 各折預先算好的每題證據
     for fold in FOLDS:  # 驗證折 1–4
         true_levels, n_games, pid, questions = load_fold(fold)  # 該折的題目
@@ -127,43 +134,61 @@ def main():  # 打包檢定與建檔
                     if k in game_evidence:  # 該局有證據
                         L[i] += game_evidence[k]  # 累加
             return L  # 回傳每題證據
-        fold_data[fold] = {"y": np.asarray(true_levels), "n": np.asarray(n_games), "pid": np.asarray(pid), "main": {(a, c, p_): qsum(evidence(val_out[IDS[a]], fold, c, p_)) for a in range(len(IDS)) for c in (0, 1) for p_ in pi0_options}, "enc": {p_: qsum(evidence(val_out["enc"], fold, 0, p_)) for p_ in pi0_options}}  # 主識別器（各 id／cc／pi0）與編碼器的每題證據
+        fold_data[fold] = {"y": np.asarray(true_levels), "n": np.asarray(n_games), "pid": np.asarray(pid),  # 主識別器（各 id／cc／pi0）與編碼器的每題證據
+            "main": {(a, c, p_): qsum(evidence(val_out[IDS[a]], fold, c, p_)) for a in range(len(IDS)) for c in (0, 1)  # 主識別器：各 id、cc 設定的每題證據
+                for p_ in pi0_options}, "enc": {p_: qsum(evidence(val_out["enc"], fold, 0, p_)) for p_ in pi0_options}}  # 走訪 pi0 選項；編碼器在各 pi0 下的每題證據
         fold_data[fold]["T"] = np.array([TN[int(m)] for m in fold_data[fold]["n"]])[:, None]  # 依題目局數的降溫係數
-    L_of = lambda v, c: (fold_data[v]["main"][(c[0], c[2], c[4])] + c[1] * U_ENC * fold_data[v]["enc"][c[4]]) * (fold_data[v]["T"] if c[3] else 1.0)  # noqa: E731  組合 c 在折 v 的每題證據
+    L_of = lambda v, c: (fold_data[v]["main"][(c[0], c[2], c[4])] + c[1] * U_ENC  # noqa: E731  組合 c 在折 v 的每題證據
+        * fold_data[v]["enc"][c[4]]) * (fold_data[v]["T"] if c[3] else 1.0)  # 編碼器的證據；開啟降溫時再乘溫度 T
     half = (list(FOLDS[:2]), list(FOLDS[2:]))  # 兩半：折 {1, 2} 與 {3, 4}
     picks = None  # 各折選到的組合，第一組種子時才決定
     seed_pass = []  # 各組種子是否通過
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子（第二組沿用第一組的選擇）
         combo_scores = {}  # (組合, 折) -> 每題得分
         for fold in FOLDS:  # 逐折
-            base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 基礎集成的平均機率
+            base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成的平均機率
+                    for arm in s2.STD for s in seeds], axis=0)  # 走訪標準結構與指定種子，沿成員軸平均
             for combo in COMBOS:  # 逐一組合
                 L = L_of(fold, combo)  # 組合 combo 在折 fold 的每題證據
-                combo_scores[(combo, fold)] = SM[((base_proba * np.exp(L - L.max(axis=1, keepdims=True))) @ SM).argmax(1), fold_data[fold]["y"]]  # 融合後期望分數決策的得分
-        fold_scores = {c: np.array([balanced_mean_over_n(combo_scores[(c, v)], fold_data[v]["y"], fold_data[v]["n"], sizes=SIZES) for v in FOLDS]) for c in COMBOS}  # 各組合在各折的類別平衡分數
+                combo_scores[(combo, fold)] = SM[  # 融合後期望分數決策的得分
+                    ((base_proba * np.exp(L - L.max(axis=1, keepdims=True))) @ SM).argmax(1), fold_data[fold]["y"]]  # 機率乘證據後取期望分數最高的等級，對照正解
+        fold_scores = {c: np.array([balanced_mean_over_n(combo_scores[(c, v)], fold_data[v]["y"],  # 各組合在各折的類別平衡分數
+                        fold_data[v]["n"], sizes=SIZES) for v in FOLDS]) for c in COMBOS}  # 該折的局數與分段；走訪各折與各組合
         if picks is None:  # 只在種子 0-2 上選擇
             fi = {v: i for i, v in enumerate(FOLDS)}  # 折編號對應到分數陣列的位置
             best = lambda fl: max(COMBOS, key=lambda c: fold_scores[c][[fi[v] for v in fl]].mean())  # noqa: E731  在指定折上平均分數最高的組合
             picks = {**{v: best(half[1]) for v in half[0]}, **{v: best(half[0]) for v in half[1]}}  # 每折用另一半選出的組合
             final = best(list(FOLDS))  # 另取四折全體的最佳者
-            print(f"scores of the {len(COMBOS)} combinations (mean over the four folds, seeds 0-2; difference to all off; the best 14 and the single switches):")  # 分數表的標題
+            print(f"scores of the {len(COMBOS)} combinations (mean over the four folds, seeds 0-2; difference to all "  # 分數表的標題
+                f"off; the best 14 and the single switches):")  # 標題後半：只列最佳 14 個與單一開關
             singles = [c for c in COMBOS if sum(1 for x in c if x) == 1]  # 只開一個開關的組合
             for combo in sorted(COMBOS, key=lambda c: -fold_scores[c].mean())[:14] + singles:  # 前 14 名與各單一開關
-                print(f"  {label(combo):30s} {fold_scores[combo].mean():.4f}  {fold_scores[combo].mean() - fold_scores[off].mean():+.4f}   folds " + " ".join(f"{x:+.4f}" for x in fold_scores[combo] - fold_scores[off]))  # 平均分數、對全關的差與各折差
-            print(f"picked on folds {half[0]}: {label(best(half[0]))} | picked on folds {half[1]}: {label(best(half[1]))} | on all four: {label(final)}")  # 兩半與全體各自選到的組合
-            rep["table"] = {label(c): {"mean": float(fold_scores[c].mean()), "diff": float(fold_scores[c].mean() - fold_scores[off].mean()), "per_fold_diff": (fold_scores[c] - fold_scores[off]).tolist()} for c in COMBOS}  # 全部組合的分數表
-            rep["picks"] = {"from_first_half": label(best(half[0])), "from_second_half": label(best(half[1])), "all_folds": label(final)}  # 記下選擇
+                print(f"  {label(combo):30s} {fold_scores[combo].mean():.4f}  "  # 平均分數、對全關的差與各折差
+                    f"{fold_scores[combo].mean() - fold_scores[off].mean():+.4f}   folds "  # 對全關的平均差，接各折的標題
+                    + " ".join(f"{x:+.4f}" for x in fold_scores[combo] - fold_scores[off]))  # 各折對全關的差
+            print(f"picked on folds {half[0]}: {label(best(half[0]))} | picked on folds {half[1]}: "  # 兩半與全體各自選到的組合
+                f"{label(best(half[1]))} | on all four: {label(final)}")  # 第二半選到的組合與四折全體的選擇
+            rep["table"] = {label(c): {"mean": float(fold_scores[c].mean()),  # 全部組合的分數表
+                    "diff": float(fold_scores[c].mean() - fold_scores[off].mean()),  # 對全關的平均差
+                    "per_fold_diff": (fold_scores[c] - fold_scores[off]).tolist()} for c in COMBOS}  # 各折對全關的差；走訪全部組合
+            rep["picks"] = {"from_first_half": label(best(half[0])),  # 記下選擇
+                "from_second_half": label(best(half[1])), "all_folds": label(final)}  # 後半折與全部折選到的組合
         true_levels, n_games, pid = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in ("y", "n", "pid"))  # 合併四折的標籤、局數與玩家
         new = np.concatenate([combo_scores[(picks[v], v)] for v in FOLDS])  # 交叉擬合的組合的每題得分
         old = np.concatenate([combo_scores[(off, v)] for v in FOLDS])  # 全關的每題得分
         dd = paired_diff(new, old, true_levels, pid, n_games, sizes=SIZES, n=5000)  # 交叉擬合組合對全關的配對差
         pf = [float(fold_scores[picks[v]][i] - fold_scores[off][i]) for i, v in enumerate(FOLDS)]  # 各折的類別平衡分數差
         good = (dd["ci95"][0] > 0) and (dd["diff"] >= 0.0025) and (sum(e > 0 for e in pf) >= 3)  # 判定：CI 下界 > 0、差 ≥ 0.0025、≥ 3/4 折為正
-        print(f"seeds {seeds}: cross-fitted bundle vs all off {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + "  by n " + " ".join(f"{m}: {x:+.4f}" for m, x in dd["by_n"].items()) + f"  changed {float((new != old).mean()):.3f} -> {'PASS' if good else 'no'}")  # 記錄差、各折、各題目局數的差與改動比例
+        print(f"seeds {seeds}: cross-fitted bundle vs all off {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, "  # 記錄差、各折、各題目局數的差與改動比例
+            f"{dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + "  by n "  # 信賴區間上界、各折的差，接「by n」標題
+            + " ".join(f"{m}: {x:+.4f}" for m, x in dd["by_n"].items())  # 各題目局數的差
+            + f"  changed {float((new != old).mean()):.3f} -> {'PASS' if good else 'no'}")  # 決策改動的比例與是否通過
         fb = np.concatenate([combo_scores[(final, v)] for v in FOLDS])  # 全體選出的組合的每題得分
         df = paired_diff(fb, old, true_levels, pid, n_games, sizes=SIZES, n=5000)  # 對全關的配對差（未交叉擬合，只報告）
-        print(f"seeds {seeds}: (not cross-fitted, report) the all-folds pick {label(final)} vs all off {df['diff']:+.4f} [{df['ci95'][0]:+.4f}, {df['ci95'][1]:+.4f}]")  # 印出只報告的比較
-        rep[f"seeds_{seeds[0]}"] = {"bundle_vs_off": {**dd, "per_fold": pf, "pass": bool(good)}, "final_pick_vs_off_not_crossfitted": df}  # 收集這組種子的結果
+        print(f"seeds {seeds}: (not cross-fitted, report) the all-folds pick {label(final)} vs all off "  # 印出只報告的比較
+            f"{df['diff']:+.4f} [{df['ci95'][0]:+.4f}, {df['ci95'][1]:+.4f}]")  # 訊息後半：差與 95% 信賴區間
+        rep[f"seeds_{seeds[0]}"] = {"bundle_vs_off": {**dd, "per_fold": pf, "pass": bool(good)},  # 收集這組種子的結果
+            "final_pick_vs_off_not_crossfitted": df}  # 全折選擇對全關（未交叉擬合）的比較
         seed_pass.append(good)  # 記下這組種子是否通過
     passed = bool(all(seed_pass) and final != off)  # 兩組都過且選到的不是全關才算通過
     rep["passed_cv"] = passed  # 把 CV 判定存入報告
@@ -175,7 +200,8 @@ def main():  # 打包檢定與建檔
     dec = {}  # 驗證玩家對應基礎決策的表，稍後填入
     for f in FOLDS:  # 逐一驗證折
         true_levels, n_games, pid, questions = load_fold(f)  # 該折的題目
-        base_proba = np.mean([np.load(ES / f"val{f}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in (0, 1, 2)], axis=0)  # 標準成員的基礎機率（種子 0-2 平均）
+        base_proba = np.mean([np.load(ES / f"val{f}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的基礎機率（種子 0-2 平均）
+                for arm in s2.STD for s in (0, 1, 2)], axis=0)  # 走訪標準結構與種子 0-2，沿成員軸平均
         dec.update({p_: d_ for p_, n_, d_ in zip(pid, n_games, np.asarray(decide(base_proba), int)) if n_ == 20})  # 各驗證玩家 20 局題的基礎決策（估計密度比用）
     ct9 = pd.read_csv(ROOT / "submission_rank_ct9.csv", dtype=str).set_index("question_id").pred_rank.map(RANK)  # ct9 的測試決策，轉成等級索引
     nominal = np.diff(np.concatenate([[0.0], s2.QS, [1.0]]))  # 各 margin 帶的名目占比
@@ -195,14 +221,17 @@ def main():  # 打包檢定與建檔
         td = ct9.reindex(src_test["qid"]).to_numpy()  # 測試查詢所屬題目的基礎決策（ct9）
         num = den = 0.0  # 密度比的分子與分母，先歸零
         for b in range(4, 9):  # 高把握的帶（索引 4–8）
-            w1 = lambda lab, bb, d_, s: float((np.abs(lab[s & (bb == b)] - d_[s & (bb == b)]) <= 1).mean()) if (s & (bb == b)).any() else np.nan  # noqa: E731  該帶裡配到的等級與決策相差 ≤ 1 的比例
-            av, ai, at = w1(src_val["opp_lab"], vband, vd, val_group >= 0), w1(src_val["imp_lab"], vb_imp, vd, val_group >= 0), w1(src_test["opp_lab"], test_band, td, test_group >= 0)  # 驗證對手、冒充者、測試對手的一致率
+            w1 = (lambda lab, bb, d_, s: float((np.abs(lab[s & (bb == b)] - d_[s & (bb == b)]) <= 1).mean())  # noqa: E731  該帶裡配到的等級與決策相差 ≤ 1 的比例
+                if (s & (bb == b)).any() else np.nan)  # 該帶沒有查詢時回傳 NaN
+            av, ai, at = w1(src_val["opp_lab"], vband, vd, val_group >= 0), w1(src_val["imp_lab"],  # 驗證對手、冒充者、測試對手的一致率
+                vb_imp, vd, val_group >= 0), w1(src_test["opp_lab"], test_band, td, test_group >= 0)  # 冒充者的帶與遮罩，接著算測試對手側
             w = int(((test_group >= 0) & (test_band == b)).sum())  # 該帶的測試查詢數當權重
             if w and np.isfinite([av, ai, at]).all():  # 三個比例都有值才計入
                 num += w * (at - ai)  # 分子：測試對手高於冒充者的一致率
                 den += w * (av - ai)  # 分母：驗證對手高於冒充者的一致率
         r_agree = float(np.clip(num / den, 0, 1))  # 一致率的密度比估計，限制在 0 到 1
-        sh_v, sh_t = float((vband[val_group >= 0] >= 3).mean() - nominal[3:].sum()), float((test_band[test_group >= 0] >= 3).mean() - nominal[3:].sum())  # 驗證與測試的高帶超額占比
+        sh_v, sh_t = (float((vband[val_group >= 0] >= 3).mean() - nominal[3:].sum()),  # 驗證與測試的高帶超額占比
+            float((test_band[test_group >= 0] >= 3).mean() - nominal[3:].sum()))  # 測試側：帶 >= 3 的占比減名目值
         r = float(min(r_agree, np.clip(sh_t / sh_v, 0, 1)))  # 兩種密度比估計取較低者
         R = m83.tables(src_val, ones, cal_e, vband, val_group, m83.KAPPA) if class_cond else None  # class_cond 時的依等級證據表
         logE = np.zeros((len(test_band), 10))  # 測試查詢的對數證據，先設為 0
@@ -213,7 +242,8 @@ def main():  # 打包檢定與建檔
             ratio = R[k][:, lab].T if class_cond else cal_e[k]["ratio"][lab[:, None] - np.arange(10)[None, :] + 9]  # 各等級的比值：class_cond 時查依等級的表，否則查標籤差的表
             logE[s] = np.log((1 - aw) + aw * ratio)  # 每局的對數證據
         return pd.DataFrame(logE).groupby(src_test["qid"]).sum().reindex(qids).fillna(0.0).to_numpy(), r  # 依題加總成題目層證據，並回傳密度比
-    sub = lambda k: pd.read_csv(ROOT / f"submission_rank_{k}.csv", dtype=str).set_index("question_id").pred_rank.reindex(qids).to_numpy()  # noqa: E731  讀提交檔並對齊到 qids（ct9 機率檔）的題目順序
+    sub = lambda k: pd.read_csv(ROOT / f"submission_rank_{k}.csv",  # noqa: E731  讀提交檔並對齊到 qids（ct9 機率檔）的題目順序
+        dtype=str).set_index("question_id").pred_rank.reindex(qids).to_numpy()  # 以題號為索引，依 qids 的題序取等級
     c9, c28, c44 = sub("ct9"), sub("ct28"), sub("ct44")  # ct9／ct28／ct44 的答案
     lev = np.array(LEVELS)  # 等級名稱陣列，把索引轉回名稱
     locked = c28 != c9  # ct28 改過的題鎖定
@@ -237,13 +267,17 @@ def main():  # 打包檢定與建檔
         return np.where(locked, c28, lev[mb.decisions(ct9_proba, L, 0.5, 3.0, 0.6)[2]]), r_main, r_enc  # 鎖定題用 ct28，其餘只在邊界區內依融合後驗改決策
     base44, r0, _ = build(off, 3)  # 全關＋q90 建出的答案與密度比
     repro = bool((base44 == c44).all())  # 是否逐題重現 ct44
-    print(f"builder with every switch off (floor q90) reproduces ct44: {'exact' if repro else f'FAILED, {int((base44 != c44).sum())} questions differ'} (density ratio {r0:.3f})")  # 印出重現結果與密度比
+    print(f"builder with every switch off (floor q90) reproduces ct44: "  # 印出重現結果與密度比
+        f"{'exact' if repro else f'FAILED, {int((base44 != c44).sum())} questions differ'} (density ratio {r0:.3f})")  # 完全相同或不同的題數，括號附密度比
     fin, r_main, r_enc = build(final, args.floor)  # 以全體選出的組合建檔
     ch = fin != c44  # 與 ct44 不同的題
     pub = np.char.startswith(qids.astype(str), "pub_")  # Public 題的標記
     jump = np.abs(np.array([RANK[x] for x in fin]) - np.array([RANK[x] for x in c44]))  # 每題與 ct44 相差的級數
-    print(f"test, combination {label(final)}, bands >= index {args.floor}: density ratio main {r_main:.3f}" + (f", encoder {r_enc:.3f}" if r_enc is not None else "") + f"; {int(ch.sum())} questions differ from ct44 (public {int(ch[pub].sum())}, private {int(ch[~pub].sum())}; one level {int((jump == 1).sum())}, two or more {int((jump >= 2).sum())}); vs ct28 {int((fin != c28).sum())}")  # 記錄密度比與改動題數
-    rep["test"] = {"repro_ct44": repro, "r_main": r_main, "r_enc": r_enc, "changed_vs_ct44": int(ch.sum()), "public": int(ch[pub].sum()), "private": int(ch[~pub].sum()), "two_or_more": int((jump >= 2).sum())}  # 測試端摘要
+    print(f"test, combination {label(final)}, bands >= index {args.floor}: density ratio main {r_main:.3f}"  # 記錄密度比與改動題數
+        + (f", encoder {r_enc:.3f}" if r_enc is not None else "") + f"; {int(ch.sum())} questions differ from ct44 "  # 有編碼器時附其密度比，接與 ct44 不同的題數
+        f"(public {int(ch[pub].sum())}, private {int(ch[~pub].sum())}; one level {int((jump == 1).sum())}, two or more {int((jump >= 2).sum())}); vs ct28 {int((fin != c28).sum())}")  # Public／Private 與改動級數的分布、對 ct28 的差異
+    rep["test"] = {"repro_ct44": repro, "r_main": r_main, "r_enc": r_enc, "changed_vs_ct44": int(ch.sum()),  # 測試端摘要
+        "public": int(ch[pub].sum()), "private": int(ch[~pub].sum()), "two_or_more": int((jump >= 2).sum())}  # Public、Private 的改動題數與跳兩級以上的題數
     rep["adopt"] = bool(passed and repro)  # CV 通過且能重現 ct44 才採用
     rep["file"] = args.out  # 記下輸出檔的名稱
     if rep["adopt"]:  # 採用時寫出候選檔
@@ -254,7 +288,8 @@ def main():  # 打包檢定與建檔
         for other in ("ct64", "ct70", "ct71"):  # 與先前的打包檔比較
             if other != args.out and (ROOT / f"submission_rank_{other}.csv").exists():  # 檔案存在且不是自己
                 co = sub(other)  # 讀入先前打包檔的答案
-                print(f"   vs {other}: {int((fin != co).sum())} questions differ (public {int(((fin != co) & pub).sum())}, private {int(((fin != co) & ~pub).sum())})")  # 印出不同的題數（public / private）
+                print(f"   vs {other}: {int((fin != co).sum())} questions differ (public "  # 印出不同的題數（public / private）
+                    f"{int(((fin != co) & pub).sum())}, private {int(((fin != co) & ~pub).sum())})")  # 訊息後半：Public 與 Private 各自不同的題數
                 rep["test"][f"changed_vs_{other}"] = int((fin != co).sum())  # 記錄不同的題數
     (RV / args.json).write_text(json.dumps(rep, indent=1, default=float))  # 寫出結果 JSON
     print("written")  # 提示已寫出

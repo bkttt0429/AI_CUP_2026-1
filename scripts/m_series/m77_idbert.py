@@ -24,11 +24,13 @@ OUT = ROOT / "results/m77"  # M77 的輸入與輸出資料夾
 class Enc(nn.Module):  # 整局身分編碼器
     def __init__(self, n_classes, d_model=256, layers=6, heads=8, drop=0.1):  # 建立各層
         super().__init__()  # 初始化 nn.Module
-        self.pos, self.side, self.col, self.t = nn.Embedding(363, d_model), nn.Embedding(3, d_model), nn.Embedding(3, d_model), nn.Embedding(256, d_model)  # 落點（含 pass 與 padding）、本方／對方、顏色、手數的嵌入
+        self.pos, self.side, self.col, self.t = nn.Embedding(363, d_model), nn.Embedding(3,  # 落點（含 pass 與 padding）、本方／對方、顏色、手數的嵌入
+            d_model), nn.Embedding(3, d_model), nn.Embedding(256, d_model)  # 補完本方／對方的維度，接顏色與手數嵌入
         self.o1, self.o2 = nn.Embedding(1370, d_model), nn.Embedding(1370, d_model)  # 對上一手、對同方上一手的位移嵌入（37×37 加無效值）
         self.cls = nn.Parameter(torch.zeros(1, 1, d_model))  # 可學習的 [CLS] 向量，初值為 0
         self.ln = nn.LayerNorm(d_model)  # 輸入端的 LayerNorm
-        layer = nn.TransformerEncoderLayer(d_model, heads, 4 * d_model, drop, batch_first=True, norm_first=True, activation="gelu")  # pre-norm 的編碼器層
+        layer = nn.TransformerEncoderLayer(d_model, heads, 4 * d_model,  # pre-norm 的編碼器層
+            drop, batch_first=True, norm_first=True, activation="gelu")  # dropout、batch 在前、pre-norm 與 GELU
         self.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)  # 疊成 layers 層
         self.out = nn.Sequential(nn.LayerNorm(d_model), nn.Linear(d_model, n_classes))  # [CLS] 輸出對應到訓練玩家類別
 
@@ -37,12 +39,15 @@ class Enc(nn.Module):  # 整局身分編碼器
         prev = torch.roll(pos, moves_back, 1)  # moves_back 手前的落點（序列沿手數方向平移 moves_back）
         ok = (pos < 361) & (prev < 361)  # 兩手都在盤上才有效
         ok[:, :moves_back] = False  # 最前面 moves_back 手沒有 moves_back 手前的落點，設為無效
-        return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18), torch.full_like(pos, 1369))  # (dx, dy) 編成 0..1368，無效為 1369
+        return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18),  # (dx, dy) 編成 0..1368，無效為 1369
+            torch.full_like(pos, 1369))  # 無效位置一律填 1369
 
     def forward(self, pos, col, subj):  # 前向計算
         pad = pos == 362  # padding 的位置
         side = torch.where(pad, torch.full_like(col, 2), (col != subj[:, None]).long())  # 0 = 主體方、1 = 對方、2 = padding
-        h = self.pos(pos) + self.side(side) + self.col(col) + self.t(torch.arange(pos.shape[1], device=pos.device))[None] + self.o1(self.offset(pos, 1)) + self.o2(self.offset(pos, 2))  # 各嵌入相加成 token 表示
+        h = (self.pos(pos) + self.side(side) + self.col(col)  # 各嵌入相加成 token 表示
+            + self.t(torch.arange(pos.shape[1], device=pos.device))[None]  # 加上手數位置嵌入（對 batch 廣播）
+            + self.o1(self.offset(pos, 1)) + self.o2(self.offset(pos, 2)))  # 加上與前一手、前兩手的相對位移嵌入
         h = torch.cat([self.cls.expand(len(pos), -1, -1), h], 1)  # 在序列最前面前置 [CLS]
         mask = torch.cat([torch.zeros(len(pos), 1, dtype=torch.bool, device=pos.device), pad], 1)  # 建立 padding 遮罩，[CLS] 的位置不遮
         return self.out(self.enc(self.ln(h), src_key_padding_mask=mask)[:, 0])  # 取 [CLS] 的輸出做分類
@@ -77,8 +82,10 @@ def main():  # 訓練並輸出查詢結果
     torch.manual_seed(20261110 + exclude_fold)  # 依排除的折固定 torch 的種子
     rng = np.random.default_rng(20261110 + exclude_fold)  # 依排除的折固定 numpy 的亂數產生器
     prep_data = np.load(OUT / "data.npz", allow_pickle=False)  # m77_prep.py 準備的資料
-    player, fold, handicaps, subj, plab = prep_data["player"], prep_data["fold"], prep_data["hd"], prep_data["subj"], prep_data["plab"]  # 每列的玩家、折、讓子數與主體顏色（0 黑、1 白）；玩家標籤
-    POS, COL = torch.as_tensor(prep_data["POS"].astype(np.int16), device="cuda"), torch.as_tensor(prep_data["COL"], device="cuda")  # 落點與顏色序列放上 GPU
+    player, fold, handicaps, subj, plab = (prep_data["player"],  # 每列的玩家、折、讓子數與主體顏色（0 黑、1 白）；玩家標籤
+        prep_data["fold"], prep_data["hd"], prep_data["subj"], prep_data["plab"])  # 依序取折、讓子數、主體顏色與玩家標籤
+    POS, COL = torch.as_tensor(prep_data["POS"].astype(np.int16),  # 落點與顏色序列放上 GPU
+        device="cuda"), torch.as_tensor(prep_data["COL"], device="cuda")  # 指定放 GPU，並轉入顏色序列 COL
     allowed = (handicaps < 2) & (fold != exclude_fold)  # 不用 HD >= 2 的局與折 exclude_fold 的玩家
     by = {}  # 每位玩家可用的列
     for r in np.flatnonzero(allowed):  # 逐一可用列
@@ -97,8 +104,10 @@ def main():  # 訓練並輸出查詢結果
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.05)  # AdamW 最佳化器，weight decay 0.05
     steps = args.epochs * (len(train) // args.batch)  # 總步數 = epoch 數 × 每個 epoch 的完整批次數
     warm = 1000  # warmup 步數
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(steps, 1)))))  # 線性 warmup 後 cosine 衰減
-    print(f"exclude fold {exclude_fold}: {len(train)} training games, {len(cls_players)} classes, {len(held)} held-out games; {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters", flush=True)  # 印出訓練規模
+    sched = torch.optim.lr_scheduler.LambdaLR(opt,  # 線性 warmup 後 cosine 衰減
+        lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(steps, 1)))))  # 係數：warmup 比例乘上 cosine 衰減值
+    print(f"exclude fold {exclude_fold}: {len(train)} training games, {len(cls_players)} classes, {len(held)} held-out "  # 印出訓練規模
+        f"games; {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters", flush=True)  # 訊息後半：留出局數與參數量（百萬）
     best, best_state, hist = -1.0, None, []  # 最佳 top-1、權重與歷程
     for epoch in range(args.epochs):  # 逐 epoch
         model.train()  # 切回訓練模式（推論時曾切到評估模式）
@@ -120,12 +129,14 @@ def main():  # 訓練並輸出查詢結果
         truth = cmap[player[held]]  # 留出局的真正類別
         acc = {k: float((tk[:, :k] == truth[:, None]).any(1).mean()) for k in (1, 5, 20)}  # 留出局的 top-1／5／20 正確率
         hist.append({"epoch": epoch + 1, "loss": tot / max(n_batches, 1), **{f"top{k}": x for k, x in acc.items()}})  # 本 epoch 的損失與正確率記入歷程
-        print(f"  epoch {epoch + 1}: loss {tot / max(n_batches, 1):.3f}; held-out own games top-1 {acc[1]:.3f} top-5 {acc[5]:.3f} top-20 {acc[20]:.3f} ({time.time() - start_time:.0f} s)", flush=True)  # 印出本 epoch 的結果
+        print(f"  epoch {epoch + 1}: loss {tot / max(n_batches, 1):.3f}; held-out own games top-1 {acc[1]:.3f} top-5 "  # 印出本 epoch 的結果
+            f"{acc[5]:.3f} top-20 {acc[20]:.3f} ({time.time() - start_time:.0f} s)", flush=True)  # 訊息後半：top-5、top-20 與經過秒數
         if acc[1] > best:  # 留出局 top-1 進步
             best, best_state = acc[1], {k: x.detach().clone() for k, x in model.state_dict().items()}  # 保存最佳權重
     model.load_state_dict(best_state)  # 載回留出局 top-1 最佳的權重
     torch.save({"state": best_state, "classes": cls_players, "args": vars(args)}, OUT / f"model_{exclude_fold}.pt")  # 存下最佳模型、類別玩家清單與參數
-    json.dump({"exclude_fold": exclude_fold, "classes": int(len(cls_players)), "held": int(len(held)), "best_top1": best, "history": hist}, open(OUT / f"heldout_{exclude_fold}.json", "w"), indent=1)  # 寫出留出準度紀錄
+    json.dump({"exclude_fold": exclude_fold, "classes": int(len(cls_players)), "held": int(len(held)),  # 寫出留出準度紀錄
+            "best_top1": best, "history": hist}, open(OUT / f"heldout_{exclude_fold}.json", "w"), indent=1)  # 最佳 top-1、歷程，以及輸出檔與縮排
 
     def side_pack(idx, subject):  # 指定主體顏色時的 top-1 標籤、margin 與玩家
         tk, vl = infer(model, POS, COL, subject, idx)  # 指定主體顏色下的前 20 名類別與 logit
@@ -144,11 +155,15 @@ def main():  # 訓練並輸出查詢結果
         rows = np.array(rows)  # 查詢列轉成陣列
         opp_label, opp_margin, opp_player = side_pack(rows, 1 - subj[rows])  # 對手側：以對手為主體的標籤、margin 與玩家
         il, im, _ = side_pack(rows, subj[rows])  # 本人側（冒充者）：以本人為主體的標籤與 margin
-        np.savez_compressed(OUT / f"val{exclude_fold}.npz", key=prep_data["key"][rows], pid=np.array(pids), fold=np.full(len(rows), exclude_fold), y=np.array(query_truths), hd=handicaps[rows], target_black=subj[rows] == 0,  # 寫出驗證查詢
-                            opp_lab=opp_label, opp_m=opp_margin, opp_best=prep_data["players"][opp_player], imp_lab=il, imp_m=im)  # 對手側與冒充者的標籤、margin
+        np.savez_compressed(OUT / f"val{exclude_fold}.npz", key=prep_data["key"][rows], pid=np.array(pids),  # 寫出驗證查詢
+            fold=np.full(len(rows), exclude_fold), y=np.array(query_truths),  # 折別（全填 exclude_fold）與查詢真值
+            hd=handicaps[rows], target_black=subj[rows] == 0,  # 讓子數與目標是否執黑
+                            opp_lab=opp_label, opp_m=opp_margin,  # 對手側與冒充者的標籤、margin
+                            opp_best=prep_data["players"][opp_player], imp_lab=il, imp_m=im)  # 對手側最佳候選人、冒充者標籤與 margin
         print(f"validation fold {exclude_fold}: {len(rows)} queries written ({time.time() - start_time:.0f} s)")  # 印出完成訊息
     else:  # 測試局
-        TPOS, TCOL = torch.as_tensor(prep_data["TPOS"].astype(np.int16), device="cuda"), torch.as_tensor(prep_data["TCOL"], device="cuda")  # 測試局的落點與顏色序列放上 GPU
+        TPOS, TCOL = torch.as_tensor(prep_data["TPOS"].astype(np.int16),  # 測試局的落點與顏色序列放上 GPU
+            device="cuda"), torch.as_tensor(prep_data["TCOL"], device="cuda")  # 指定放 GPU，並轉入測試顏色序列 TCOL
         ts = prep_data["tsubj"]  # 測試局的本人顏色
         idx = np.arange(len(ts))  # 全部測試局的索引
         def tp(subject):  # 測試局版本的 side_pack
@@ -157,7 +172,9 @@ def main():  # 訓練並輸出查詢結果
             return plab[bp], (vl[:, 0] - vl[:, 1]).astype(np.float32), bp  # 回傳標籤、margin（與第二名的 logit 差）與玩家
         opp_label, opp_margin, opp_player = tp(1 - ts)  # 對手側：以對手顏色為主體
         tl, tm, tb = tp(ts)  # 本人側：以本人顏色為主體
-        np.savez_compressed(OUT / "test.npz", qid=prep_data["tqid"], hd=prep_data["thd"], target_black=ts == 0, opp_lab=opp_label, opp_m=opp_margin, opp_best=prep_data["players"][opp_player], tgt_lab=tl, tgt_m=tm, tgt_best=prep_data["players"][tb])  # 寫出測試查詢
+        np.savez_compressed(OUT / "test.npz", qid=prep_data["tqid"], hd=prep_data["thd"], target_black=ts == 0,  # 寫出測試查詢
+            opp_lab=opp_label, opp_m=opp_margin, opp_best=prep_data["players"][opp_player],  # 對手側的標籤、margin 與最佳候選人
+            tgt_lab=tl, tgt_m=tm, tgt_best=prep_data["players"][tb])  # 本人側的標籤、margin 與最佳候選人
         print(f"test: {len(idx)} games written ({time.time() - start_time:.0f} s)")  # 印出完成訊息
 
 

@@ -65,8 +65,10 @@ def write_part(cache_dir, shard, part_index, games, parts):  # 寫入一個分�
     counts = [len(p["target"]) for p in parts]  # 每局的局面數
     if games["n_moves"].tolist() != counts:  # n_moves 欄須等於實際的局面數
         raise ValueError(f"n_moves column {games['n_moves'].tolist()} differs from the positions per game {counts}")  # 拒絕不一致的輸入
-    arrays = {key: (np.concatenate([p[key] for p in parts]) if parts else np.zeros((0,), dtype=np.uint8)) for key in ARRAYS}  # 串接各局的陣列
-    arrays["game_row"] = np.repeat(np.arange(len(games), dtype=np.int32), counts) if parts else np.zeros((0,), dtype=np.int32)  # 每個局面指向局表的列
+    arrays = {key: (np.concatenate([p[key] for p in parts]) if parts else np.zeros((0,), dtype=np.uint8))  # 串接各局的陣列
+        for key in ARRAYS}  # 逐一走過各個陣列欄位
+    arrays["game_row"] = np.repeat(np.arange(len(games), dtype=np.int32),  # 每個局面指向局表的列
+        counts) if parts else np.zeros((0,), dtype=np.int32)  # 依各局局面數重複；沒有局時給空陣列
     if sum(counts) == 0:  # 整個分段沒有任何局面
         arrays = _empty_arrays()  # 改用形狀正確的空陣列
     npz, csv = part_paths(cache_dir, shard, part_index)  # 正式檔名
@@ -80,9 +82,11 @@ def write_part(cache_dir, shard, part_index, games, parts):  # 寫入一個分�
 
 
 def _empty_arrays():  # 沒有局面時的空陣列
-    return {"bins_packed": np.zeros((0, BIN_BYTES), dtype=np.uint8), "legal_packed": np.zeros((0, LEGAL_BYTES), dtype=np.uint8),  # 二維欄位保留第二維的寬度
+    return {"bins_packed": np.zeros((0, BIN_BYTES), dtype=np.uint8),  # 二維欄位保留第二維的寬度
+        "legal_packed": np.zeros((0, LEGAL_BYTES), dtype=np.uint8),  # 合法點位元欄的空陣列
             "globs": np.zeros((0, N_GLOBAL), dtype=np.float32), "target": np.zeros((0,), dtype=np.int16),  # 全域特徵與目標落點
-            "t": np.zeros((0,), dtype=np.int16), "color": np.zeros((0,), dtype=np.uint8), "game_row": np.zeros((0,), dtype=np.int32)}  # 其餘一維欄位
+            "t": np.zeros((0,), dtype=np.int16), "color": np.zeros((0,), dtype=np.uint8),  # 其餘一維欄位
+            "game_row": np.zeros((0,), dtype=np.int32)}  # 局表列號欄的空陣列
 
 
 def completed_parts(cache_dir):  # 列出已完成的分段
@@ -120,7 +124,8 @@ def read_caches(cache_dirs, drop_players=None):  # 把多個快取當成一個�
             raise FileNotFoundError(f"no finished cache parts in {cache_dir}")  # 停止並說明
         for shard, k in parts:  # 逐段讀入
             npz, csv = part_paths(cache_dir, shard, k)  # 兩個檔的路徑
-            games = pd.read_csv(csv, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 局鍵、玩家、等級與顏色欄以字串讀入，且不把 "NA" 等字串當成缺值（n_moves 仍為數字）
+            games = pd.read_csv(csv, dtype={"game_key": str, "player_id": str, "rank": str, "color": str},  # 局鍵、玩家、等級與顏色欄以字串讀入，且不把 "NA" 等字串當成缺值（n_moves 仍為數字）
+                keep_default_na=False)  # 不把 NA 等字串當成缺值
             with np.load(npz, allow_pickle=False) as z:  # 安全讀取陣列
                 arr = {key: z[key] for key in (*ARRAYS, "game_row")}  # 取出所有欄位
             arr["game_row"] = arr["game_row"].astype(np.int32)  # 統一列號型別

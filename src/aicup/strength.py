@@ -30,7 +30,8 @@ from katago.train.model_pytorch import PolicyHead  # KataGo 的 policy 頭
 
 from aicup.featcache import read_cache  # 讀取局面快取
 from aicup.l1b import atomic_save, neutral_rows, trunk_features, trunk_path  # L1b 的存檔、中性 metadata、主幹特徵與主幹路徑
-from aicup.l1btrain import (N_RANKS, HeadsCfg, _all_reduce_, _barrier, _cache_meta, _cfg_key, _dist, _to_tensors, inner_split,  # 沿用 L1b 等級頭的訓練工具
+from aicup.l1btrain import (N_RANKS, HeadsCfg, _all_reduce_,  # 沿用 L1b 等級頭的訓練工具
+    _barrier, _cache_meta, _cfg_key, _dist, _to_tensors, inner_split,  # 程序同步、快取資訊、設定鍵、分散式設定、張量轉換與內層切分
                             position_weights, positions_of, trunk_parameters)  # 局面權重、局面索引與主幹參數
 from aicup.ladder import environment, to_json  # 程式來源紀錄與嚴格 JSON
 from aicup.metric import LEVELS  # 10 個等級
@@ -57,7 +58,8 @@ class StrengthHead(torch.nn.Module):  # 每手強度分數的頭
 
 def move_scores(model, head, bins, globs, target, color, rows, autocast, grad_trunk=False):  # 每個局面實際著手的強度分數
     """s of each position's move [B] (fp32 head on the trunk's features). grad_trunk: keep the trunk's graph (stage 2)."""
-    with torch.set_grad_enabled(grad_trunk and torch.is_grad_enabled()), torch.autocast("cuda", dtype=torch.bfloat16, enabled=autocast):  # 主幹只在第二階段求梯度；autocast 開啟時（CUDA）以 bf16 計算
+    with torch.set_grad_enabled(grad_trunk and torch.is_grad_enabled()), torch.autocast("cuda",  # 主幹只在第二階段求梯度；autocast 開啟時（CUDA）以 bf16 計算
+            dtype=torch.bfloat16, enabled=autocast):  # 混合精度用 bf16，由 autocast 決定是否啟用
         trunk, mask, mask_sum_hw, mask_sum = trunk_features(model, bins, globs, color, rows)  # 主幹特徵與遮罩
     out = head(trunk.float(), mask.float(), mask_sum_hw.float(), mask_sum.float())  # 頭以 fp32 算出每個點的分數
     return out.gather(1, target[:, None])[:, 0]  # 取出實際著手處的分數
@@ -120,13 +122,16 @@ def evaluate_bt(model, head, arrays, idx, cfg):  # 內層的 Bradley-Terry 評�
             np.add.at(counts, r, 1)  # 累加各等級的局面數
     if world > 1:  # 多個程序時
         acc = _all_reduce_(acc)  # 加總各程序的統計量
-        t = _all_reduce_(torch.as_tensor(np.concatenate([sums, counts.astype(np.float64)]), dtype=torch.float64, device=device)).cpu().numpy()  # 加總各等級的分數與局面數
+        t = _all_reduce_(torch.as_tensor(np.concatenate([sums, counts.astype(np.float64)]),  # 加總各等級的分數與局面數
+                dtype=torch.float64, device=device)).cpu().numpy()  # 以 float64 放到裝置，加總後取回 numpy 陣列
         sums, counts = t[:N_RANKS], np.rint(t[N_RANKS:]).astype(np.int64)  # 拆回分數和與整數局面數
     head.train(was_training)  # 恢復原本的模式
     num, den, correct, pairs = acc.cpu().numpy().tolist()  # 取出四個統計量
     present = [int(k) for k in np.flatnonzero(counts > 0)]  # 有出現的等級
-    return {"objective": float(num / den) if den > 0 else float("nan"), "pair_accuracy": float(correct / pairs) if pairs > 0 else float("nan"),  # 加權平均損失與配對準確率
-            "pairs": int(pairs), "n": int(counts.sum()), "mean_by_rank": [float(sums[k] / counts[k]) if counts[k] else None for k in range(N_RANKS)],  # 配對數、局面數與各等級平均分數
+    return {"objective": float(num / den) if den > 0 else float("nan"),  # 加權平均損失與配對準確率
+        "pair_accuracy": float(correct / pairs) if pairs > 0 else float("nan"),  # 配對準確率，沒有配對時記為 NaN
+            "pairs": int(pairs), "n": int(counts.sum()),  # 配對數、局面數與各等級平均分數
+            "mean_by_rank": [float(sums[k] / counts[k]) if counts[k] else None for k in range(N_RANKS)],  # 各等級平均分數，沒有局面的等級記為 None
             "ranks_present": present}  # 有出現的等級
 
 
@@ -142,7 +147,8 @@ def save_strength_head(head, path, meta, model_state=None):  # 儲存強度頭�
         atomic_save(model_state, tp)  # 存下微調後的主幹
         trunk = {"trunk_file": tp.name, "trunk_sha256": file_sha256(tp)}  # 記下檔名與雜湊
     device = next(head.parameters()).device  # 頭所在的裝置
-    side = {"format": FORMAT, "kind": KIND, "n_params": int(sum(p.numel() for p in head.parameters())), "state_sha256": file_sha256(path),  # 格式、種類、參數量與權重雜湊
+    side = {"format": FORMAT, "kind": KIND,  # 格式、種類、參數量與權重雜湊
+        "n_params": int(sum(p.numel() for p in head.parameters())), "state_sha256": file_sha256(path),  # 頭的參數量與權重檔的雜湊
             **trunk, **environment(str(device)), **meta}  # 主幹欄位、程式來源紀錄與訓練紀錄
     sidecar_path(path).write_text(to_json(side, indent=1) + "\n")  # 寫出附屬檔
     return json.loads(sidecar_path(path).read_text())  # 讀回寫出的內容並回傳
@@ -157,7 +163,8 @@ def load_strength_head(path, model, device="cpu"):  # 載入強度頭並核對
         raise ValueError(f"{path}: sidecar {side_path.name} is missing")  # 拒絕載入
     meta = json.loads(side_path.read_text())  # 讀入附屬檔
     if meta.get("format") != FORMAT or meta.get("kind") != KIND:  # 格式或種類不符
-        raise ValueError(f"{path}: sidecar format {meta.get('format')!r} / kind {meta.get('kind')!r}; this code reads format {FORMAT} kind {KIND!r}")  # 拒絕載入
+        raise ValueError(f"{path}: sidecar format {meta.get('format')!r} / kind {meta.get('kind')!r}; this code reads "  # 拒絕載入
+            f"format {FORMAT} kind {KIND!r}")  # 訊息後半：本程式能讀的格式與種類
     sha = file_sha256(path)  # 權重檔實際的雜湊
     if meta.get("state_sha256") != sha:  # 與記錄的雜湊不符
         raise ValueError(f"{path}: sha256 {sha[:12]} differs from the sidecar's {str(meta.get('state_sha256'))[:12]}")  # 拒絕載入
@@ -167,7 +174,8 @@ def load_strength_head(path, model, device="cpu"):  # 載入強度頭並核對
             raise ValueError(f"{path}: the fine-tuned trunk {tp.name} is missing")  # 拒絕載入
         tsha = file_sha256(tp)  # 主幹檔實際的雜湊
         if meta.get("trunk_sha256") != tsha:  # 與記錄的雜湊不符
-            raise ValueError(f"{tp}: sha256 {tsha[:12]} differs from the sidecar's {str(meta.get('trunk_sha256'))[:12]}")  # 拒絕載入
+            raise ValueError(  # 拒絕載入
+                f"{tp}: sha256 {tsha[:12]} differs from the sidecar's {str(meta.get('trunk_sha256'))[:12]}")  # 訊息：主幹檔實際雜湊與附屬檔記錄的雜湊
         try:  # 嘗試把主幹載入模型
             model.load_state_dict(torch.load(tp, map_location="cpu", weights_only=True))  # 就地還原微調後的主幹
         except RuntimeError as e:  # 權重與模型不相容
@@ -181,7 +189,8 @@ def load_strength_head(path, model, device="cpu"):  # 載入強度頭並核對
     warnings = []  # 警告清單
     current = environment("cpu")["code_sha256"]  # 目前程式的雜湊
     if meta.get("code_sha256") != current:  # 訓練時的程式與現在不同
-        warnings.append(f"{path}: trained by other training code (code_sha256 {str(meta.get('code_sha256'))[:12]} vs {current[:12]})")  # 只記警告
+        warnings.append(f"{path}: trained by other training code (code_sha256 {str(meta.get('code_sha256'))[:12]} vs "  # 只記警告
+            f"{current[:12]})")  # 訊息後半：目前程式的雜湊
     return head, meta, warnings  # 回傳強度頭、附屬檔與警告
 
 
@@ -246,7 +255,8 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
     if resume and ckpt_path.exists():  # 有檢查點就續跑
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)  # 讀取檢查點
         if ck.get("kind") != KIND or ck["cfg_key"] != _cfg_key(cfg) or ck["steps_per_epoch"] != steps_per_epoch:  # 不是同一次訓練的檢查點
-            raise ValueError(f"{ckpt_path}: checkpoint of another run (kind, batch, lr, trunk_lr, seed, world size, inner split or "  # 拒絕續跑
+            raise ValueError(  # 拒絕續跑
+                f"{ckpt_path}: checkpoint of another run (kind, batch, lr, trunk_lr, seed, world size, inner split or "  # 訊息前半：列出可能不同的設定項目
                              "cache differ); delete it or pass --overwrite")  # 錯誤訊息的後半
         head.load_state_dict(ck["head"])  # 還原頭的權重
         if train_trunk:  # 第二階段
@@ -269,7 +279,8 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
         res = evaluate_bt(model, head, arrays, inner_idx, cfg)  # 內層的 Bradley-Terry 結果
         epoch = step / steps_per_epoch  # 目前的 epoch 進度
         state["history"].append((epoch, res["objective"], res["pair_accuracy"]))  # 記錄評估結果
-        improved = state["best"] is None or (np.isfinite(res["objective"]) and res["objective"] < state["best"]["objective"])  # 是否創新低
+        improved = state["best"] is None or (np.isfinite(res["objective"])  # 是否創新低
+            and res["objective"] < state["best"]["objective"])  # 指標為有限值且低於目前最佳值
         if improved:  # 有進步
             state["best"] = {"objective": res["objective"], "pair_accuracy": res["pair_accuracy"], "step": step,  # 記下最佳的目標值、準確率與步數
                              "mean_by_rank": res["mean_by_rank"], "ranks_present": res["ranks_present"], **snapshot()}  # 各等級平均分數與權重副本
@@ -344,13 +355,15 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
     meta = {"train_cfg": asdict(cfg), "train_folds": cache_meta["folds"], "max_games": cache_meta.get("max_games"),  # 訓練設定、訓練折與每人局數上限
             "n_train_positions": int(len(train_idx)), "n_inner_positions": int(len(inner_idx)),  # 訓練與內層的局面數
             "per_rank_positions": {lv: int(per_rank[k]) for k, lv in enumerate(LEVELS)},  # 各等級的局面數
-            "inner_bt_init": obj_init, "inner_bt_best": obj_best, "inner_pair_accuracy_init": acc_init, "inner_pair_accuracy_best": acc_best,  # 初始與最佳的內層指標
+            "inner_bt_init": obj_init, "inner_bt_best": obj_best,  # 初始與最佳的內層指標
+            "inner_pair_accuracy_init": acc_init, "inner_pair_accuracy_best": acc_best,  # 內層配對準確率的初始值與最佳值
             "inner_mean_by_rank_best": mean_by_rank, "inner_ranks_present": present,  # 最佳時各等級的平均分數
             "best_epoch": best_epoch, "stopped_early": bool(state["stopped_early"]),  # 最佳 epoch 與是否提早停止
             "history": [(float(e), float(v), float(a)) for e, v, a in state["history"]],  # 評估紀錄
             "steps_per_epoch": steps_per_epoch, "steps_run": int(state["step"]), "resumed_from_step": int(resumed_from),  # 步數與續跑起點
             "world_size": int(world), "global_batch": int(global_batch), "trunk_trained": bool(train_trunk),  # 程序數、全域批次與是否訓練主幹
-            "objective": "Bradley-Terry over the pairs of different ranks within each process's batch share, weights sqrt(w_i w_j)",  # 訓練目標的說明
+            "objective": "Bradley-Terry over the pairs of different ranks within each process's batch share, weights "  # 訓練目標的說明
+            "sqrt(w_i w_j)",  # 說明後半：每對局面的權重算法
             "selection": "inner Bradley-Terry loss", "n_trunk_params": int(sum(p.numel() for p in trunk_params)),  # 選模依據與主幹參數量
             "wall_seconds": time.time() - t_start, "cache_dir": str(cache_dir), "cache_meta": cache_meta,  # 耗時與快取資訊
             "head_init": "humanv0_policy_head", **(extra_meta or {})}  # 頭的初始化來源與額外欄位

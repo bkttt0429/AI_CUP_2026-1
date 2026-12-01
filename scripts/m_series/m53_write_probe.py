@@ -50,11 +50,13 @@ def main():  # 命令列進入點
     d_new = d_base.copy()  # 新答案從底本出發
     d_new[flip_mask] = to_level  # 要翻動的題改成 to_level，套用這一個推移
     pub = pd.Series(qid).str.startswith("pub").to_numpy()  # 標出 Public 題
-    rows = pd.DataFrame({"question_id": qid, "pred_rank": [LEVELS[k] for k in d_new]}).set_index("question_id").loc[order].reset_index()  # 依底本的題目順序排列
+    rows = pd.DataFrame({"question_id": qid, "pred_rank": [LEVELS[k] for k in d_new]}).set_index(  # 依底本的題目順序排列
+        "question_id").loc[order].reset_index()  # 以題號為索引依 order 取列後還原成欄位
     out = ROOT / args.out  # 輸出檔路徑
     write_submission(list(rows.itertuples(index=False, name=None)), out)  # 寫出提交檔
     problems = validate_submission(out, order.tolist(), 800, {"pub_": 400, "priv_": 400})  # 檢查表頭、題號與順序，並核對共 800 題、Public／Private 各 400
-    print(f"push {args.push[0]}->{args.push[1]} r={args.r:g} on {args.base}: {int(flip_mask.sum())} flips (public {int(flip_mask[pub].sum())}, private {int(flip_mask[~pub].sum())}); "  # 印出翻動題數
+    print(f"push {args.push[0]}->{args.push[1]} r={args.r:g} on {args.base}: {int(flip_mask.sum())} flips (public "  # 印出翻動題數
+        f"{int(flip_mask[pub].sum())}, private {int(flip_mask[~pub].sum())}); "  # Public 與 Private 各翻動幾題
           f"base questions decided {args.push[0]}: {int((d_base == from_level).sum())}; validation problems: {problems or 'none'}")  # 再印底本答 from_level 的題數與檢查結果
     print(f"flipped public questions: {', '.join(qid[flip_mask & pub])}")  # 列出翻動的 Public 題
     print(f"flipped private questions: {', '.join(qid[flip_mask & ~pub])}")  # 列出翻動的 Private 題
@@ -62,7 +64,9 @@ def main():  # 命令列進入點
         other = pd.read_csv(ROOT / name, dtype=str).set_index("question_id")["pred_rank"].reindex(qid).to_numpy()  # 參考檔的答案，對齊機率檔的題目順序
         mine = np.array([LEVELS[k] for k in d_new])  # 新檔的答案（等級名稱）
         ch = mine != other  # 答案不同的題
-        print(f"{out.name} vs {name}: {int(ch.sum())} differ (public {int(ch[pub].sum())}, private {int(ch[~pub].sum())})")  # 印出差異題數
+        print(  # 印出差異題數
+            f"{out.name} vs {name}: {int(ch.sum())} differ (public {int(ch[pub].sum())}, private {int(ch[~pub].sum())})"  # 兩檔不同的題數（分 Public、Private）
+            )  # 結束兩檔比較的 print 呼叫
     print("predicted counts: " + " ".join(f"{lv} {int((d_new == k).sum())}" for k, lv in enumerate(LEVELS)))  # 各等級的預測題數
     print("md5 " + hashlib.md5(out.read_bytes()).hexdigest()[:12] + " " + out.name)  # 印出 md5 前 12 碼供上傳核對
 
