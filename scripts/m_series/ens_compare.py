@@ -58,7 +58,9 @@ def main():  # 命令列進入點
     S, per_fold, ys, ns, pids = {x: [] for x in sets}, {x: [] for x in sets}, [], [], []  # 收集逐題分數、各折分數與題目資訊
     for v in a.folds:  # 逐一處理驗證折
         y, n, pid, q = load_fold(v)  # 該折的標籤、每題局數、玩家 id 與題目表
-        ys.append(y); ns.append(n); pids.append(pid)  # 留待跨折合併
+        ys.append(y)  # 收集本折的標籤，留待跨折合併
+        ns.append(n)  # 收集本折每題的局數，留待跨折合併
+        pids.append(pid)  # 收集本折每題的玩家 id，留待跨折合併後做成對檢定
         for x, members in sets.items():  # 每個集成各評一次
             s = ensemble_scores(v, members, y, q, sizes)  # 該集成在此折的逐題分數
             S[x].append(s)  # 保存逐題分數供成對檢定

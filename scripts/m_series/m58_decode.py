@@ -50,7 +50,8 @@ def decisions(path):  # 讀入提交檔的決策
 
 def build(uploads, prior_P, extra_queries=()):  # 建立聯合解碼的問題
     """uploads: {file: score}. extra_queries: [(decisions Series, X, Y)] for simulations. Returns (questions, cand, obs)."""
-    ref = decisions(REF); pub = [q for q in ref.index if q.startswith("pub")]  # 參考檔決策與 Public 題清單
+    ref = decisions(REF)  # 參考檔（ct9）的決策
+    pub = [q for q in ref.index if q.startswith("pub")]  # Public 題清單
     obs = []  # 每次上傳的觀測
     for f, sc in uploads.items():  # 逐一上傳
         if f == REF:  # 參考檔本身沒有差異
@@ -79,7 +80,9 @@ def solve(qs, cand, obs, prior_P, fix=None, forbid=None, time_limit=None):  # �
     idx = {v: i for i, v in enumerate(var)}  # 變數的索引
     cost = np.array([-math.log(max(prior_P[q][c], 1e-6)) for q, c in var])  # 目標函數：負對數先驗
     n_rows = len(qs) + 2 * len(obs)  # 每題一條 one-hot 限制，每次上傳兩條
-    A = lil_matrix((n_rows, len(var))); lo = np.zeros(n_rows); hi = np.zeros(n_rows)  # 限制矩陣與上下界
+    A = lil_matrix((n_rows, len(var)))  # 稀疏的限制矩陣：每條限制一列、每個變數一欄
+    lo = np.zeros(n_rows)  # 各限制的下界
+    hi = np.zeros(n_rows)  # 各限制的上界
     for r, q in enumerate(qs):  # one-hot 限制
         for c in cand[q]:  # 這題的每個可能等級
             A[r, idx[(q, c)]] = 1  # 係數為 1
@@ -93,8 +96,10 @@ def solve(qs, cand, obs, prior_P, fix=None, forbid=None, time_limit=None):  # �
                     A[rx, idx[(q, c)]] = x  # 填入 X 列
                 if y:  # 對 Y 有貢獻
                     A[ry, idx[(q, c)]] = y  # 填入 Y 列
-        lo[rx] = hi[rx] = o["X"]; lo[ry] = hi[ry] = o["Y"]  # 等式：恰等於解出的 X、Y
-    lb = np.zeros(len(var)); ub = np.ones(len(var))  # 變數範圍 [0, 1]
+        lo[rx] = hi[rx] = o["X"]  # X 列設成等式：恰等於解出的 X
+        lo[ry] = hi[ry] = o["Y"]  # Y 列設成等式：恰等於解出的 Y
+    lb = np.zeros(len(var))  # 變數範圍的下界 0
+    ub = np.ones(len(var))  # 變數範圍的上界 1
     if fix:  # 要強制某題取某等級
         lb[idx[fix]] = 1  # 下界設為 1
     if forbid:  # 要排除某題的某等級
@@ -159,20 +164,28 @@ def report():  # 解碼所有已記錄的上傳並寫出結果
         if not ch:  # 沒有改動
             continue  # 略過
         moves = pd.Series([f"{LEVELS[base13[q]]}->{LEVELS[d[q]]}" for q in ch]).value_counts()  # 各推移方向的題數
-        right = sum(1 for q in ch if mapa[q] == d[q]); wrong = sum(1 for q in ch if mapa[q] == base13[q]); undet = sum(1 for q in ch if len(fsets[q]) > 1)  # 改對、改錯與未決定的題數
+        right = sum(1 for q in ch if mapa[q] == d[q])  # 改對的題數：MAP 真值等於新答案
+        wrong = sum(1 for q in ch if mapa[q] == base13[q])  # 改錯的題數：MAP 真值等於 ct13 的原答案
+        undet = sum(1 for q in ch if len(fsets[q]) > 1)  # 未決定的題數：可行等級不只一個
         p0 = 0.4  # 虛無精確率 P0
         print(f"  {f:28s} {dict(moves)}: right {right}, wrong {wrong}, other {len(ch) - right - wrong}, undetermined {undet}; "  # 印出對錯統計
               f"P(push is signal) {keep_rule(right, wrong, p0):.2f} -> {'KEEP' if keep_rule(right, wrong, p0) > 0.5 else 'drop'}")  # 以及保留判定
     out = {"map": {q: LEVELS[c] for q, c in mapa.items()}, "feasible": {q: [LEVELS[c] for c in fs] for q, fs in fsets.items()}, "determined": det}  # 解碼結果
-    Path(ROOT / "results/trunk_seq/es/public_ledger_decoded.json").write_text(json.dumps(out, indent=1)); print("written results/trunk_seq/es/public_ledger_decoded.json")  # 寫出解碼結果
+    Path(ROOT / "results/trunk_seq/es/public_ledger_decoded.json").write_text(json.dumps(out, indent=1))  # 寫出解碼結果
+    print("written results/trunk_seq/es/public_ledger_decoded.json")  # 印出寫出的檔案路徑
 
 
 def main():  # 命令列進入點
-    ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=("add", "report")); ap.add_argument("file", nargs="?"); ap.add_argument("score", nargs="?", type=float)  # 子命令、檔名與分數
+    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+    ap.add_argument("cmd", choices=("add", "report"))  # 子命令：add 記錄分數、report 重新解碼
+    ap.add_argument("file", nargs="?")  # 提交檔檔名，add 時使用
+    ap.add_argument("score", nargs="?", type=float)  # 該次上傳的 Public 分數，add 時使用
     a = ap.parse_args()  # 讀入參數
     if a.cmd == "add":  # 記錄一次上傳
         led = json.load(open(LEDGER)) if LEDGER.exists() else {}  # 讀入既有帳本
-        led[a.file] = a.score; LEDGER.write_text(json.dumps(led, indent=1)); print(f"recorded {a.file} = {a.score}")  # 加入新分數並寫回帳本
+        led[a.file] = a.score  # 加入這次上傳的新分數
+        LEDGER.write_text(json.dumps(led, indent=1))  # 把帳本寫回檔案
+        print(f"recorded {a.file} = {a.score}")  # 印出已記錄的檔名與分數
     report()  # 兩種子命令最後都重新解碼
 
 

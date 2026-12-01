@@ -17,15 +17,22 @@ RV = Path.cwd() / "results/r_variants"  # 識別器評估報告所在的資料�
 
 
 def main():  # 依登錄的規則選出一個識別器
-    ap = argparse.ArgumentParser(); ap.add_argument("tags", nargs="+"); ap.add_argument("--tol", type=float, default=0.003); a_ = ap.parse_args(); rows = []  # 參數：由簡到繁的識別器名稱與容許差
+    ap = argparse.ArgumentParser()  # 建立參數解析器
+    ap.add_argument("tags", nargs="+")  # 由簡到繁排列的識別器名稱
+    ap.add_argument("--tol", type=float, default=0.003)  # 容許差（預設 0.003）
+    a_ = ap.parse_args()  # 解析命令列參數
+    rows = []  # 各識別器的評估數值，稍後逐列加入
     for t in a_.tags:  # 每個識別器
         f = RV / f"m84_{t}_eval.json"  # m164_ident.py 寫出的評估報告
         if not f.exists():  # 沒有報告
-            print(f"{t}: no evaluation file, skipped", file=sys.stderr); continue  # 略過這個識別器
-        d = json.loads(f.read_text()); rows.append((t, d["test opponent side"]["largest_excess"], d["validation opponent side"]["largest_excess"], d["heldout"]["fused with the prior"]["top1_rows"], d["beta"], d["sources"]))  # 取出測試端與驗證端的最大超額、留出局 top-1、beta 與來源
+            print(f"{t}: no evaluation file, skipped", file=sys.stderr)  # 在標準錯誤提示這個識別器沒有評估報告
+            continue  # 略過這個識別器
+        d = json.loads(f.read_text())  # 讀入這個識別器的評估報告
+        rows.append((t, d["test opponent side"]["largest_excess"], d["validation opponent side"]["largest_excess"], d["heldout"]["fused with the prior"]["top1_rows"], d["beta"], d["sources"]))  # 取出測試端與驗證端的最大超額、留出局 top-1、beta 與來源
     if not rows:  # 沒有可選的識別器
         sys.exit("no identifier to choose from")  # 中止
-    best = max(r[1] for r in rows); chosen = next(r for r in rows if r[1] >= best - a_.tol)  # 測試端最大超額最高者；容許差內取最簡單的
+    best = max(r[1] for r in rows)  # 各識別器中最高的測試端最大超額
+    chosen = next(r for r in rows if r[1] >= best - a_.tol)  # 容許差內依給定順序取第一個，即最簡單的
     for t, te, va, h, beta, src in rows:  # 每個識別器印一列
         print(f"{t:6s} test-side largest excess {te:.4f} | validation side {va:.4f} | held-out top-1 by rows (with the prior) {h:.3f} | beta {beta:.2f} | block + {'+'.join(src)}" + ("   <- chosen" if t == chosen[0] else ""), file=sys.stderr)  # 表格印到標準錯誤並標出選中者
     (RV / "m164_selected.json").write_text(json.dumps({"chosen": chosen[0], "tol": a_.tol, "rows": [{"tag": r[0], "test": r[1], "validation": r[2], "heldout_rows": r[3], "beta": r[4], "sources": r[5]} for r in rows]}, indent=1))  # 寫出選擇紀錄

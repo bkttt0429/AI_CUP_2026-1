@@ -36,54 +36,100 @@ def safe_replay(task):  # 重放失敗時不中斷整批
 def side_rows(X, row, target, t, n_g):  # 每局雙方的列與分階段平均（AI_CUP_2026-2 的 experiments/pid_v2_phase_rows.py 也匯入此函式）
     """Per game and side (0 = the target's plies, 1 = the opponent's): the 256-dim row (mean, std over the side's plies), the ply
     count, and the phase means [384] = the mean vector over the side's plies with t < 60, 60 <= t < 150, t >= 150 (zeros if none)."""
-    out = np.zeros((2, n_g, 256), np.float32); ph = np.zeros((2, n_g, 384), np.float16); cnt = np.zeros((2, n_g), np.int32)  # 列、階段平均與手數
+    out = np.zeros((2, n_g, 256), np.float32)  # 每局雙方的列（平均接標準差，256 維）
+    ph = np.zeros((2, n_g, 384), np.float16)  # 每局雙方三個階段的平均（384 維）
+    cnt = np.zeros((2, n_g), np.int32)  # 每局雙方的手數
     for side, m in enumerate((target, ~target)):  # 0 = 本人、1 = 對手
-        r = row[m]; order = np.argsort(r, kind="stable"); xs = X[m][order]; n = np.bincount(r, minlength=n_g); nz = n > 0  # 依棋局排序；每局手數
+        r = row[m]  # 這一方每手所屬的棋局
+        order = np.argsort(r, kind="stable")  # 依棋局穩定排序的順序
+        xs = X[m][order]  # 這一方的向量，排成同局相連
+        n = np.bincount(r, minlength=n_g)  # 每局這一方的手數
+        nz = n > 0  # 這一方有手的棋局
         if not nz.any():  # 這一方沒有任何手
             continue  # 略過
-        starts = (np.cumsum(n) - n)[nz]; s1 = np.add.reduceat(xs, starts, axis=0); s2 = np.add.reduceat(xs * xs, starts, axis=0); mean = s1 / n[nz][:, None]  # 每局的一次和、平方和與平均
-        out[side][nz] = np.hstack([mean, np.sqrt(np.maximum(s2 / n[nz][:, None] - mean * mean, 0.0))]); cnt[side] = n  # 列＝平均接標準差，共 256 維
+        starts = (np.cumsum(n) - n)[nz]  # 各局在排序後向量中的起點
+        s1 = np.add.reduceat(xs, starts, axis=0)  # 每局的一次和
+        s2 = np.add.reduceat(xs * xs, starts, axis=0)  # 每局的平方和
+        mean = s1 / n[nz][:, None]  # 每局的平均
+        out[side][nz] = np.hstack([mean, np.sqrt(np.maximum(s2 / n[nz][:, None] - mean * mean, 0.0))])  # 列＝平均接標準差，共 256 維
+        cnt[side] = n  # 記下這一方每局的手數
         for k, pm in enumerate((t < 60, (t >= 60) & (t < 150), t >= 150)):  # 三個階段：手數索引 t（0 起算）< 60、60-149、>= 150
-            mm = m & pm; r = row[mm]; n = np.bincount(r, minlength=n_g); nz = n > 0  # 這一方在本階段的手
+            mm = m & pm  # 這一方在本階段的手
+            r = row[mm]  # 這些手所屬的棋局
+            n = np.bincount(r, minlength=n_g)  # 每局在本階段的手數
+            nz = n > 0  # 本階段有手的棋局
             if nz.any():  # 有手才計算
-                order = np.argsort(r, kind="stable"); ph[side][nz, 128 * k:128 * (k + 1)] = np.add.reduceat(X[mm][order], (np.cumsum(n) - n)[nz], axis=0) / n[nz][:, None]  # 本階段的平均向量（128 維）
+                order = np.argsort(r, kind="stable")  # 本階段的手依棋局穩定排序
+                ph[side][nz, 128 * k:128 * (k + 1)] = np.add.reduceat(X[mm][order], (np.cumsum(n) - n)[nz], axis=0) / n[nz][:, None]  # 本階段的平均向量（128 維），填入對應的區段
     return out, ph, cnt  # 回傳列、階段平均與手數
 
 
 def main():  # 主流程
-    ap = argparse.ArgumentParser(); ap.add_argument("--job", type=int, default=0); ap.add_argument("--njobs", type=int, default=1); ap.add_argument("--shard", type=int, default=0); ap.add_argument("--nshards", type=int, default=1)  # 工作與分片的切分
-    ap.add_argument("--workers", type=int, default=10); ap.add_argument("--part", type=int, default=200); ap.add_argument("--batch", type=int, default=256); ap.add_argument("--limit", type=int, default=0); a = ap.parse_args()  # 工作行程數、每段局數、批次大小、局數上限
-    t0 = time.time(); OUT.mkdir(parents=True, exist_ok=True); rows = m81.load_rows(); have = set()  # 建立輸出資料夾並讀入訓練列
+    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+    ap.add_argument("--job", type=int, default=0)  # --job：這個工作的編號
+    ap.add_argument("--njobs", type=int, default=1)  # --njobs：工作總數
+    ap.add_argument("--shard", type=int, default=0)  # --shard：這個分片的編號
+    ap.add_argument("--nshards", type=int, default=1)  # --nshards：分片總數
+    ap.add_argument("--workers", type=int, default=10)  # --workers：重放用的工作行程數
+    ap.add_argument("--part", type=int, default=200)  # --part：每段的局數
+    ap.add_argument("--batch", type=int, default=256)  # --batch：推論的批次大小
+    ap.add_argument("--limit", type=int, default=0)  # --limit：局數上限，0 表示不限
+    a = ap.parse_args()  # 解析命令列參數
+    t0 = time.time()  # 計時起點
+    OUT.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
+    rows = m81.load_rows()  # 讀入訓練列
+    have = set()  # 已有主幹向量的棋局鍵
     for d in VEC:  # 三批已有向量的資料夾
         for p in d.glob("fold*/games_s*_p*.csv"):  # 各分段檔的棋局表
             have.update(pd.read_csv(p, usecols=["game_key"], dtype=str)["game_key"])  # 記下已有向量的棋局
-    todo = np.array(sorted(set(rows.game_key) - have)); mine = todo[a.job::a.njobs][a.shard::a.nshards]; mine = mine[:a.limit] if a.limit else mine  # 尚無向量的局，依工作與分片取出本分片
-    sgf = dict(zip(rows.game_key, zip(rows.sgf_content, rows.color))); del rows  # 棋局鍵對應（棋譜, 執色）；釋放訓練表
+    todo = np.array(sorted(set(rows.game_key) - have))  # 尚無向量的局，排序後固定順序
+    mine = todo[a.job::a.njobs][a.shard::a.nshards]  # 依工作與分片取出本分片的局
+    mine = mine[:a.limit] if a.limit else mine  # 有設局數上限時只取前幾局
+    sgf = dict(zip(rows.game_key, zip(rows.sgf_content, rows.color)))  # 棋局鍵對應（棋譜, 執色）
+    del rows  # 釋放訓練表
     print(f"{len(have)} games have vectors, {len(todo)} do not; this shard: {len(mine)} ({time.time() - t0:.0f} s)", flush=True)  # 印出待算局數
     config = torch.load(te.CKPT, map_location="cpu", weights_only=True)["config"]  # 讀出網路設定，給工作行程建特徵
     pool = mp.get_context("fork").Pool(a.workers, initializer=te.init_worker, initargs=(config,))  # 重放用的工作行程池
     try:  # 確保最後關閉行程池
-        model, _ = load_humansl(str(te.CKPT), "cuda"); model.eval(); nrows = neutral_rows(); proj = None; plies = 0; skipped = 0; t1 = time.time()  # 載入網路與中性的後設資料列
+        model, _ = load_humansl(str(te.CKPT), "cuda")  # 載入 Human SL 網路到 GPU
+        model.eval()  # 切到評估模式
+        nrows = neutral_rows()  # 中性的後設資料列
+        proj = None  # 隨機投影，第一次需要時才建立
+        plies = 0  # 已處理的手數
+        skipped = 0  # 略過的局數
+        t1 = time.time()  # 推論的計時起點
         for k, start in enumerate(range(0, len(mine), a.part)):  # 逐段處理，每段 a.part 局
             path = OUT / f"rows_j{a.job}of{a.njobs}_s{a.shard}of{a.nshards}_p{k:05d}.npz"  # 本段的輸出檔
             if path.exists():  # 已完成的段（續跑）
                 continue  # 略過
-            keys = mine[start:start + a.part]; res = list(pool.imap(safe_replay, [(q, *sgf[q]) for q in keys], chunksize=2)); done = [d for d in res if d[1] is not None and len(d[3]) > 0]; skipped += len(res) - len(done)  # 平行重放；保留成功且有手的局
+            keys = mine[start:start + a.part]  # 本段要處理的棋局鍵
+            res = list(pool.imap(safe_replay, [(q, *sgf[q]) for q in keys], chunksize=2))  # 平行重放各局棋譜
+            done = [d for d in res if d[1] is not None and len(d[3]) > 0]  # 保留重放成功且有手的局
+            skipped += len(res) - len(done)  # 累計略過的局數
             if not done:  # 本段沒有可用的局
                 continue  # 略過
             if proj is None:  # 第一次需要建立投影
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度，以 bf16 推論
                     trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(), torch.as_tensor(done[0][2][:1]).cuda(), torch.as_tensor(done[0][4][:1]).cuda().long(), nrows)  # 試算一個局面以取得主幹通道數
                 proj = te.projections(trunk.shape[1], trunk.device)  # 與 trunk_extract.py 同一種子的隨機投影
-            lens = np.array([len(d[3]) for d in done]); bins = np.concatenate([d[1] for d in done]); globs = np.concatenate([d[2] for d in done]); pos = np.concatenate([d[3] for d in done])  # 各局手數與合併後的輸入
-            mover = np.concatenate([d[4] for d in done]); target = np.concatenate([d[5] for d in done]); g, l = te.vectors(model, bins, globs, pos, mover, proj[0], proj[1], nrows, a.batch)  # 每手的盤面平均與落點向量
+            lens = np.array([len(d[3]) for d in done])  # 各局手數
+            bins = np.concatenate([d[1] for d in done])  # 合併各局每手的盤面輸入
+            globs = np.concatenate([d[2] for d in done])  # 合併各局每手的全域輸入
+            pos = np.concatenate([d[3] for d in done])  # 合併各局每手的落點
+            mover = np.concatenate([d[4] for d in done])  # 合併各局每手的落子方
+            target = np.concatenate([d[5] for d in done])  # 合併各局每手是否為本人所下的標記
+            g, l = te.vectors(model, bins, globs, pos, mover, proj[0], proj[1], nrows, a.batch)  # 每手的盤面平均與落點向量
             out, ph, cnt = side_rows(np.hstack([g, l]).astype(np.float64), np.repeat(np.arange(len(done)), lens), target, np.concatenate([np.arange(n) for n in lens]), len(done))  # 每局雙方的列與階段平均
-            tmp = path.with_name(path.name + ".tmp.npz"); np.savez(tmp, key=np.array([d[0] for d in done]), T=out[0], O=out[1], PT=ph[0], PO=ph[1], nT=cnt[0], nO=cnt[1]); os.replace(tmp, path); plies += int(lens.sum())  # 先寫暫存檔再改名，避免留下不完整的檔
+            tmp = path.with_name(path.name + ".tmp.npz")  # 暫存檔路徑
+            np.savez(tmp, key=np.array([d[0] for d in done]), T=out[0], O=out[1], PT=ph[0], PO=ph[1], nT=cnt[0], nO=cnt[1])  # 把雙方的列、階段平均與手數寫到暫存檔
+            os.replace(tmp, path)  # 再改名成正式檔，避免留下不完整的檔
+            plies += int(lens.sum())  # 累計已處理的手數
             if k % 20 == 0:  # 每 20 段報告一次
                 print(f"part {k + 1}/{(len(mine) + a.part - 1) // a.part}: {plies} plies, {plies / (time.time() - t1):.0f} plies/s, skipped {skipped}", flush=True)  # 印出進度與速度
         print(f"done: {len(mine)} games, {plies} plies, skipped {skipped}, {(time.time() - t0) / 60:.1f} min", flush=True)  # 印出完成摘要
     finally:  # 無論成功與否
-        pool.close(); pool.join()  # 關閉工作行程池
+        pool.close()  # 不再接受新工作
+        pool.join()  # 等工作行程結束，關閉工作行程池
 
 
 if __name__ == "__main__":  # 直接執行時

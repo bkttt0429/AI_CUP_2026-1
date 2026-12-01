@@ -40,15 +40,25 @@ def fit_w(Zs, truth, log, l2=1e-3):  # 擬合各來源的融合權重
     if np.isfinite(w).all() and np.abs(w).max() < 20:  # 沒有發散就直接採用
         return w  # 回傳權重
     log(f"   fit_weights diverged (largest |w| {np.abs(w).max():.1f}): damped refit")  # 回報發散，改用阻尼版重新擬合
-    Z = np.stack(Zs).astype(np.float32); J, Qn, _ = Z.shape; qi = np.arange(Qn); w = np.ones(J)  # 各來源分數疊成陣列，權重從 1 開始
+    Z = np.stack(Zs).astype(np.float32)  # 各來源分數疊成 [來源, 查詢, 候選人] 的陣列
+    J, Qn, _ = Z.shape  # 來源數與查詢數
+    qi = np.arange(Qn)  # 查詢的列索引，用來取出真實玩家那一格
+    w = np.ones(J)  # 權重從 1 開始
 
     def obj(w_):  # 目標函式：負的平均對數概似加 L2 懲罰
-        lg = np.einsum("j,jqc->qc", w_, Z); lg -= lg.max(1, keepdims=True); P = np.exp(lg); s = P.sum(1, keepdims=True)  # 融合分數的 softmax
+        lg = np.einsum("j,jqc->qc", w_, Z)  # 以權重加總各來源，得到融合分數
+        lg -= lg.max(1, keepdims=True)  # 每列減去最大值，避免 exp 溢位
+        P = np.exp(lg)  # softmax 的分子
+        s = P.sum(1, keepdims=True)  # softmax 的分母（每個查詢的總和）
         return float(-(lg[qi, truth] - np.log(s[:, 0])).mean() + l2 * (w_ ** 2).sum()), P / s  # 回傳目標值與機率
     f0, P = obj(w)  # 起點的目標值
     for _ in range(100):  # 最多 100 次阻尼牛頓迭代
-        EZ = np.einsum("jqc,qc->jq", Z, P); grad = (EZ - Z[:, qi, truth]).mean(1) + 2 * l2 * w  # 梯度
-        A = (Z * P[None]).reshape(J, -1); Hm = (A @ Z.reshape(J, -1).T) / Qn - (EZ @ EZ.T) / Qn + 2 * l2 * np.eye(J); step = np.linalg.solve(Hm + 1e-6 * np.eye(J), grad); t = 1.0  # 黑塞矩陣與牛頓步，步長從 1 開始
+        EZ = np.einsum("jqc,qc->jq", Z, P)  # 各來源分數在目前機率下的期望值
+        grad = (EZ - Z[:, qi, truth]).mean(1) + 2 * l2 * w  # 梯度＝期望分數減真實玩家的分數，再加 L2 項
+        A = (Z * P[None]).reshape(J, -1)  # 以機率加權的各來源分數，攤平供算二階項
+        Hm = (A @ Z.reshape(J, -1).T) / Qn - (EZ @ EZ.T) / Qn + 2 * l2 * np.eye(J)  # 黑塞矩陣＝分數的加權共變異加上 L2 項
+        step = np.linalg.solve(Hm + 1e-6 * np.eye(J), grad)  # 解出牛頓步（對角加微量以求穩定）
+        t = 1.0  # 步長從 1 開始，交給回溯線搜尋縮小
         while t > 1e-4:  # 回溯線搜尋
             f1, P1 = obj(w - t * step)  # 試走這一步
             if f1 <= f0:  # 目標沒有變差
@@ -62,45 +72,88 @@ def fit_w(Zs, truth, log, l2=1e-3):  # 擬合各來源的融合權重
 
 def main():  # 主流程：逐一建出 --tag 指定的識別器
     import torch  # 用 GPU（若有）計算標準化分數
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0]); ap.add_argument("--tag", action="append", required=True); ap.add_argument("--prior", default="fit"); ap.add_argument("--stat", default="m15"); ap.add_argument("--heldout-only", action="store_true"); a_ = ap.parse_args()  # 參數：識別器組成、先驗、把握統計量、只做留出局
-    t0 = time.time(); log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附上經過秒數的紀錄函式
-    dev = "cuda" if torch.cuda.is_available() else "cpu"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"]); C = len(players); truth = q["held_truth"].astype(np.int64)  # 查詢表：候選玩家、標籤、排除對象、負責的網路；留出局的真實玩家
-    ng = pd.read_csv(ROOT / "splits/player_folds.csv", dtype=str).set_index("player_id").n_games.astype(float).reindex(players.astype(str)).to_numpy(); assert np.isfinite(ng).all() and (ng >= 1).all(); logn = np.log(ng); ln_t = torch.as_tensor(logn, device=dev, dtype=torch.float32)  # 每位候選人的訓練局數 n_c 與 log n_c（活躍度先驗）
-    band = np.array([next(k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi) for n in ng[truth]]); share = np.array([ng[(ng >= lo) & (ng < hi)].sum() for lo, hi in BANDS]) / ng.sum(); wb = share[band] / np.bincount(band, minlength=len(BANDS))[band]; wb /= wb.sum(); wa = ng[truth] / ng[truth].sum()  # 留出局的局數帶，以及列數加權與 n_c 加權的權重
-    hq = np.arange(2 * Q, 2 * Q + H); hb = np.load(CACHE / "block_held.npy"); assert (excl[hq] < 0).all(); blk = idx = None  # 留出本人局的查詢列與其區塊分數
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 建立參數解析器，說明取模組文件的第一行
+    ap.add_argument("--tag", action="append", required=True)  # --tag：識別器組成（名稱:來源變體），可重複指定
+    ap.add_argument("--prior", default="fit")  # --prior：活躍度先驗的 beta，fit 表示以留出局擬合
+    ap.add_argument("--stat", default="m15")  # --stat：把握統計量，預設 m15
+    ap.add_argument("--heldout-only", action="store_true")  # --heldout-only：只做留出局，不算全部查詢
+    a_ = ap.parse_args()  # 解析命令列參數
+    t0 = time.time()  # 記下開始時間，供計算經過秒數
+    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附上經過秒數的紀錄函式
+    dev = "cuda" if torch.cuda.is_available() else "cpu"  # 有 GPU 就用 cuda，否則用 cpu
+    q = np.load(CACHE / "queries.npz")  # 載入查詢表快取
+    players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]  # 候選玩家、其等級標籤、各查詢的排除對象與負責的網路
+    Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"])  # 驗證、留出局、測試三段查詢的筆數 Q、H、T
+    C = len(players)  # 候選人數
+    truth = q["held_truth"].astype(np.int64)  # 留出局的真實玩家（候選人索引）
+    ng = pd.read_csv(ROOT / "splits/player_folds.csv", dtype=str).set_index("player_id").n_games.astype(float).reindex(players.astype(str)).to_numpy()  # 從玩家折表取每位候選人的訓練局數 n_c，依候選人順序排列
+    assert np.isfinite(ng).all() and (ng >= 1).all()  # 確認每位候選人都查得到局數且至少 1 局
+    logn = np.log(ng)  # log n_c，活躍度先驗用
+    ln_t = torch.as_tensor(logn, device=dev, dtype=torch.float32)  # log n_c 放上裝置，供融合分數加上先驗
+    band = np.array([next(k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi) for n in ng[truth]])  # 每個留出局依真實玩家的局數歸入局數帶
+    share = np.array([ng[(ng >= lo) & (ng < hi)].sum() for lo, hi in BANDS]) / ng.sum()  # 各局數帶占全部訓練局數的比例
+    wb = share[band] / np.bincount(band, minlength=len(BANDS))[band]  # 列數加權：各帶的占比平均分給帶內的留出局
+    wb /= wb.sum()  # 列數加權的權重歸一化成總和 1
+    wa = ng[truth] / ng[truth].sum()  # n_c 加權：留出局的權重與真實玩家的局數成正比
+    hq = np.arange(2 * Q, 2 * Q + H)  # 留出本人局的查詢列（排在驗證兩側之後）
+    hb = np.load(CACHE / "block_held.npy")  # 留出本人局的區塊分數
+    assert (excl[hq] < 0).all()  # 確認留出局查詢沒有排除對象
+    blk = idx = None  # 全部查詢的區塊分數與查詢列，用到時才載入
     for spec in a_.tag:  # 每個要建的識別器
-        name, vars_ = spec.split(":"); vars_ = vars_.split(","); assert name not in mv.TAGS and name not in mv.MULTI, f"{name} is an existing tag"  # 名稱與來源變體；不可與既有名稱重複
+        name, vars_ = spec.split(":")  # 把 --tag 拆成識別器名稱與來源字串
+        vars_ = vars_.split(",")  # 來源變體以逗號分開成清單
+        assert name not in mv.TAGS and name not in mv.MULTI, f"{name} is an existing tag"  # 名稱不可與既有的識別器名稱重複
         assert a_.heldout_only or not ((RV / f"m127_{name}.npz").exists() or (RV / f"m84_{name}_eval.json").exists()), f"{name}: results exist already, nothing overwritten"  # 結果已存在就拒絕，絕不覆寫
         src = []  # 各來源的原型、查詢向量與中心遮罩
         for v in vars_:  # 每個來源變體檔
-            V = np.load(CACHE / f"var_{v}.npz"); src.append((torch.as_tensor(V["protos"], device=dev), V["qvec"], torch.as_tensor(V["has"], device=dev) if "has" in V.files else None))  # 原型放上裝置；含 has 的是中心來源
-        n_src = len(src) + 1; log(f"== identifier {name}: block + " + " + ".join(f"{v} ({s[0].shape[0]} member(s){', centre source' if s[2] is not None else ''})" for v, s in zip(vars_, src)) + f"; device {dev}")  # 來源數（含區塊分數）並回報組成
+            V = np.load(CACHE / f"var_{v}.npz")  # 載入這個來源變體的快取檔
+            src.append((torch.as_tensor(V["protos"], device=dev), V["qvec"], torch.as_tensor(V["has"], device=dev) if "has" in V.files else None))  # 原型放上裝置，查詢向量留在 CPU；含 has 的是中心來源
+        n_src = len(src) + 1  # 來源數，含區塊分數這一個
+        log(f"== identifier {name}: block + " + " + ".join(f"{v} ({s[0].shape[0]} member(s){', centre source' if s[2] is not None else ''})" for v, s in zip(vars_, src)) + f"; device {dev}")  # 回報識別器的組成、各來源成員數與使用的裝置
 
         def zs(ids):  # 一批查詢對每位候選人的各來源標準化分數
-            ex = torch.as_tensor(excl[ids], device=dev); valid = torch.ones(len(ids), C, device=dev, dtype=torch.bool); r = torch.nonzero(ex >= 0)[:, 0]; valid[r, ex[r]] = False; nj = torch.as_tensor(net[ids], device=dev).long(); out = []  # 排除查詢本人；記下各查詢由哪個網路負責
+            ex = torch.as_tensor(excl[ids], device=dev)  # 這批查詢各自要排除的候選人（-1 表示不排除）
+            valid = torch.ones(len(ids), C, device=dev, dtype=torch.bool)  # 有效候選人遮罩，先全部設為有效
+            r = torch.nonzero(ex >= 0)[:, 0]  # 有排除對象的查詢列
+            valid[r, ex[r]] = False  # 排除查詢本人，不讓本人當候選人
+            nj = torch.as_tensor(net[ids], device=dev).long()  # 記下各查詢由哪個網路負責
+            out = []  # 收集各來源的標準化分數
             for protos, qvec, has in src:  # 每個來源
                 z = torch.zeros(len(ids), C, device=dev)  # 這個來源的成員平均分數
                 for m in range(protos.shape[0]):  # 每個成員
-                    S = torch.zeros(len(ids), C, device=dev); qv = torch.as_tensor(qvec[m, ids].astype(np.float32), device=dev); ok = valid.clone() if has is not None else valid  # 相似度、查詢向量與可比較的候選人
+                    S = torch.zeros(len(ids), C, device=dev)  # 這個成員的相似度矩陣，先填 0
+                    qv = torch.as_tensor(qvec[m, ids].astype(np.float32), device=dev)  # 這個成員對這批查詢的查詢向量，放上裝置
+                    ok = valid.clone() if has is not None else valid  # 可比較的候選人；中心來源另存一份以便再縮小
                     for j in range(5):  # 五個交叉擬合網路（1-4 與全體）
                         s = nj == j  # 由網路 j 負責的查詢
                         if s.any():  # 有這類查詢時
                             S[s] = qv[s] @ protos[m, j].T  # 對網路 j 原型的相似度
                             if has is not None:  # 中心來源
                                 ok[s] &= has[m, j][None]  # 只在有中心的候選人上比較
-                    cnt = ok.sum(1, keepdim=True).clamp(min=1); mu = (S * ok).sum(1, keepdim=True) / cnt; zz = (S - mu) / (((S - mu) ** 2 * ok).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 在可比較的候選人上標準化
+                    cnt = ok.sum(1, keepdim=True).clamp(min=1)  # 每個查詢可比較的候選人數（至少 1）
+                    mu = (S * ok).sum(1, keepdim=True) / cnt  # 在可比較的候選人上求相似度的平均
+                    zz = (S - mu) / (((S - mu) ** 2 * ok).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 減平均、除以標準差，得到標準化分數
                     z += torch.where(ok, zz, torch.zeros_like(zz)) if has is not None else zz  # 中心來源裡沒有中心的候選人記 0（中性）
                 out.append(z / protos.shape[0])  # 成員平均
             return out, valid  # 回傳各來源分數與有效遮罩
         # ---------------------------------------------------------------- 在留出本人局上擬合權重與先驗
-        zh = [x.cpu().numpy() for x in zs(hq)[0]]; w = fit_w([hb.astype(np.float32), *zh], truth, log); Fh = w[0] * hb.astype(np.float32) + sum(w[k + 1] * zh[k] for k in range(len(zh)))  # 留出局的各來源分數、融合權重與融合分數
-        rnk = lambda F: (F > F[np.arange(H), truth][:, None]).sum(1); acc = {}  # noqa: E731  真實玩家的名次函式與準度紀錄
+        zh = [x.cpu().numpy() for x in zs(hq)[0]]  # 留出局的各來源標準化分數，轉回 numpy
+        w = fit_w([hb.astype(np.float32), *zh], truth, log)  # 以區塊分數加各來源，在留出局上擬合融合權重
+        Fh = w[0] * hb.astype(np.float32) + sum(w[k + 1] * zh[k] for k in range(len(zh)))  # 留出局的融合分數＝區塊分數與各來源分數的加權和
+        rnk = lambda F: (F > F[np.arange(H), truth][:, None]).sum(1)  # noqa: E731  真實玩家的名次函式（0 表示第一名）
+        acc = {}  # 各來源與融合後的準度紀錄
         for nm, F in [(f"source{k} ({vars_[k]}) alone", zh[k]) for k in range(len(zh))] + [("fused", Fh)]:  # 各來源單獨與融合後
-            r_ = rnk(F); acc[nm] = {"top1": float((r_ == 0).mean()), "top5": float((r_ < 5).mean()), "top20": float((r_ < 20).mean()), "top1_rows": float((wb * (r_ == 0)).sum()), "top1_nc": float((wa * (r_ == 0)).sum())}  # top-1／5／20 與兩種加權的 top-1
-        Ft = torch.as_tensor(Fh, device=dev, dtype=torch.float32); tr = torch.as_tensor(truth, device=dev); wt = torch.as_tensor(wa, device=dev, dtype=torch.float32); lls = {}  # 融合分數、真實玩家與 n_c 權重放上裝置
+            r_ = rnk(F)  # 真實玩家在這組分數中的名次
+            acc[nm] = {"top1": float((r_ == 0).mean()), "top5": float((r_ < 5).mean()), "top20": float((r_ < 20).mean()), "top1_rows": float((wb * (r_ == 0)).sum()), "top1_nc": float((wa * (r_ == 0)).sum())}  # top-1／5／20 與列數加權、n_c 加權兩種 top-1
+        Ft = torch.as_tensor(Fh, device=dev, dtype=torch.float32)  # 留出局的融合分數放上裝置
+        tr = torch.as_tensor(truth, device=dev)  # 真實玩家索引放上裝置
+        wt = torch.as_tensor(wa, device=dev, dtype=torch.float32)  # n_c 權重放上裝置
+        lls = {}  # 各 beta 的對數概似紀錄
         for beta in np.arange(0.0, 2.01, 0.05):  # 先驗強度 beta 的格點
             lls[round(float(beta), 2)] = float((wt * torch.log_softmax(Ft + float(beta) * ln_t[None], dim=1)[torch.arange(H, device=dev), tr]).sum())  # n_c 加權的對數概似
-        beta = max(lls, key=lls.get) if a_.prior == "fit" else float(a_.prior); r_ = rnk(Fh + beta * logn[None].astype(np.float32)); acc["fused with the prior"] = {"top1": float((r_ == 0).mean()), "top5": float((r_ < 5).mean()), "top20": float((r_ < 20).mean()), "top1_rows": float((wb * (r_ == 0)).sum()), "top1_nc": float((wa * (r_ == 0)).sum())}  # 取概似最高的 beta（或給定值），並報加上先驗後的準度
+        beta = max(lls, key=lls.get) if a_.prior == "fit" else float(a_.prior)  # 取概似最高的 beta，--prior 給數值時用給定值
+        r_ = rnk(Fh + beta * logn[None].astype(np.float32))  # 加上 beta x log n_c 先驗後真實玩家的名次
+        acc["fused with the prior"] = {"top1": float((r_ == 0).mean()), "top5": float((r_ < 5).mean()), "top20": float((r_ < 20).mean()), "top1_rows": float((wb * (r_ == 0)).sum()), "top1_nc": float((wa * (r_ == 0)).sum())}  # 記下加上先驗後的 top-1／5／20 與兩種加權 top-1
         log(f"   weights block {w[0]:.2f}, " + ", ".join(f"{vars_[k]} {w[k + 1]:.2f}" for k in range(len(zh))) + f"; beta {beta:.2f} ({'fitted' if a_.prior == 'fit' else 'given'}; likelihood-best {max(lls, key=lls.get):.2f})")  # 回報權重與 beta
         for nm, x in acc.items():  # 各讀數
             log(f"   held-out own games, {nm}: top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}; weighted by rows {x['top1_rows']:.3f}, by n_c {x['top1_nc']:.3f}")  # 回報留出局的準度
@@ -109,25 +162,48 @@ def main():  # 主流程：逐一建出 --tag 指定的識別器
             continue  # 不算全部查詢
         # ---------------------------------------------------------------- 全部查詢
         if blk is None:  # 區塊分數只載入一次
-            idx = np.concatenate([np.load(CACHE / f"idx_{k}of4.npy") for k in range(4)]); order = np.argsort(idx); idx = idx[order]; blk = np.concatenate([np.load(CACHE / f"block_{k}of4.npy") for k in range(4)])[order]; log(f"   blocks loaded ({len(idx)} queries)")  # 載入四個分片的區塊分數並依查詢列排序
+            idx = np.concatenate([np.load(CACHE / f"idx_{k}of4.npy") for k in range(4)])  # 串接四個分片的查詢列編號
+            order = np.argsort(idx)  # 查詢列由小到大的排序順序
+            idx = idx[order]  # 查詢列編號排成遞增
+            blk = np.concatenate([np.load(CACHE / f"block_{k}of4.npy") for k in range(4)])[order]  # 四個分片的區塊分數串接後照同樣順序排列
+            log(f"   blocks loaded ({len(idx)} queries)")  # 回報區塊分數已載入與查詢數
 
         def run(ids, block):  # 對一組查詢做融合，留下前 20 名與各來源的讀數
-            n = len(ids); TV = np.zeros((n, 20), np.float32); bb = np.zeros(n, np.int64); SR = np.zeros((n, n_src), np.uint8); SG = np.zeros((n, n_src), np.float32)  # 前 20 名融合分數、第一名候選人、各來源中的名次與邊際
+            n = len(ids)  # 這組查詢的筆數
+            TV = np.zeros((n, 20), np.float32)  # 每個查詢前 20 名的融合分數
+            bb = np.zeros(n, np.int64)  # 每個查詢的第一名候選人
+            SR = np.zeros((n, n_src), np.uint8)  # 第一名候選人在各來源中的名次（uint8，上限 255）
+            SG = np.zeros((n, n_src), np.float32)  # 第一名在各來源中領先其他人的邊際
             for i in range(0, n, 2048):  # 每批 2048 個查詢
-                z, valid = zs(ids[i:i + 2048]); parts = [torch.as_tensor(block[i:i + 2048].astype(np.float32), device=dev), *z]; F = (sum(float(w[k]) * parts[k] for k in range(n_src)) + beta * ln_t[None]).masked_fill(~valid, -float("inf"))  # 融合分數＝加權和加上 beta x log n_c，排除無效候選人
-                top = F.topk(20, dim=1); TV[i:i + 2048] = top.values.cpu().numpy(); t1 = top.indices[:, :1]; bb[i:i + 2048] = t1[:, 0].cpu().numpy()  # 前 20 名與第一名
+                z, valid = zs(ids[i:i + 2048])  # 這批 2048 個查詢的各來源標準化分數與有效遮罩
+                parts = [torch.as_tensor(block[i:i + 2048].astype(np.float32), device=dev), *z]  # 區塊分數放上裝置並排在各來源之前
+                F = (sum(float(w[k]) * parts[k] for k in range(n_src)) + beta * ln_t[None]).masked_fill(~valid, -float("inf"))  # 融合分數＝加權和加上 beta x log n_c，無效候選人設為負無限
+                top = F.topk(20, dim=1)  # 取融合分數的前 20 名
+                TV[i:i + 2048] = top.values.cpu().numpy()  # 存下前 20 名的融合分數
+                t1 = top.indices[:, :1]  # 第一名候選人的索引（保留欄維度供 gather 用）
+                bb[i:i + 2048] = t1[:, 0].cpu().numpy()  # 存下第一名候選人
                 for k in range(n_src):  # 每個來源
-                    Sk = parts[k].masked_fill(~valid, -float("inf")); own = Sk.gather(1, t1); SR[i:i + 2048, k] = (Sk > own).sum(1).clamp(max=255).cpu().numpy().astype(np.uint8)  # 第一名候選人在這個來源中的名次
-                    rest = Sk.scatter(1, t1, -float("inf")); SG[i:i + 2048, k] = (own[:, 0] - rest.max(1).values).cpu().numpy()  # 第一名在這個來源中領先其他人的邊際
+                    Sk = parts[k].masked_fill(~valid, -float("inf"))  # 這個來源的分數，無效候選人設為負無限
+                    own = Sk.gather(1, t1)  # 第一名候選人在這個來源中的分數
+                    SR[i:i + 2048, k] = (Sk > own).sum(1).clamp(max=255).cpu().numpy().astype(np.uint8)  # 第一名候選人在這個來源中的名次＝分數比他高的人數
+                    rest = Sk.scatter(1, t1, -float("inf"))  # 把第一名候選人遮掉，只剩其他人的分數
+                    SG[i:i + 2048, k] = (own[:, 0] - rest.max(1).values).cpu().numpy()  # 第一名在這個來源中領先其他人最高分的邊際
             return TV, bb, SR, SG  # 回傳
-        TV, bb, SR, SG = run(idx, blk); HV, hbest, HR, HG = run(hq, hb); hit = hbest == truth  # 全部查詢與留出局各跑一次；留出局第一名是否正確
+        TV, bb, SR, SG = run(idx, blk)  # 全部查詢跑一次融合
+        HV, hbest, HR, HG = run(hq, hb)  # 留出局也跑一次融合
+        hit = hbest == truth  # 留出局的第一名候選人是否就是真實玩家
         np.savez_compressed(RV / f"m127_{name}.npz", TV=TV, best=bb, lab=plab[bb], SR=SR, SG=SG, HV=HV, hit=hit, HR=HR, HG=HG, held_truth=truth, beta=beta)  # 寫出 m127 格式的融合結果
-        o, t_, to, tt = slice(0, Q), slice(Q, 2 * Q), slice(2 * Q, 2 * Q + T), slice(2 * Q + T, 2 * Q + 2 * T); st = m127.simple_stats(TV)[a_.stat]  # 驗證與測試的對手側、本人側；把握統計量（預設 m15）
+        o, t_, to, tt = slice(0, Q), slice(Q, 2 * Q), slice(2 * Q, 2 * Q + T), slice(2 * Q + T, 2 * Q + 2 * T)  # 驗證對手側、驗證本人側、測試對手側、測試本人側的範圍
+        st = m127.simple_stats(TV)[a_.stat]  # 由前 20 名分數算出把握統計量（預設 m15）
         for nm, sl, null in (("validation opponent side", o, t_), ("test opponent side", to, tt)):  # 對手側對照本人側（零分布）
-            ex = {qq: float((st[sl] > np.quantile(st[null], qq)).mean() - (1 - qq)) for qq in (0.90, 0.98, 0.995)}; grid = np.quantile(st[null], np.linspace(0.5, 0.999, 500)); sup = float(max((st[sl] > t).mean() - (st[null] > t).mean() for t in grid))  # 超過本人側分位數的超額比例與最大超額（不看標籤的認出比例下界）
+            ex = {qq: float((st[sl] > np.quantile(st[null], qq)).mean() - (1 - qq)) for qq in (0.90, 0.98, 0.995)}  # 超過本人側 q90／q98／q99.5 分位數的超額比例
+            grid = np.quantile(st[null], np.linspace(0.5, 0.999, 500))  # 本人側統計量 0.5 到 0.999 分位的 500 個門檻
+            sup = float(max((st[sl] > t).mean() - (st[null] > t).mean() for t in grid))  # 各門檻下的最大超額（不看標籤的認出比例下界）
             rep[nm] = {"excess": {str(k): v for k, v in ex.items()}, "largest_excess": sup, "median_games_of_first": float(np.median(ng[bb[sl]]))}  # 存入報告
             log(f"   {nm}: excess above the own-side q90 / q98 / q99.5 " + " / ".join(f"{ex[k]:+.3f}" for k in ex) + f", largest {sup:.3f}; median games of the first candidate {np.median(ng[bb[sl]]):.0f}")  # 回報超額與第一名候選人的局數中位數
-        (RV / f"m84_{name}_eval.json").write_text(json.dumps(rep, indent=1)); m127.quick_write([name], a_.stat); log(f"   identifier {name} written (held-out first candidate right {float(hit.mean()):.3f})")  # 寫出評估報告與 m84_<NAME>~m15 的驗證／測試識別器檔
+        (RV / f"m84_{name}_eval.json").write_text(json.dumps(rep, indent=1))  # 寫出評估報告 m84_<NAME>_eval.json
+        m127.quick_write([name], a_.stat)  # 寫出 m84_<NAME>~m15 的驗證／測試識別器檔
+        log(f"   identifier {name} written (held-out first candidate right {float(hit.mean()):.3f})")  # 回報識別器已寫出與留出局第一名的正確率
 
 
 if __name__ == "__main__":  # 直接執行時
