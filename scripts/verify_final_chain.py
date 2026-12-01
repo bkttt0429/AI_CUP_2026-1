@@ -13,13 +13,20 @@ after, the step that changed it and the record entry (M### = docs/records/archit
             the way, and the end result, must have its registered md5.
   --ct116 / --ct117 / --ct118d / --ct118e FILE  also compare stored copies of those files with the rebuilt ones.
   --write DIR   write the rebuilt intermediate files to DIR (never overwrites).
+  --proba FILE  a report, never a check: decode a probability file of the pipeline (<stem>_proba.csv of
+            predict_submission.py or trunk_predict.py: columns p_D ... p_6D and question_id) by the largest expected
+            official score -- answer c maximises sum_y p_y S[y][c], with S = 1 for the exact level, e^-1 for a
+            neighbour, 0 otherwise -- and list the questions on which the final file differs from that decoding,
+            each with the step of STEPS that changed it.
 
   python3 -I scripts/verify_final_chain.py submission_rank_ct118e_a2b4.csv [--ct112 FILE] [--ct116 FILE] [--ct118e FILE]
 
 Exit status 0 = every check passed; 1 = a check failed (the failing check is printed).
 """
 import argparse  # 解析命令列參數
+import csv  # 讀取機率檔（--proba）
 import hashlib  # 計算 md5
+import math  # 官方計分的 e^-1 與機率的有限性檢查
 import sys  # 結束碼與錯誤結束
 from pathlib import Path  # 讀寫檔案
 
@@ -135,6 +142,47 @@ def report(name, raw, write_dir):  # 核對一個檔的 md5，需要時寫出
     return md5_hex  # 回傳 md5
 
 
+def expected_score_decode(probs):  # 期望官方分數最高的等級（Bayes 最佳解碼）
+    """回傳讓期望官方分數最大的等級索引。作答 c 的期望分數是 sum_y probs[y] * S[y][c]，S 是官方評分矩陣（完全正確 1、差一級 e^-1、
+    其餘 0），所以等於 probs[c] + e^-1 * (probs[c-1] + probs[c+1])；算式與同分時取較低等級的規則都和合併層使用的
+    aicup.metric.expected_score_decision 相同（本程式只用標準函式庫，所以不匯入它；tests/test_verify_final_chain.py 核對兩者一致）。"""
+    padded = [0.0] + [float(p) for p in probs] + [0.0]  # 兩端補 0，讓最弱與最強等級的越界鄰級項為 0
+    expected = [padded[c + 1] + math.exp(-1) * (padded[c] + padded[c + 2]) for c in range(len(LEVELS))]  # 作答每個等級的期望分數
+    return expected.index(max(expected))  # 最大值第一次出現的位置（同分取較低等級）
+
+
+def read_proba(path):  # 讀取流程寫出的機率檔
+    """回傳 {題號: 10 個等級的機率}。檔案是 predict_submission.py、trunk_predict.py 寫出的 <stem>_proba.csv：欄位 p_D … p_6D 與
+    question_id；格式不對就直接結束。"""
+    with open(path, newline="", encoding="utf-8") as handle:  # 以 csv 模組讀檔
+        table = list(csv.DictReader(handle))  # 每列一題，以標題列的欄名當鍵
+    columns = [f"p_{level}" for level in LEVELS]  # 機率欄位的名稱，依等級由弱到強
+    if not table or any(name not in table[0] for name in columns + ["question_id"]):  # 沒有資料或缺欄位
+        sys.exit(f"{path}: not a probability file (columns p_D ... p_6D and question_id expected) - stop")  # 無法比對，直接結束
+    proba = {row["question_id"]: [float(row[name]) for name in columns] for row in table}  # 每題的 10 個機率轉成浮點數
+    if any(not (math.isfinite(p) and p >= 0) for probs in proba.values() for p in probs):  # 機率必須是有限的非負數
+        sys.exit(f"{path}: a probability is negative or not finite - stop")  # 內容不合理，直接結束
+    return proba  # 回傳題號到機率的對照表
+
+
+def compare_with_decode(path, final, ct112):  # 定案檔與純期望分數解碼的差異（只是報告，不算檢查）
+    """把機率檔逐題以期望分數解碼，回報 ct112 與定案檔各有幾題與解碼不同，並逐題列出定案檔的差異：是 STEPS 的哪一步改的，
+    或在 ct112（合併層的輸出，含整批推移與防護規則）就已經如此。final、ct112 是（題號, 答案）的列表。"""
+    proba = read_proba(path)  # 題號 -> 10 個等級的機率
+    changed_in = {q: name for name, _, _, _, edits in STEPS for q, _, _ in edits}  # 題號 -> 最後改到它的步驟
+    decoded = {q: LEVELS[expected_score_decode(proba[q])] for q, _ in final if q in proba}  # 有機率的題目的解碼答案
+    print(f"  {len(decoded)} of the {len(final)} questions of the final file have probabilities in the file")  # 機率檔涵蓋幾題
+    differing = {}  # 檔案標籤 -> 答案與解碼不同的題目
+    for label, rows in (("ct112 (the output the chain starts from)", ct112), ("the final file", final)):  # 兩個檔各比一次
+        diff = [(q, decoded[q], answer) for q, answer in rows if q in decoded and decoded[q] != answer]  # 答案與解碼不同的題目
+        n_pub = sum(q.startswith("pub_q_") for q, _, _ in diff)  # 其中 Public 的題數
+        print(f"  {label}: {len(diff)} answers differ from the decoding (Public {n_pub}, Private {len(diff) - n_pub})")  # 回報題數
+        differing[label] = diff  # 留給下面逐題列出
+    for q, level, answer in differing["the final file"]:  # 逐題列出定案檔的差異
+        origin = f"changed in step {changed_in[q]}" if q in changed_in else "already so in ct112"  # 這個差異的來源
+        print(f"    {q}: decoding {level}, final file {answer} ({origin})")  # 題號、解碼答案、定案檔答案與來源
+
+
 def main():  # 命令列進入點
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
     ap.add_argument("final", help="the final file, submission_rank_ct118e_a2b4.csv")  # 要核對的最終檔
@@ -142,6 +190,8 @@ def main():  # 命令列進入點
         ap.add_argument(f"--{name}", type=Path, default=None, help=f"a stored or rebuilt copy of {name} to compare")  # 保存或重建的副本
     ap.add_argument("--write", type=Path, default=None,  # 寫出重建的中間檔
         help="write the rebuilt intermediate files here (never overwrites)")  # 說明文字：寫到這個資料夾，絕不覆寫
+    ap.add_argument("--proba", type=Path, default=None,  # 另外做期望分數解碼的比對
+        help="a <stem>_proba.csv of the pipeline: report where the final file differs from its expected-score decoding")  # 說明文字：機率檔
     args = ap.parse_args()  # 解析參數
     if args.write:  # 要寫出中間檔
         args.write.mkdir(parents=True, exist_ok=True)  # 先建立目錄
@@ -194,6 +244,10 @@ def main():  # 命令列進入點
         "Private: exactly the 12 listed questions differ from ct112")  # 檢查說明：恰好這 12 題與 ct112 不同
     e118 = dict(parse(built["ct118e"], "rebuilt ct118e", False))  # 重建的 ct118e
     check(all(e118[q] == x for q, x in final if q.startswith("pub_q_")), "Public: all 400 answers identical to ct118e")  # Public 400 題與 ct118e 完全相同
+
+    if args.proba:  # 給了機率檔：報告定案檔與純期望分數解碼的差異
+        print(f"\n== expected-score decoding of {args.proba} against the final file (a report, not a check)")  # 第五段的標題
+        compare_with_decode(args.proba, final, list(base.items()))  # ct112 的答案取自上面重建的那一份
 
     for name in ("ct112", "ct116", "ct117", "ct118d", "ct118e"):  # 另外給的保存副本
         f = getattr(args, name)  # 對應的參數
