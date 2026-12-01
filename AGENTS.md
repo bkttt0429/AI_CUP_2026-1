@@ -71,19 +71,11 @@ bash tools/run_checks.sh --all
 不同工具和成員會同時工作，這些規則是為了避免文件互相蓋掉或變亂。
 
 1. **每個事實只有一個來源。** 最終提交檔、md5 與成績一律來自 `docs/final_status.json`；`README.md` 的成績表由 `python -I tools/doc_rules.py --update` 依它產生，不要手動改，其他地方要提這些數字時改用連結。
-2. **計畫和進度寫在工作檔。** 每項工作一個 `docs/work/YYYY-MM-DD-主題.md`，開頭要有下面三個欄位。只改自己負責的工作檔，不要改別人的。
+2. **所有變更都走 pull request。** 沒有可以直接 push 到 `main` 的檔案；`README.md`、`AGENTS.md` 和 `docs/` 底下的文件不可以為了回報進度而修改，計畫和進度寫在 pull request 的說明裡。
+3. **不要新增其他文件。** 允許的文件清單在 `tools/doc_rules.py`。工具自動產生的 `PLAN.md` 等檔案不要提交。
+4. **封存的紀錄保持原樣。** `experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改；`reports/` 既有的頁面引用的也是當時的路徑。比賽期間的文字紀錄（`docs/records/`）與新舊路徑對照（`docs/layout_migration.tsv`）已自 `main` 移除，保存在 tag `report-20261128c`。
 
-   ```markdown
-   - **負責人：** 名字
-   - **狀態：** 進行中／等待中／已完成／已取消
-   - **最後更新：** YYYY-MM-DD HH:MM
-   ```
-3. **工作檔要即時更新。** 每完成一個階段、工作中斷或狀況改變，就立刻更新並推上 GitHub，讓隊友隨時可以接手。為了即時，**只有 `docs/work/` 的工作檔**可以直接 push 到 `main`。
-4. **固定文件只能走 pull request。** `README.md`、`AGENTS.md`、`docs/` 底下的固定文件，都不可以為了回報進度而修改。
-5. **不要新增其他文件。** 允許的文件清單在 `tools/doc_rules.py`。工具自動產生的 `PLAN.md` 等檔案，內容請寫進工作檔。
-6. **封存的紀錄保持原樣。** `experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改；`reports/` 既有的頁面引用的也是當時的路徑。比賽期間的文字紀錄（`docs/records/`）與新舊路徑對照（`docs/layout_migration.tsv`）已自 `main` 移除，保存在 tag `report-20261128c`。
-
-`tools/check_code_rules.py` 和 GitHub Actions 會檢查文件位置、工作檔欄位、現行文件的內部連結和成績表格；直接推到 `main` 的 commit 如果改了工作檔以外的內容，GitHub Actions 也會失敗（引入這套規則的那次推送除外）。`main` 沒有分支保護，所以失敗只會顯示紅叉，不會真的擋下來。
+`tools/check_code_rules.py` 和 GitHub Actions 會檢查文件位置、現行文件的內部連結和成績表格；直接推到 `main` 的 commit（pull request 的一般合併除外），GitHub Actions 也會失敗。`main` 沒有分支保護，所以失敗只會顯示紅叉，不會真的擋下來。
 
 ## 9. 專案慣例
 
@@ -96,7 +88,7 @@ bash tools/run_checks.sh --all
   - `scripts/nano4/`：Slurm 啟動腳本與環境安裝。
   - `tests/`：pytest 測試；部分測試以 `experiments/` 的封存程式為對象。
   - `tools/`：檢查工具與其基準檔。
-  - `docs/`：最終流程需要的現行文件（最終流程、權重清單、成績來源）；`docs/work/` 是工作檔。比賽期間的紀錄（方法紀錄、實驗登記、計畫、備忘）保存在 tag `report-20261128c` 的 `docs/records/`。
+  - `docs/`：最終流程需要的現行文件（最終流程、權重清單、成績來源）。比賽期間的紀錄（方法紀錄、實驗登記、計畫、備忘）保存在 tag `report-20261128c` 的 `docs/records/`。
   - `experiments/`：封存的實驗程式，維持原目錄深度；要執行時以 tag `pre-restructure-20261127` 的目錄結構為準。
   - `reports/`：簡報與報告網頁；`go_deck/` 是結案簡報，仍可更新（走 pull request）。
   - `results/`：最終權重與最終流程讀取的檔案；`results/archive/` 是封存的實驗結果。
