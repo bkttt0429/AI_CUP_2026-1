@@ -31,16 +31,15 @@ ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m58_decode as led  # noqa: E402  Public 帳本工具
 import m208_ledger_probe as m8  # noqa: E402  M208 的聯立求解
+import m210_profile_all as m10  # noqa: E402  M210 的子程序求解函式 one 與它讀取的共用資料 ST（本檔沿用）
 
-LEV = led.LEVELS; ST = {}; REF_FILE, REF_SCORE = "submission_rank_ct116.csv", 0.8394955  # 等級名稱、子程序共用資料；參考檔 ct116 與其 Public 分數
+LEV = led.LEVELS; ST = m10.ST; REF_FILE, REF_SCORE = "submission_rank_ct116.csv", 0.8394955  # 等級名稱、子程序共用資料；參考檔 ct116 與其 Public 分數
 OLD = {"upload_probe/used_20261117/probe_4D5D_locked.csv": 0.8347546, "upload_probe/used_20261117/probe_A2B.csv": 0.8363349, REF_FILE: REF_SCORE}  # 已有的讀數：11-17 的兩個探測檔與 ct116
 NEW = {"upload_probe/probe_2D3D.csv": 0.8347546, "upload_probe/probe_3D4D.csv": 0.8369955, "upload_probe/probe_C2B.csv": 0.8417364, "upload_probe/probe_5D4D.csv": 0.8363349}  # 11-18 四個邊界探測檔的讀數
 SPECIAL = {"pub_q_0103": "B", "pub_q_0157": "4D"}  # ct117 的兩題特別改動
 
 
-def one(task):  # 子程序：固定一題的一個真值後求解
-    q, c = task; a_, cost = m8.solve(ST["pub"], ST["cand"], ST["obs"], ST["prior"], ST["counts"], fix=(q, c), time_limit=150)  # 固定（題目, 真值）求最便宜的聯立解
-    return q, c, (cost if isinstance(a_, dict) else None), (a_ == "timeout")  # 回傳成本（無解為 None）與是否逾時
+one = m10.one  # 子程序固定一題的一個真值後求解：與 M210 相同，直接沿用（它讀 m10.ST，也就是上面的 ST）
 
 
 def main():  # 主流程：重解帳本並依登錄的規則建出 ct118

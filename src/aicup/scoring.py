@@ -21,11 +21,16 @@ TRAIN_DIR = Path(os.environ["AICUP_TRAIN_DIR"]) if os.environ.get("AICUP_TRAIN_D
 _FEATURES = None  # 每個工作程序的 KataGo 特徵物件，由 init_worker 建立
 
 
+def make_features(config):  # 建立 KataGo 特徵物件（本模組與 scripts/trunk_extract.py 的 init_worker 共用）
+    """依模型設定建立 19 路棋盤的 KataGo 特徵物件；在工作程序內呼叫。"""
+    from katago.game.features import Features  # 在工作程序內匯入 KataGo 特徵類別
+    return Features(config, 19)  # 依模型設定建立 19 路棋盤的特徵物件
+
+
 def init_worker(config):  # 工作程序的初始化函式
     """Pool initializer: build KataGo Features once per worker process."""
     global _FEATURES  # 要寫入模組層級的特徵物件
-    from katago.game.features import Features  # 在工作程序內匯入 KataGo 特徵類別
-    _FEATURES = Features(config, 19)  # 依模型設定建立 19 路棋盤的特徵物件
+    _FEATURES = make_features(config)  # 每個工作程序建立一次特徵物件
 
 
 def extract(task):  # 工作程序：抽出一局的逐手輸入

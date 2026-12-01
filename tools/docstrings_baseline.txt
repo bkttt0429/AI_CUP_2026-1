@@ -66,7 +66,6 @@ scripts/m_series/m129_bundle2.py:main.keep_old
 scripts/m_series/m137b_build.py:<module>
 scripts/m_series/m137b_build.py:fit
 scripts/m_series/m137f_build2.py:<module>
-scripts/m_series/m137f_build2.py:fit
 scripts/m_series/m137f_build2.py:guard2
 scripts/m_series/m141_opp_lookalike.py:<module>
 scripts/m_series/m141_opp_lookalike.py:fit
@@ -86,7 +85,6 @@ scripts/m_series/m208_ledger_probe.py:<module>
 scripts/m_series/m208_ledger_probe.py:solve
 scripts/m_series/m210_profile_all.py:<module>
 scripts/m_series/m211_ledger_ct116.py:<module>
-scripts/m_series/m211_ledger_ct116.py:solve
 scripts/m_series/m220_local.py:<module>
 scripts/m_series/m220_resolve.py:<module>
 scripts/m_series/m222_update.py:<module>

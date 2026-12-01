@@ -12,54 +12,20 @@ Prior: the pooled posterior behind ct112. For the questions of the two probes: t
   python -I scripts/m_series/m208_ledger_probe.py
 """
 import json  # 讀寫帳本與結果
-import math  # 對數與指數
 import sys  # 設定模組搜尋路徑
 from pathlib import Path  # 處理檔案路徑
 
 import numpy as np  # 陣列運算
-from scipy.optimize import Bounds, LinearConstraint, milp  # 0/1 整數規劃求解器
-from scipy.sparse import lil_matrix  # 稀疏的約束矩陣
 
 ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m58_decode as led  # noqa: E402  Public 帳本：上傳紀錄、分數分解與單題計分
+import m208_ledger_probe as m8  # noqa: E402  M208 的聯立求解與單題真值權重（本檔沿用）
 
 LEV = led.LEVELS; PROBES = {"upload_probe/probe_4D5D_locked.csv": 0.8347546, "upload_probe/probe_A2B.csv": 0.8363349, "submission_rank_ct116.csv": 0.8394955}  # 等級名稱；兩個探測檔與 ct116 的 Public 分數
 
 
-def solve(qs, cand, obs, prior, counts=None, fix=None, time_limit=120):  # 求最便宜的聯立真值配置（可加組成等式、固定某題真值）
-    """(assignment, cost) of the cheapest joint truth assignment; counts: {level index: exact number of questions} over qs."""
-    var = [(q, c) for q in qs for c in cand[q]]; idx = {v: i for i, v in enumerate(var)}; cost = np.array([-math.log(max(prior[q][c], 1e-6)) for q, c in var])  # 變數＝(題目, 候選真值)；成本＝負對數先驗
-    n_rows = len(qs) + 2 * len(obs) + (10 if counts else 0); A = lil_matrix((n_rows, len(var))); lo = np.zeros(n_rows); hi = np.zeros(n_rows)  # 約束列：每題一列、每筆上傳兩列、組成十列
-    for r, q in enumerate(qs):  # 每題恰有一個真值
-        for c in cand[q]:  # 該題的每個候選真值
-            A[r, idx[(q, c)]] = 1  # 係數為 1
-        lo[r] = hi[r] = 1  # 加總等於 1
-    for k, o in enumerate(obs):  # 每筆上傳
-        rx, ry = len(qs) + 2 * k, len(qs) + 2 * k + 1  # 這筆上傳的兩列：完全正確數與差一級以內數
-        for q, (d0, d1) in o["moves"].items():  # 這筆上傳相對於 ct9 改動的每一題
-            for c in cand[q]:  # 每個候選真值
-                x, y = led.xy(d0, d1, c)  # 在該真值下這個改動對兩個計數的增量
-                if x:  # 完全正確數有變
-                    A[rx, idx[(q, c)]] = x  # 填入係數
-                if y:  # 差一級以內數有變
-                    A[ry, idx[(q, c)]] = y  # 填入係數
-        lo[rx] = hi[rx] = o["X"]; lo[ry] = hi[ry] = o["Y"]  # 等於由分數解出的精確計數
-    if counts:  # 加上 Public 的等級組成
-        base = len(qs) + 2 * len(obs)  # 組成約束的起始列
-        for (q, c), i in idx.items():  # 每個變數
-            A[base + c, i] = 1  # 計入等級 c 的題數
-        for c in range(10):  # 每個等級
-            lo[base + c] = hi[base + c] = counts[c]  # 等於量到的題數
-    lb = np.zeros(len(var)); ub = np.ones(len(var))  # 0/1 變數的上下界
-    if fix:  # 固定某題的真值
-        if fix not in idx:  # 該真值不在候選內
-            return None, None  # 視為無解
-        lb[idx[fix]] = 1  # 強制選這個真值
-    res = milp(cost, constraints=LinearConstraint(A.tocsr(), lo, hi), integrality=np.ones(len(var)), bounds=Bounds(lb, ub), options={"time_limit": time_limit})  # 求解整數規劃（有時限）
-    if res.status != 0 or res.x is None:  # 沒有解或逾時
-        return ("timeout" if res.status == 1 else None), None  # 逾時與無解分開回報
-    return {q: c for (q, c), v in zip(var, res.x) if v > 0.5}, float(cost @ np.round(res.x))  # 回傳各題真值與總成本
+solve = m8.solve  # 聯立求解與 M208 相同，直接沿用
 
 
 def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯立求解
@@ -77,14 +43,7 @@ def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯�
     groups = {"A -> B probe (7)": [q for q in pub if pa[q] != c112[q]], "4D -> 5D push, pool disagrees (3)": [q for q in pub if pl[q] != c112[q]]}  # 要剖析的題組：A→B 探測與合併層不同意的 4D→5D 推移
 
     def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重
-        w = {}  # 各真值的最低成本
-        for c in cand[q]:  # 每個候選真值
-            a_, cost = solve(qs, cand, obs, prior, cnt, fix=(q, c), time_limit=90)  # 固定這個真值求最便宜的聯立解
-            if isinstance(a_, dict):  # 可行時
-                w[c] = cost  # 記下成本
-        if not w:  # 全部不可行
-            return {}  # 沒有權重
-        m = min(w.values()); w = {c: math.exp(-(v - m)) for c, v in w.items()}; t = sum(w.values()); return {c: v / t for c, v in w.items()}  # 權重＝exp(-成本差)，正規化後回傳
+        return m8.truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在 m208_ledger_probe.py 的 truth_weights（重複函式合併後的共用版本）
     rep = {}  # 報告
     for gname, qg in groups.items():  # 每個題組
         print(f"\n== {gname}: truth weights (ledger + probes | + composition); the answer of ct112; the pooled posterior alone")  # 題組標題

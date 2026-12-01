@@ -57,11 +57,7 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
 
     def embed(src, rows, subj):  # 以評估模式計算一批對局的向量
         """Unit vectors of games `rows` of `src` (G or the test dict) with subject colours `subj` (the games as stored: no symmetry)."""
-        net.eval(); out = np.zeros((len(rows), D_OUT), np.float32)  # 切換到評估模式
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不記錄梯度、bf16 計算
-            for i in range(0, len(rows), 1024):  # 每批 1024 局
-                r = rows[i:i + 1024]; out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 該批對局的向量
-        net.train(); return out  # 切回訓練模式並回傳
+        return base.embed_games(src, rows, subj, net, tb, D_OUT)  # 本體在 m88_seqid.py 的 embed_games（重複函式合併後的共用版本）
 
     hk = np.array([gidx[k] for k in q["qkey"][2 * int(q["Q"]):2 * int(q["Q"]) + int(q["H"])] if k in gidx], dtype=np.int64)  # 留出的本人對局（查詢檔中的 H 段）
     if not len(hk):  # 冒煙測試的子集可能沒有任何留出對局：用幾個假查詢讓程式路徑照常執行
@@ -69,13 +65,7 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
     h_truth = owner[hk]; seen = (G["fold"][hk] != v) | (len(hk) <= 8)  # 正確玩家；本網路訓練過其玩家的留出局
 
     def evaluate(step):  # 留出對局的認人評估
-        rows = np.flatnonzero(~is_held & (owner < C)); E = embed(G, rows, G["SUBJ"][rows]); Pm = np.zeros((C, D_OUT)); np.add.at(Pm, owner[rows], E); Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 每位玩家的原型 = 非留出對局向量和的單位向量
-        S = embed(G, hk, G["SUBJ"][hk]) @ Pm.T; r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); res = {"step": step}  # 留出對局對各原型的相似度與正確玩家的名次
-        for name, s in (("seen", seen), ("unseen", ~seen)):  # 訓練過與沒訓練過其玩家的兩組
-            if s.any():  # 該組有對局時
-                res[name] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 該組的 top-1/5/20
-        log(f"  step {step}: held-out own games " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if k != "step"))  # 記錄評估結果
-        return res, Pm  # 回傳結果與原型
+        return base.evaluate_held(step, C, D_OUT, G, embed, h_truth, hk, is_held, log, owner, seen)  # 本體在 m88_seqid.py 的 evaluate_held（重複函式合併後的共用版本）
 
     net.train(); ar = np.arange(P_EP); tl = ta = 0.0; t_last = time.time(); ev_steps = set(range(base.EVAL_EVERY, steps + 1, base.EVAL_EVERY)) | {steps}  # 訓練狀態與評估的步數
     for step in range(start, steps):  # 訓練迴圈（續跑時從中途開始）

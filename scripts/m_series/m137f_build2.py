@@ -25,29 +25,23 @@ from pathlib import Path  # 處理檔案路徑
 
 import numpy as np  # 陣列運算
 import pandas as pd  # 讀取 CSV 與依題目分組加總
-import torch  # 以 LBFGS 擬合合併係數
 
 ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m103_stability as m3  # noqa: E402  M103 的錨點證據計算與共用設定
 import m110_fusion as mf  # noqa: E402  提供 ct75u 規則的決策
 import m123_lookalike_sym as la  # noqa: E402  「長得像的人」讀數（M123）
+import m137b_build as mb7  # noqa: E402  M137b 的兩條防護、合併係數的擬合與套用、測試端證據（本檔沿用）
 from aicup.metric import LEVELS  # noqa: E402  十個等級的名稱
 from aicup.qeval import SIZES, balanced_mean_over_n, paired_diff  # noqa: E402  題目大小、類別平衡分數與成對差檢定
 
 b, s2, mb, ES, FOLDS, REC, SM = m3.b, m3.s2, m3.mb, m3.ES, m3.FOLDS, m3.REC, m3.SM  # 沿用 M103 的模組、路徑、折、配方表與計分矩陣
 CACHE = ROOT / "results/m84_cache"; FIVE = ("v3", "v5", "s2", "s3c", "s3"); NAMES = ("v44",) + FIVE; STAT = "m15"  # 快取位置、五個投票配方、六個錨點來源與分帶統計量 m15
-W_FIN = {5: 0.5, 10: 0.5, 20: 0.1}; RIDGE = 1e-3  # 長得像的人的手工權重（依局數）與 L2 收縮強度
-DROPS = [(LEVELS.index("A"), None), (LEVELS.index("5D"), LEVELS.index("6D"))]  # 原本兩條防護：不移出 A、不做 5D→6D
+W_FIN = {5: 0.5, 10: 0.5, 20: 0.1}  # 長得像的人的手工權重（依局數）
 VARIANTS = {"L0": (False, True, True)}  # 只做 L0；要學的項目：（偏移、alpha、來源權重）
 
 
-def keep_old(d_new, d_old):  # 套用原本兩條防護：違反的改動還原成舊答案
-    d = d_new.copy()  # 從新決策出發
-    for o, w_ in DROPS:  # 逐條防護
-        m = (d_old == o) & (d_new != d_old) if w_ is None else (d_old == o) & (d_new == w_)  # 找出違反這條防護的題目
-        d[m] = d_old[m]  # 改回舊答案
-    return d  # 回傳加防護後的決策
+keep_old, fit, apply = mb7.keep_old, mb7.fit, mb7.apply  # 原本兩條防護、合併係數的擬合與套用都與 M137b 相同，直接沿用（本檔只用的 L0 在兩檔的 VARIANTS 定義相同）
 
 
 def guard2(d_new, ref):  # 修訂後的四條防護
@@ -57,39 +51,6 @@ def guard2(d_new, ref):  # 修訂後的四條防護
     m = (((ref == A_) | (ref == D_)) & (d_new != ref)) | ((ref == D5) & (d_new == D6)) | (np.abs(d_new - ref) >= 2)  # 違反任一條防護的題目
     d[m] = ref[m]  # 改回參考答案
     return d  # 回傳加防護後的決策
-
-
-def fit(X, y, n, w, variant, steps=300):  # 依題目大小擬合一個版本的合併係數
-    """{size: (theta [8] = alpha, six betas, gamma; offset [10])} of one variant."""
-    use_b, use_a, use_s = VARIANTS[variant]; out = {}  # 取出這個版本要學哪些項
-    free = torch.tensor([1.0 if use_a else 0.0] + [1.0 if use_s else 0.0] * 7, dtype=torch.float64)  # 遮罩：哪些係數可以離開初始值
-    for s in SIZES:  # 每種題目大小各擬合一組
-        m = n == s  # 這個大小的題目
-        lp, R = torch.tensor(X["logp"][m]), torch.tensor(X["R"][m]); L = torch.stack([torch.tensor(X[k][m]) for k in NAMES], 0)  # 基礎對數機率、長得像的人讀數、六個來源的證據
-        yt, wt = torch.tensor(y[m]), torch.tensor(w[m])  # 真實等級與類別平衡權重
-        th0 = torch.tensor([1.0] + [1.0 if k == "v5" else 0.0 for k in NAMES] + [W_FIN[s]], dtype=torch.float64)  # 初始值＝手工規則（alpha 1、只有 v5 為 1、gamma 用手工權重）
-        dl = torch.zeros(8, dtype=torch.float64, requires_grad=True); bias = torch.zeros(10, dtype=torch.float64, requires_grad=True)  # 要學的係數增量與 10 維等級偏移
-        opt = torch.optim.LBFGS([dl, bias], lr=0.5, max_iter=steps, line_search_fn="strong_wolfe")  # 以 LBFGS（強 Wolfe 線搜尋）同時最佳化係數增量與偏移
-
-        def closure():  # LBFGS 每次評估損失時呼叫
-            opt.zero_grad()  # 清除上一次的梯度
-            th = th0 + free * dl; bb = bias if use_b else bias * 0.0  # 目前的係數；不學偏移時偏移為 0
-            z = th[0] * lp + (th[1:7, None, None] * L).sum(0) + th[7] * R + bb  # 對數線性合併的 logit
-            loss = (torch.nn.functional.cross_entropy(z, yt, reduction="none") * wt).sum() / wt.sum() + RIDGE * (((free * dl) ** 2).sum() + (bb ** 2).sum())  # 類別平衡交叉熵加上對初始值的 L2 收縮
-            loss.backward()  # 反向傳播求梯度
-            return loss  # 交給 LBFGS
-        opt.step(closure)  # 執行最佳化
-        out[s] = ((th0 + free * dl).detach().numpy().copy(), (bias.detach().numpy().copy() if use_b else np.zeros(10)))  # 存下這個大小的係數與偏移
-    return out  # 回傳各大小的係數
-
-
-def apply(coef, X, n):  # 以擬合的係數算出合併後的後驗
-    P = np.zeros_like(X["logp"])  # 輸出的後驗機率
-    for s in sorted(set(int(x) for x in n)):  # 逐一處理出現的題目大小
-        m = n == s; th, bias = coef[s]  # 這個大小的題目與係數
-        z = th[0] * X["logp"][m] + sum(th[1 + i] * X[k][m] for i, k in enumerate(NAMES)) + th[7] * X["R"][m] + bias  # 合併的 logit
-        z = z - z.max(1, keepdims=True); e = np.exp(z); P[m] = e / e.sum(1, keepdims=True)  # 數值穩定的 softmax
-    return P  # 回傳後驗
 
 
 def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
@@ -172,18 +133,10 @@ def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     Leq = pd.DataFrame(m3.test_evidence(V, T, "enc", 0, 1, m3.R_ENC, 1)).groupby(T["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 測試端編碼器證據（每題加總）
 
     def evidence_of(rec):  # 依配方表算測試端各來源的每題證據
-        LQ = {}  # 各來源的每題證據
-        for name in NAMES:  # 六個來源
-            idn, enc, cc, temp, pi0, bmin, sc = rec[name]; Lq = pd.DataFrame(m3.test_evidence(V, T, idn, cc, pi0, sc, bmin)).groupby(T[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy(); LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 每題加總，加上編碼器證據與降溫
-        return LQ  # 回傳各來源證據
+        return mb7.evidence_table(rec, Leq, T, Tq, V, qids)  # 本體在 m137b_build.py 的 evidence_table（重複函式合併後的共用版本）
 
     def compose(P, LQ):  # 重現 ct44 與 ct75u 的手工組成規則
-        dR, dA = {}, {}  # 各來源的邊界區決策與全域決策
-        for name in LQ:  # 逐一來源
-            d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6); dR[name] = np.where(locked, l28, dr); dA[name] = np.where(locked, l28, da)  # 邊界區決策；鎖定題固定為 ct28 的答案
-        base = np.where(locked, l28, d0); d44 = dR["v44"]; keep = d44 != base; fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44)); vR = np.stack([dR[k] for k in FIVE]); vA = np.stack([dA[k] for k in FIVE])  # 起點＝ct44 的答案，ct44 沒改的題在 v3、v5 一致時採 v5；五個投票來源的兩種決策疊成陣列
-        rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44); out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base); fin[rev] = vR[0][rev]; fin[out] = vA[0][out]  # ct44 改過的題五票一致反對時改用該票；未改過的題在邊界區外五票一致時改答案
-        return d44, fin  # 回傳 ct44 與 ct75u 規則的答案
+        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(P9, evidence_of(rec0)); assert (lev[d44_0] == c44).all() and (lev[fin_0] == c75u).all(); print("checks: with the learned pool off the builder reproduces the files ct44 and ct75u")  # 檢查：不用學出來的合併時要逐題重現 ct44 與 ct75u
     ti = np.flatnonzero(q["qtest"] >= 0); tgt = ti[q["side"][ti] == 0]; tgt = tgt[np.argsort(q["qtest"][tgt])]; assert len(tgt) == len(tqid) == 10000; qpos = {x: i for i, x in enumerate(qids)}; gq = np.array([qpos[x] for x in tqid]); tq = np.zeros((NM, 800, 128))  # 測試局本人側的查詢列，對應到 800 題
     for m in range(NM):  # 每個網路

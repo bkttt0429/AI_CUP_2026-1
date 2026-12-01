@@ -32,6 +32,12 @@ OUT, CK = ROOT / "results/m161p", Path("/work/u2507115/m161p_ckpt")  # 輸出資
 BANDS = [(1, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]; EMA = 0.95  # 依玩家局數分帶報告 top-1；原型記憶庫的 EMA 係數
 
 
+def band_summary(S, sel, band, h_truth, hk, share):  # 彙整一組留出局的認人準度（M161p、M161q 的訓練函式共用）
+    """S 是留出局對各玩家的相似度、sel 是要統計的留出局遮罩；回傳 top-1／5／20、各局數帶的 top-1 與依局數帶加權的 top-1。band、h_truth、hk、share 是呼叫端訓練函式內的同名變數。"""
+    r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); t1 = np.array([float((r[sel & (band == k)] == 0).mean()) if (sel & (band == k)).any() else np.nan for k in range(len(BANDS))]); ok = np.isfinite(t1)  # 真實玩家的名次與各局數帶的 top-1
+    return {"n": int(sel.sum()), "top1": float((r[sel] == 0).mean()), "top5": float((r[sel] < 5).mean()), "top20": float((r[sel] < 20).mean()), "by_band": [None if not np.isfinite(x) else float(x) for x in t1], "top1w": float((share[ok] * t1[ok]).sum() / max(share[ok].sum(), 1e-12))}  # top-1／5／20、各帶與列數加權的 top-1
+
+
 def train_one(v, seed, G, Tt, steps, log, gamma=1.0, bank_kind="none", margin=0.0, mask=0.0, warm_b=3000, ramp_b=2000, refresh=1000):  # 訓練一個網路並寫出輸出
     import torch  # 在子程序內才匯入 torch
     F = torch.nn.functional; OUT.mkdir(parents=True, exist_ok=True); CK.mkdir(parents=True, exist_ok=True); dev = "cuda"; tag = f"{v}_s{seed}"; P_EP, M_EP, D_OUT, NETS = base.P_EP, base.M_EP, base.D_OUT, base.NETS  # 建立資料夾；每個 episode 的玩家數與每人局數、輸出維度、網路清單
@@ -58,11 +64,7 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, bank_kind="none", margin=0.
             start = steps; best = st["best"]; best_state = st["best_state"]; hist = st.get("hist", []); log(f"finished checkpoint found, best {best}")  # 跳過訓練，直接用最佳狀態
 
     def embed(src, rows, subj):  # 對指定的局與一方算出身分向量
-        net.eval(); out = np.zeros((len(rows), D_OUT), np.float32)  # 評估模式與輸出陣列
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度，以 bf16 推論
-            for i in range(0, len(rows), 1024):  # 每批 1024 局
-                r = rows[i:i + 1024]; out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 送入網路取得向量
-        net.train(); return out  # 切回訓練模式並回傳
+        return base.embed_games(src, rows, subj, net, tb, D_OUT)  # 本體在 m88_seqid.py 的 embed_games（重複函式合併後的共用版本）
 
     def train_protos():  # 以目前的網路算出全體訓練玩家的原型
         E = embed(G, all_rows, G["SUBJ"][all_rows]); S = np.zeros((C, D_OUT)); np.add.at(S, owner[all_rows], E); S /= np.maximum(cnt, 1)[:, None]; n = np.linalg.norm(S, axis=1)  # 每位玩家訓練局向量的平均與其長度
@@ -74,8 +76,7 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, bank_kind="none", margin=0.
     h_truth = owner[hk]; seen = (G["fold"][hk] != v) | (len(hk) <= 8); band = np.array([next((k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi), 0) for n in cnt[h_truth]]); share = np.array([cnt[(cnt >= lo) & (cnt < hi)].sum() for lo, hi in BANDS]) / max(cnt.sum(), 1)  # 留出局的真實玩家、是否訓練過、局數帶與各帶的列數占比
 
     def summary(S, sel):  # 彙整一組留出局的認人準度
-        r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); t1 = np.array([float((r[sel & (band == k)] == 0).mean()) if (sel & (band == k)).any() else np.nan for k in range(len(BANDS))]); ok = np.isfinite(t1)  # 真實玩家的名次與各局數帶的 top-1
-        return {"n": int(sel.sum()), "top1": float((r[sel] == 0).mean()), "top5": float((r[sel] < 5).mean()), "top20": float((r[sel] < 20).mean()), "by_band": [None if not np.isfinite(x) else float(x) for x in t1], "top1w": float((share[ok] * t1[ok]).sum() / max(share[ok].sum(), 1e-12))}  # top-1／5／20、各帶與列數加權的 top-1
+        return band_summary(S, sel, band, h_truth, hk, share)  # 本體在本檔的 band_summary（重複函式合併後的共用版本）
 
     def evaluate(step):  # 評估：留出本人局對全體玩家的原型
         rows = np.flatnonzero(~is_held & (owner < C)); E = embed(G, rows, G["SUBJ"][rows]); Pm = np.zeros((C, D_OUT)); np.add.at(Pm, owner[rows], E); Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 以非留出局算出每位玩家的單位原型

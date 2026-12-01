@@ -143,12 +143,7 @@ def main():  # 命令列進入點
         return LQ  # 回傳各配方的證據
 
     def compose(P, LQ):  # 組出 ct44 與 ct75u 的答案
-        dR, dA = {}, {}  # 各配方的邊界區決策與不受限決策
-        for name in LQ:  # 逐一配方
-            d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6); dR[name] = np.where(locked, l28, dr); dA[name] = np.where(locked, l28, da)  # 兩種決策；鎖定題維持 ct28
-        base = np.where(locked, l28, d0); d44 = dR["v44"]; keep = d44 != base; fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44)); vR = np.stack([dR[k] for k in FIVE]); vA = np.stack([dA[k] for k in FIVE])  # 基礎答案、ct44 答案與 ct75s 型規則；五個配方的票
-        rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44); out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base); fin[rev] = vR[0][rev]; fin[out] = vA[0][out]  # 全票才推翻 ct44 的改動、全票才動邊界區以外的題
-        return d44, fin  # 回傳 ct44 與 ct75u 的答案
+        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(P9, evidence_of(0)); assert (lev[d44_0] == c44).all(), int((lev[d44_0] != c44).sum()); assert (lev[fin_0] == c75u).all(), int((lev[fin_0] != c75u).sum()); print("checks: with every switch off the builder reproduces the files ct44 and ct75u")  # 全部關閉時必須重現 ct44 與 ct75u
     ti = np.flatnonzero(q["qtest"] >= 0); tgt = ti[q["side"][ti] == 0]; tgt = tgt[np.argsort(q["qtest"][tgt])]; assert len(tgt) == len(tqid) == 10000; qpos = {x: i for i, x in enumerate(qids)}; gq = np.array([qpos[x] for x in tqid]); tq = np.zeros((NM, 800, 128))  # 測試端目標方查詢（依測試對局排序）與每局所屬的題
     for m in range(NM):  # 逐一成員

@@ -103,6 +103,13 @@ def orient_ids(toks):  # 方位 token 轉成整數 id
     return np.array(out, dtype=np.int16)  # 回傳 id 陣列
 
 
+def best_margin(x, ex):  # 取最高分的候選人與領先第二名的差
+    if ex >= 0:  # 有要排除的候選人（本人）
+        x = x.copy(); x[ex] = -np.inf  # 本人的分數設為負無限大
+    o = np.argpartition(-x, 1)[:2]; o = o[np.argsort(-x[o])]  # 取前兩名並排序
+    return int(o[0]), float(x[o[0]] - x[o[1]])  # 第一名索引與 margin
+
+
 def game_view(args):  # 從目標方的視角萃取一局的成分輸入（多行程工作函式）
     """(mark, opening keys [t,4], style features [31], local ids, orient ids, hd class) of one game seen from the target (target = B)."""
     sgf, color = args  # 棋譜與目標方實際顏色

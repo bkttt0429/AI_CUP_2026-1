@@ -78,6 +78,14 @@ def apply(coef, X, n):  # 以擬合的係數算出合併後的後驗
     return P  # 回傳後驗
 
 
+def evidence_table(rec, Leq, T, Tq, V, qids):  # 依配方表算測試端各來源的每題證據（M137b、M137f 的建檔流程共用）
+    """rec 是配方表；回傳 {來源: 每題證據}。Leq、T、Tq、V、qids 是呼叫端 main 內的同名變數（編碼器證據、測試端輸出、降溫係數、驗證端輸出、題號）。"""
+    LQ = {}  # 各來源的每題證據
+    for name in NAMES:  # 六個來源
+        idn, enc, cc, temp, pi0, bmin, sc = rec[name]; Lq = pd.DataFrame(m3.test_evidence(V, T, idn, cc, pi0, sc, bmin)).groupby(T[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy(); LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 每題加總，加上編碼器證據與降溫
+    return LQ  # 回傳各來源證據
+
+
 def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0]); ap.add_argument("--name", default="ct105"); ap.add_argument("--no-build", action="store_true"); ap.add_argument("--json", default="m137b_build.json"); a_ = ap.parse_args()  # 參數：輸出檔名、只檢定不建檔、報告檔名
     pj = json.load(open(ROOT / "results/r_variants/m129_bundle2.json")); scale = pj["density_ratio"]  # 讀入 M129 算好的各 m15 來源密度比
@@ -163,18 +171,10 @@ def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     Leq = pd.DataFrame(m3.test_evidence(V, T, "enc", 0, 1, m3.R_ENC, 1)).groupby(T["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 測試端編碼器證據（每題加總）
 
     def evidence_of(rec):  # 依配方表算測試端各來源的每題證據
-        LQ = {}  # 各來源的每題證據
-        for name in NAMES:  # 六個來源
-            idn, enc, cc, temp, pi0, bmin, sc = rec[name]; Lq = pd.DataFrame(m3.test_evidence(V, T, idn, cc, pi0, sc, bmin)).groupby(T[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy(); LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 每題加總，加上編碼器證據與降溫
-        return LQ  # 回傳各來源證據
+        return evidence_table(rec, Leq, T, Tq, V, qids)  # 本體在本檔的 evidence_table（重複函式合併後的共用版本）
 
     def compose(P, LQ):  # 重現 ct44 與 ct75u 的手工組成規則
-        dR, dA = {}, {}  # 各來源的邊界區決策與全域決策
-        for name in LQ:  # 逐一來源
-            d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6); dR[name] = np.where(locked, l28, dr); dA[name] = np.where(locked, l28, da)  # 邊界區決策；鎖定題固定為 ct28 的答案
-        base = np.where(locked, l28, d0); d44 = dR["v44"]; keep = d44 != base; fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44)); vR = np.stack([dR[k] for k in FIVE]); vA = np.stack([dA[k] for k in FIVE])  # 起點＝ct44 的答案，ct44 沒改的題在 v3、v5 一致時採 v5；五個投票來源的兩種決策疊成陣列
-        rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44); out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base); fin[rev] = vR[0][rev]; fin[out] = vA[0][out]  # ct44 改過的題五票一致反對時改用該票；未改過的題在邊界區外五票一致時改答案
-        return d44, fin  # 回傳 ct44 與 ct75u 規則的答案
+        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(P9, evidence_of(rec0)); assert (lev[d44_0] == c44).all() and (lev[fin_0] == c75u).all(); print("checks: with the learned pool off the builder reproduces the files ct44 and ct75u")  # 檢查：不用學出來的合併時要逐題重現 ct44 與 ct75u
     ti = np.flatnonzero(q["qtest"] >= 0); tgt = ti[q["side"][ti] == 0]; tgt = tgt[np.argsort(q["qtest"][tgt])]; assert len(tgt) == len(tqid) == 10000; qpos = {x: i for i, x in enumerate(qids)}; gq = np.array([qpos[x] for x in tqid]); tq = np.zeros((NM, 800, 128))  # 測試局本人側的查詢列，對應到 800 題
     for m in range(NM):  # 每個網路

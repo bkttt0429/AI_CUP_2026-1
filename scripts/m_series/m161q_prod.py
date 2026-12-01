@@ -27,6 +27,7 @@ ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m88_seqid as base  # noqa: E402  M88 的資料載入、序列模型與常數
 from m112_idaug import sym_table  # noqa: E402  八種盤面對稱的座標對照表
+import m161p_prod as m61p  # noqa: E402  M161p 的分帶彙整函式 band_summary（本檔沿用）
 
 OUT, CK = ROOT / "results/m161q", Path("/work/u2507115/m161q_ckpt")  # 輸出資料夾與檢查點資料夾
 BANDS = [(1, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]  # 依玩家局數分帶報告 top-1
@@ -59,11 +60,7 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, centres=True, mask=0.3, war
             start = steps; best = st["best"]; best_state = st["best_state"]; best_wc = st.get("best_wc"); hist = st.get("hist", []); log(f"finished checkpoint found, best {best}")  # 跳過訓練，直接用最佳狀態與最佳中心
 
     def embed(src, rows, subj):  # 對指定的局與一方算出身分向量
-        net.eval(); out = np.zeros((len(rows), D_OUT), np.float32)  # 評估模式與輸出陣列
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度，以 bf16 推論
-            for i in range(0, len(rows), 1024):  # 每批 1024 局
-                r = rows[i:i + 1024]; out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 送入網路取得向量
-        net.train(); return out  # 切回訓練模式並回傳
+        return base.embed_games(src, rows, subj, net, tb, D_OUT)  # 本體在 m88_seqid.py 的 embed_games（重複函式合併後的共用版本）
 
     def train_protos():  # 以目前的網路算出全體訓練玩家的單位原型
         E = embed(G, all_rows, G["SUBJ"][all_rows]); S = np.zeros((C, D_OUT)); np.add.at(S, owner[all_rows], E); S /= np.maximum(np.linalg.norm(S, axis=1, keepdims=True), 1e-12)  # 每位玩家訓練局向量的和，正規化成單位向量
@@ -80,8 +77,7 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, centres=True, mask=0.3, war
     h_truth = owner[hk]; seen = (G["fold"][hk] != v) | (len(hk) <= 8); band = np.array([next((k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi), 0) for n in cnt[h_truth]]); share = np.array([cnt[(cnt >= lo) & (cnt < hi)].sum() for lo, hi in BANDS]) / max(cnt.sum(), 1)  # 留出局的真實玩家、是否訓練過、局數帶與各帶的列數占比
 
     def summary(S, sel):  # 彙整一組留出局的認人準度
-        r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); t1 = np.array([float((r[sel & (band == k)] == 0).mean()) if (sel & (band == k)).any() else np.nan for k in range(len(BANDS))]); ok = np.isfinite(t1)  # 真實玩家的名次與各局數帶的 top-1
-        return {"n": int(sel.sum()), "top1": float((r[sel] == 0).mean()), "top5": float((r[sel] < 5).mean()), "top20": float((r[sel] < 20).mean()), "by_band": [None if not np.isfinite(x) else float(x) for x in t1], "top1w": float((share[ok] * t1[ok]).sum() / max(share[ok].sum(), 1e-12))}  # top-1／5／20、各帶與列數加權的 top-1
+        return m61p.band_summary(S, sel, band, h_truth, hk, share)  # 本體在 m161p_prod.py 的 band_summary（重複函式合併後的共用版本）
 
     def line(x):  # 把一組評估結果排成一行文字
         return f"top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}; by games " + "  ".join(f"{lo}+ {('-' if b is None else format(b, '.3f'))}" for (lo, hi), b in zip(BANDS, x["by_band"])) + f"; weighted by rows {x['top1w']:.3f}"  # top-1／5／20、各局數帶與列數加權的 top-1
