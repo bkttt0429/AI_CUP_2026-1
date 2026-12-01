@@ -1504,9 +1504,8 @@ def rfeat(args):  # rfeat 子命令：先算好 R 特徵快取
     return 0  # 成功
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    parser.add_argument("cmd", choices=("build", "rfeat", "train", "compare"))  # 子命令
+def add_experiment_arguments(parser):  # 註冊各實驗選項的命令列參數
+    """main 的參數定義段：把輸出與快取目錄、compare 與 build 的選項，以及 section 4M 各實驗的訓練開關加到 parser，沒有回傳值。"""
     parser.add_argument("--out", default=str(ROOT / "results/trunk_seq"))  # train 的結果檔與 compare 的比較結果的輸出目錄
     parser.add_argument("--cache", default=str(ROOT / "results/trunk_seq"), help="the score arrays and R features")  # 分數陣列與 R 特徵的快取目錄
     parser.add_argument("--val-folds", type=int, nargs="+", default=None)  # compare：多個驗證折
@@ -1589,6 +1588,12 @@ def main(argv=None):  # 命令列進入點
         "block holds the opponent's centred log p (results/scores_opp_hd[_x40]; tag -oh)")  # 說明後半：分數來源目錄與 tag
     parser.add_argument("--opp-hsl-r", action="store_true",  # section 4M M14：另把對手 HSL 題目特徵併入 R
         help="section 4M M14: --opp-hsl, and the 39 opponent-HSL question features join R (64 -> 103; tag -ohr)")  # 說明文字：39 個對手 HSL 特徵併入 R（64 變 103）
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+    parser.add_argument("cmd", choices=("build", "rfeat", "train", "compare"))  # 子命令
+    add_experiment_arguments(parser)  # 定義子命令以外的各項參數
     parser.add_argument("--s-dim", type=int, default=192,  # S 臂的寬度（section 4M M21b）
         help="S arm width (section 4M M21b; tag -d<dim>l<layers> when not 192/4)")  # 說明文字：非 192/4 時 tag 帶上寬深
     parser.add_argument("--s-layers", type=int, default=4, help="S arm depth")  # S 臂的層數

@@ -88,6 +88,41 @@ def opp_reading(vecs, protos, labels, beta, owner, n_q, use):  # 對手側讀數
     return out / np.maximum(cnt, 1.0)[:, None], cnt  # 回傳每題的平均與可用局數
 
 
+def prepare_pool_inputs_by_fold(fold_inputs, seeds, inputs_by_fold, rule_scores):  # 備妥各折的合併輸入與基準答案
+    """main 中每組種子的準備段：逐一驗證折組出合併的輸入（含三種對手側讀數），算出 ct104b 規則的答案並記下其逐題得分，沒有回傳值。"""
+    for val_fold in FOLDS:  # 每個驗證折
+        f = fold_inputs[val_fold]  # 這一折準備好的輸入
+        P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成機率：C、T 兩種結構乘三個種子的平均
+                for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
+        inputs_by_fold[val_fold] = {"logp": np.log(np.maximum(P, 1e-12)), "R": f["R"],  # 合併的輸入（含三種對手側讀數）
+            "Ro": f["Ro"], "Ro50": f["Ro50"], "Ro1": f["Ro1"], **{k: f["Ls"][2][k] for k in NAMES}}  # 三種對手側讀數與六個來源的證據
+        base_decision, du = mf.rule75u(P, f["Ls"][0])  # 原配方表下的基礎決策與 ct75u 規則答案
+        _, db = mf.rule75u(la.pooled(P, f["R"], f["wq"]), f["Ls"][2])  # 併入本人側讀數後、m15 配方表下的 ct75u 規則答案
+        f["dc"] = mb7.keep_old(db, du)  # 兩者以 keep_old 組合成 ct104b 規則的答案
+        rule_scores.setdefault("ct104b rule", []).append(SM[f["dc"], f["y"]])  # 記錄 ct104b 規則的得分
+
+
+def crossfit_variant_scores(VARI, inputs_by_fold, fold_inputs, coefs, rule_scores):  # 交叉擬合各版本並記錄得分
+    """main 中每組種子的交叉擬合段：對每個版本輪流留出一折擬合合併係數並決策，基準版本得出 ct106 規則的答案，其餘版本記下加防護與不加防護的逐題得分，係數存進 coefs，沒有回傳值。"""
+    for name, extra in VARI.items():  # 每個版本
+        for val_fold in FOLDS:  # 交叉擬合：輪流留出一折評估
+            tr = [u for u in FOLDS if u != val_fold]  # 其餘三折當訓練折
+            pool_inputs = {k: np.concatenate([inputs_by_fold[u][k] for u in tr]) for k in inputs_by_fold[val_fold]}  # 把三折的輸入接成訓練資料
+            coef = fit(pool_inputs, np.concatenate([fold_inputs[u]["y"] for u in tr]),  # 用三折的標籤、局數與類別平衡權重擬合係數
+                np.concatenate([fold_inputs[u]["n"] for u in tr]),  # 訓練折串接的每題局數
+                np.concatenate([fold_inputs[u]["cw"] for u in tr]), extra)  # 訓練折串接的類別權重與額外輸入名稱
+            coefs[(name, val_fold)] = coef  # 保存這個版本、這一折的係數
+            ds = np.asarray(b.decide(apply(coef, inputs_by_fold[val_fold], fold_inputs[val_fold]["n"], extra)), int)  # 在留出折上以期望分數決策
+            if not extra:  # 基準版本
+                fold_inputs[val_fold]["d106"] = mf7.guard2(ds, fold_inputs[val_fold]["dc"])  # 加四條防護（相對 ct104b 規則）＝ct106 規則的答案
+                rule_scores.setdefault(name,  # 記錄基準版本在留出折的逐題得分
+                    []).append(SM[fold_inputs[val_fold]["d106"], fold_inputs[val_fold]["y"]])  # 以 ct106 規則的決策對真實等級查得分表
+            else:  # 加了新輸入的版本
+                rule_scores.setdefault(name,  # 相對於 ct106 規則加防護後的逐題得分
+                    []).append(SM[mf7.guard2(ds, fold_inputs[val_fold]["d106"]), fold_inputs[val_fold]["y"]])  # 以防護後的決策對真實等級查得分表
+                rule_scores.setdefault(name + " (plain)", []).append(SM[ds, fold_inputs[val_fold]["y"]])  # 不加防護的逐題得分，另存 (plain)
+
+
 def main():  # 主流程：交叉驗證、登錄判定、測試端建檔
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 建立參數解析器，說明取模組說明的第一行
     ap.add_argument("--name", default="ct107")  # --name：輸出檔名（預設 ct107）
@@ -175,36 +210,11 @@ def main():  # 主流程：交叉驗證、登錄判定、測試端建檔
         "+ opponent reading, beta 50": ("Ro50",), "+ opponent reading, with HD1 games": ("Ro1",)}  # beta 50 的版本與併入 HD1 局的版本
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子各檢定一次
         inputs_by_fold, rule_scores = {}, {}  # 各折的合併輸入與逐題得分
-        for val_fold in FOLDS:  # 每個驗證折
-            f = fold_inputs[val_fold]  # 這一折準備好的輸入
-            P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成機率：C、T 兩種結構乘三個種子的平均
-                    for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
-            inputs_by_fold[val_fold] = {"logp": np.log(np.maximum(P, 1e-12)), "R": f["R"],  # 合併的輸入（含三種對手側讀數）
-                "Ro": f["Ro"], "Ro50": f["Ro50"], "Ro1": f["Ro1"], **{k: f["Ls"][2][k] for k in NAMES}}  # 三種對手側讀數與六個來源的證據
-            base_decision, du = mf.rule75u(P, f["Ls"][0])  # 原配方表下的基礎決策與 ct75u 規則答案
-            _, db = mf.rule75u(la.pooled(P, f["R"], f["wq"]), f["Ls"][2])  # 併入本人側讀數後、m15 配方表下的 ct75u 規則答案
-            f["dc"] = mb7.keep_old(db, du)  # 兩者以 keep_old 組合成 ct104b 規則的答案
-            rule_scores.setdefault("ct104b rule", []).append(SM[f["dc"], f["y"]])  # 記錄 ct104b 規則的得分
+        prepare_pool_inputs_by_fold(fold_inputs, seeds, inputs_by_fold, rule_scores)  # 準備各折輸入並記下基準得分
         if seeds == (0, 1, 2):  # 提交用的種子組
             X012 = inputs_by_fold  # 留給測試端擬合
         coefs = {}  # 各版本各折的係數
-        for name, extra in VARI.items():  # 每個版本
-            for val_fold in FOLDS:  # 交叉擬合：輪流留出一折評估
-                tr = [u for u in FOLDS if u != val_fold]  # 其餘三折當訓練折
-                pool_inputs = {k: np.concatenate([inputs_by_fold[u][k] for u in tr]) for k in inputs_by_fold[val_fold]}  # 把三折的輸入接成訓練資料
-                coef = fit(pool_inputs, np.concatenate([fold_inputs[u]["y"] for u in tr]),  # 用三折的標籤、局數與類別平衡權重擬合係數
-                    np.concatenate([fold_inputs[u]["n"] for u in tr]),  # 訓練折串接的每題局數
-                    np.concatenate([fold_inputs[u]["cw"] for u in tr]), extra)  # 訓練折串接的類別權重與額外輸入名稱
-                coefs[(name, val_fold)] = coef  # 保存這個版本、這一折的係數
-                ds = np.asarray(b.decide(apply(coef, inputs_by_fold[val_fold], fold_inputs[val_fold]["n"], extra)), int)  # 在留出折上以期望分數決策
-                if not extra:  # 基準版本
-                    fold_inputs[val_fold]["d106"] = mf7.guard2(ds, fold_inputs[val_fold]["dc"])  # 加四條防護（相對 ct104b 規則）＝ct106 規則的答案
-                    rule_scores.setdefault(name,  # 記錄基準版本在留出折的逐題得分
-                        []).append(SM[fold_inputs[val_fold]["d106"], fold_inputs[val_fold]["y"]])  # 以 ct106 規則的決策對真實等級查得分表
-                else:  # 加了新輸入的版本
-                    rule_scores.setdefault(name,  # 相對於 ct106 規則加防護後的逐題得分
-                        []).append(SM[mf7.guard2(ds, fold_inputs[val_fold]["d106"]), fold_inputs[val_fold]["y"]])  # 以防護後的決策對真實等級查得分表
-                    rule_scores.setdefault(name + " (plain)", []).append(SM[ds, fold_inputs[val_fold]["y"]])  # 不加防護的逐題得分，另存 (plain)
+        crossfit_variant_scores(VARI, inputs_by_fold, fold_inputs, coefs, rule_scores)  # 逐版本交叉擬合並累積得分
         print(f"seeds {seeds}: ct104b rule {bal(rule_scores['ct104b rule']):.4f}, ct106 rule "  # 印出兩個參考規則的分數
             f"{bal(rule_scores['L0 (ct106 rule)']):.4f}")  # 訊息後半：ct106 規則的分數
         out = {}  # 這組種子的比較結果

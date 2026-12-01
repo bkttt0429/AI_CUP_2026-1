@@ -56,6 +56,54 @@ def pooled(base_proba, log_reading, weight):  # 把讀數以權重 weight 併入
     return x / x.sum(1, keepdims=True)  # 正規化後回傳併入讀數的機率
 
 
+def score_folds_over_weights(fold_data, seeds, base_scores, ct75u_scores):  # 計算各折在各讀數權重下的分數
+    """main 中每組種子的計分段：逐一驗證折在不併入與併入讀數的各個權重下套用 ct75u 規則，把基礎層與規則後的逐題分數累積到 base_scores 與 ct75u_scores，沒有回傳值。"""
+    for val_fold in FOLDS:  # 逐一驗證折
+        yv, nv, _, recipe_evidence, centred_reading = fold_data[val_fold]  # 取出本折的標籤、局數、各配方證據與讀數
+        P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員在這組種子上的平均機率
+                for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
+        d0, du = mf.rule75u(P, recipe_evidence)  # 不併入讀數時的基礎決策與 ct75u 規則決策
+        base_scores.setdefault("base", []).append(SM[d0, yv])  # 基礎層的逐題基準分數
+        ct75u_scores.setdefault("base", []).append(SM[du, yv])  # 套用 ct75u 規則後的逐題基準分數
+        for w in WEIGHT_GRID[1:]:  # 每個正的權重
+            d0, du = mf.rule75u(pooled(P, centred_reading, w), recipe_evidence)  # 在 P' 上套用 ct75u 規則
+            base_scores.setdefault(w, []).append(SM[d0, yv])  # 權重 w 下基礎層的逐題分數
+            ct75u_scores.setdefault(w, []).append(SM[du, yv])  # 權重 w 下套用 ct75u 規則後的逐題分數
+        base_scores[0.0] = base_scores["base"]  # 基礎層：權重 0 即為基準
+        ct75u_scores[0.0] = ct75u_scores["base"]  # ct75u 規則後：權重 0 即為基準
+
+
+def build_test_evidence_composer(test_outputs, val_outputs, qids, Tq, l28, locked):  # 準備測試端證據並建立合併函式
+    """main 的測試端準備段：算出編碼器與各配方的測試端每題證據，並定義以這些證據套用合併規則的 compose；回傳 compose 函式。"""
+    Leq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, "enc", 0, 1, m3.R_ENC, 1)).groupby(  # 編碼器的測試證據（每題加總）
+        test_outputs["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
+    LQ = {}  # 各配方的測試端每題證據
+    for name in ("v44",) + FIVE:  # ct44 配方與五個投票配方
+        idn, enc, class_cond, temp, pi0, bmin, scale = REC[name]  # 取出此配方的設定
+        Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, class_cond, pi0, scale, bmin)).groupby(  # 主識別器的每題證據（各局加總）
+            test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
+        LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 依配方加入編碼器並溫度縮放
+
+    def compose(base_proba):  # 在給定的基礎機率上組出 ct44 與 ct75u 的答案
+        dR, free_decisions = {}, {}  # 各配方的邊界區決策與不受限決策
+        for name in LQ:  # 逐一配方
+            d0, da, dr, _, region = mb.decisions(base_proba, LQ[name], 0.5, 3.0, 0.6)  # 此配方的基礎決策、不受限決策、邊界區決策與邊界區遮罩
+            dR[name] = np.where(locked, l28, dr)  # 邊界區決策；鎖定題維持 ct28
+            free_decisions[name] = np.where(locked, l28, da)  # 不受限決策；鎖定題維持 ct28
+        base = np.where(locked, l28, d0)  # 基礎答案，鎖定題用 ct28
+        d44 = dR["v44"]  # ct44 答案（v44 配方的邊界區決策）
+        keep = d44 != base  # ct44 相對基礎答案有改動的題
+        fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 型規則：ct44 沒改的題在 v3、v5 一致時採用其答案
+        vR = np.stack([dR[k] for k in FIVE])  # 五個配方的邊界區決策票
+        vA = np.stack([free_decisions[k] for k in FIVE])  # 五個配方的不受限決策票
+        rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44)  # 五票一致且與 ct44 不同時，才推翻 ct44 的改動
+        out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base)  # 邊界區以外、未改動、未鎖定的題，全票一致才動
+        fin[rev] = vR[0][rev]  # 套用全票推翻 ct44 改動的答案
+        fin[out] = vA[0][out]  # 套用全票改動邊界區以外題目的答案
+        return d44, fin  # 回傳 ct44 與 ct75u 的答案
+    return compose  # 交回套用合併規則的 compose
+
+
 def main():  # 命令列進入點
     ap = argparse.ArgumentParser()  # 建立命令列參數解析器
     ap.add_argument("--build", action="store_true")  # --build：即使沒過檢定也建檔
@@ -109,19 +157,7 @@ def main():  # 命令列進入點
     labels, game_counts, pid = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in (0, 1, 2))  # 四折合併後的標籤、局數與玩家 id
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
         base_scores, ct75u_scores = {}, {}  # 基礎層與套用 ct75u 規則後的逐題分數，以權重為鍵
-        for val_fold in FOLDS:  # 逐一驗證折
-            yv, nv, _, recipe_evidence, centred_reading = fold_data[val_fold]  # 取出本折的標籤、局數、各配方證據與讀數
-            P = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員在這組種子上的平均機率
-                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
-            d0, du = mf.rule75u(P, recipe_evidence)  # 不併入讀數時的基礎決策與 ct75u 規則決策
-            base_scores.setdefault("base", []).append(SM[d0, yv])  # 基礎層的逐題基準分數
-            ct75u_scores.setdefault("base", []).append(SM[du, yv])  # 套用 ct75u 規則後的逐題基準分數
-            for w in WEIGHT_GRID[1:]:  # 每個正的權重
-                d0, du = mf.rule75u(pooled(P, centred_reading, w), recipe_evidence)  # 在 P' 上套用 ct75u 規則
-                base_scores.setdefault(w, []).append(SM[d0, yv])  # 權重 w 下基礎層的逐題分數
-                ct75u_scores.setdefault(w, []).append(SM[du, yv])  # 權重 w 下套用 ct75u 規則後的逐題分數
-            base_scores[0.0] = base_scores["base"]  # 基礎層：權重 0 即為基準
-            ct75u_scores[0.0] = ct75u_scores["base"]  # ct75u 規則後：權重 0 即為基準
+        score_folds_over_weights(fold_data, seeds, base_scores, ct75u_scores)  # 累積這組種子各權重的逐題分數
         fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES)  # noqa: E731  各折的類別平衡分數
                 for s_, yy, nn in zip(S[k], fold_labels, fold_game_counts)])  # 逐折配對分數、標籤與局數
         fsz = lambda S, k, m: np.array([balanced_mean_over_n(s_, yy, nn, sizes=(m,))  # noqa: E731  各折在單一局數的分數
@@ -188,32 +224,7 @@ def main():  # 命令列進入點
     nq_t = pd.Series(tqid).value_counts().reindex(qids).to_numpy()  # 每題的局數
     Tq = np.array([b.TN[int(m)] for m in nq_t])[:, None]  # 依每題局數的溫度
     pub = np.char.startswith(qids.astype(str), "pub_")  # Public 題的標記
-    Leq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, "enc", 0, 1, m3.R_ENC, 1)).groupby(  # 編碼器的測試證據（每題加總）
-        test_outputs["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
-    LQ = {}  # 各配方的測試端每題證據
-    for name in ("v44",) + FIVE:  # ct44 配方與五個投票配方
-        idn, enc, class_cond, temp, pi0, bmin, scale = REC[name]  # 取出此配方的設定
-        Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, class_cond, pi0, scale, bmin)).groupby(  # 主識別器的每題證據（各局加總）
-            test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 依題號加總、對齊 qids，缺的補 0
-        LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 依配方加入編碼器並溫度縮放
-
-    def compose(base_proba):  # 在給定的基礎機率上組出 ct44 與 ct75u 的答案
-        dR, free_decisions = {}, {}  # 各配方的邊界區決策與不受限決策
-        for name in LQ:  # 逐一配方
-            d0, da, dr, _, region = mb.decisions(base_proba, LQ[name], 0.5, 3.0, 0.6)  # 此配方的基礎決策、不受限決策、邊界區決策與邊界區遮罩
-            dR[name] = np.where(locked, l28, dr)  # 邊界區決策；鎖定題維持 ct28
-            free_decisions[name] = np.where(locked, l28, da)  # 不受限決策；鎖定題維持 ct28
-        base = np.where(locked, l28, d0)  # 基礎答案，鎖定題用 ct28
-        d44 = dR["v44"]  # ct44 答案（v44 配方的邊界區決策）
-        keep = d44 != base  # ct44 相對基礎答案有改動的題
-        fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 型規則：ct44 沒改的題在 v3、v5 一致時採用其答案
-        vR = np.stack([dR[k] for k in FIVE])  # 五個配方的邊界區決策票
-        vA = np.stack([free_decisions[k] for k in FIVE])  # 五個配方的不受限決策票
-        rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44)  # 五票一致且與 ct44 不同時，才推翻 ct44 的改動
-        out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base)  # 邊界區以外、未改動、未鎖定的題，全票一致才動
-        fin[rev] = vR[0][rev]  # 套用全票推翻 ct44 改動的答案
-        fin[out] = vA[0][out]  # 套用全票改動邊界區以外題目的答案
-        return d44, fin  # 回傳 ct44 與 ct75u 的答案
+    compose = build_test_evidence_composer(test_outputs, val_outputs, qids, Tq, l28, locked)  # 算好測試端證據，取得合併函式
     d44_0, fin_0 = compose(ct9_proba)  # 權重 0（原始 ct9 機率）下組出 ct44 與 ct75u 的答案
     assert (lev[d44_0] == c44).all(), int((lev[d44_0] != c44).sum())  # 必須逐題重現 ct44，否則回報不同的題數
     assert (lev[fin_0] == c75u).all(), int((lev[fin_0] != c75u).sum())  # 必須逐題重現 ct75u，否則回報不同的題數

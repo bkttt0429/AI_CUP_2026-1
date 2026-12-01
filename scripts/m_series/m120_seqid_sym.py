@@ -205,6 +205,38 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
         f"checkpoint slimmed to the best state")  # 訊息後半：檢查點已瘦身成最佳狀態
 
 
+def merge_variant_outputs(seeds, args):  # 合併各網路輸出成變體快取
+    """main 的合併段：把各種子、五個交叉擬合網路的原型與查詢向量合併成配對器快取格式寫出，並另存各網路的最佳成績，沒有回傳值。"""
+    q = np.load(base.CACHE / "queries.npz")  # 讀入查詢檔
+    N, C = len(q["qkey"]), len(q["players"])  # 查詢總數與訓練玩家人數
+    protos = np.zeros((len(seeds), 5, C, base.D_OUT), np.float32)  # 原型 [種子, 5 個網路, 玩家, 維度]
+    qvec = np.zeros((len(seeds), N, base.D_OUT), np.float16)  # 查詢向量 [種子, 查詢, 維度]，以 float16 存
+    rep = {}  # 各網路的最佳成績
+    for si, sd_ in enumerate(seeds):  # 同 m88_seqid.stage_merge，但使用指定的名稱
+        for j, net_id in enumerate(base.NETS):  # 五個交叉擬合網路
+            t_ = f"{net_id}{f'_s{sd_}' if sd_ else ''}"  # 這個 (網路, 種子) 的輸出標籤
+            z = np.load(OUT / f"out_{t_}.npz")  # 讀入該網路的輸出檔
+            protos[si, j] = z["protos"]  # 填入該網路的原型
+            qvec[si, z["qidx"]] = z["qvec"]  # 填入該網路負責的查詢向量
+            rep[t_] = json.loads((OUT / f"train_{t_}.json").read_text())["best"]  # 從訓練紀錄取出最佳成績
+    np.savez(base.CACHE / f"var_{args.merge_var}.npz", protos=protos, qvec=qvec)  # 寫出配對器快取格式的原型與查詢向量
+    (base.CACHE / f"var_{args.merge_var}.json").write_text(json.dumps(rep, indent=1))  # 各網路的最佳成績另存成同名的 JSON
+    print(f"var_{args.merge_var} written ({len(seeds)} seed(s)); best held-out top-1 per net: "  # 回報寫出的變體與各網路最佳的留出局 top-1
+        + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 各網路的最佳 top-1 與所在步數；立即輸出
+
+
+def print_training_histories(jobs):  # 印出各工作的訓練歷程摘要
+    """main 的收尾段：逐一讀取各（網路、種子）工作的訓練紀錄，印出最佳成績與每次評估的 top-1，沒有回傳值。"""
+    for net_id, seed in jobs:  # 彙總每個工作的訓練紀錄
+        f = OUT / f"train_{net_id}{f'_s{seed}' if seed else ''}.json"  # 該工作的紀錄檔
+        if f.exists():  # 有紀錄才印
+            d = json.load(open(f))  # 讀入這個工作的訓練紀錄
+            print(f"  net {net_id} seed {seed}: best {d['best']}; "  # 印出最佳成績與每次評估的 top-1
+                + "  ".join(f"{h['step'] // 1000}k: "  # 每次評估的步數（以千為單位）
+                    + " / ".join(f"{k} {h[k]['top1']:.3f}" for k in ("seen", "unseen") if k in h)  # seen 與 unseen 兩組的 top-1（有才印）
+                    for h in d["history"]))  # 走過評估歷程
+
+
 def main():  # 命令列進入點
     global OUT, CK  # 冒煙測試時會改寫輸出位置
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
@@ -227,22 +259,7 @@ def main():  # 命令列進入點
         if args.merge_var is None:  # 沒指定名稱時
             base.stage_merge(seeds)  # 沿用 m88 的合併（var_S4 或 var_S4e）
             return  # 合併完成後結束
-        q = np.load(base.CACHE / "queries.npz")  # 讀入查詢檔
-        N, C = len(q["qkey"]), len(q["players"])  # 查詢總數與訓練玩家人數
-        protos = np.zeros((len(seeds), 5, C, base.D_OUT), np.float32)  # 原型 [種子, 5 個網路, 玩家, 維度]
-        qvec = np.zeros((len(seeds), N, base.D_OUT), np.float16)  # 查詢向量 [種子, 查詢, 維度]，以 float16 存
-        rep = {}  # 各網路的最佳成績
-        for si, sd_ in enumerate(seeds):  # 同 m88_seqid.stage_merge，但使用指定的名稱
-            for j, net_id in enumerate(base.NETS):  # 五個交叉擬合網路
-                t_ = f"{net_id}{f'_s{sd_}' if sd_ else ''}"  # 這個 (網路, 種子) 的輸出標籤
-                z = np.load(OUT / f"out_{t_}.npz")  # 讀入該網路的輸出檔
-                protos[si, j] = z["protos"]  # 填入該網路的原型
-                qvec[si, z["qidx"]] = z["qvec"]  # 填入該網路負責的查詢向量
-                rep[t_] = json.loads((OUT / f"train_{t_}.json").read_text())["best"]  # 從訓練紀錄取出最佳成績
-        np.savez(base.CACHE / f"var_{args.merge_var}.npz", protos=protos, qvec=qvec)  # 寫出配對器快取格式的原型與查詢向量
-        (base.CACHE / f"var_{args.merge_var}.json").write_text(json.dumps(rep, indent=1))  # 各網路的最佳成績另存成同名的 JSON
-        print(f"var_{args.merge_var} written ({len(seeds)} seed(s)); best held-out top-1 per net: "  # 回報寫出的變體與各網路最佳的留出局 top-1
-            + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 各網路的最佳 top-1 與所在步數；立即輸出
+        merge_variant_outputs(seeds, args)  # 合併輸出並寫出變體快取檔
         return  # 合併模式到此結束
     spec = [x.split(":") for x in args.jobs]  # 把每個工作字串依冒號拆成欄位
     jobs = [(-1 if x[0] == "all" else int(x[0]), int(x[1]) if len(x) > 1 else 0) for x in spec]  # 解析成 (網路, 種子)：all 代表全體玩家網路 -1，種子預設 0
@@ -300,14 +317,7 @@ def main():  # 命令列進入點
         net_id, seed = kids.pop(pid)  # 從名單取出它的網路與種子
         bad += status != 0  # 結束狀態非 0 時計入失敗數
         log(f"net {net_id} seed {seed} finished with status {status}")  # 記錄這個訓練器的結束狀態
-    for net_id, seed in jobs:  # 彙總每個工作的訓練紀錄
-        f = OUT / f"train_{net_id}{f'_s{seed}' if seed else ''}.json"  # 該工作的紀錄檔
-        if f.exists():  # 有紀錄才印
-            d = json.load(open(f))  # 讀入這個工作的訓練紀錄
-            print(f"  net {net_id} seed {seed}: best {d['best']}; "  # 印出最佳成績與每次評估的 top-1
-                + "  ".join(f"{h['step'] // 1000}k: "  # 每次評估的步數（以千為單位）
-                    + " / ".join(f"{k} {h[k]['top1']:.3f}" for k in ("seen", "unseen") if k in h)  # seen 與 unseen 兩組的 top-1（有才印）
-                    for h in d["history"]))  # 走過評估歷程
+    print_training_histories(jobs)  # 彙總印出各工作的訓練紀錄
     sys.exit(1 if bad else 0)  # 有訓練器失敗時以 1 結束
 
 

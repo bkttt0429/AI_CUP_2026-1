@@ -69,50 +69,8 @@ def _spearman(a, b):  # Spearman 等級相關
     return float(np.corrcoef(a, b)[0, 1])  # 名次的 Pearson 相關即 Spearman 相關
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
-    parser.add_argument("--l1b", nargs="+", required=True,  # 目標玩家落子的評分資料夾
-        help="l1b_score.py directories of the target's moves (each fold in exactly one)")  # 說明：每一折恰好出現在一個資料夾
-    parser.add_argument("--opp", nargs="+", required=True,  # 對手落子的評分資料夾
-        help="l1b_score.py --opponent directories (each fold in exactly one)")  # 說明：--opponent 產生的資料夾，每折恰一個
-    parser.add_argument("--hsl", default=str(ROOT / "results" / "scores"))  # Human SL 評分資料夾
-    parser.add_argument("--hd-table", required=True, help="scripts/hd_table.py's CSV")  # 訓練集的 HD 表
-    parser.add_argument("--folds", type=int, nargs="+", default=[1, 2, 3, 4])  # 參與交叉驗證的折
-    parser.add_argument("--per-player", type=int, default=32)  # 每位玩家抽的訓練題數
-    parser.add_argument("--n-boot", type=int, default=5000)  # bootstrap 次數
-    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
-    parser.add_argument("--out", required=True)  # 結果 JSON 的輸出路徑
-    args = parser.parse_args(argv)  # 解析參數
-    folds = sorted(set(args.folds))  # 去重並遞增排列（訓練題依此順序抽）
-    if 0 in folds:  # fold 0 留給 fold-0 檢查，不在這裡評估
-        parser.error("fold 0 is not evaluated here")  # 拒絕評估 fold 0
-    start_time = time.time()  # 開始計時
-    try:  # 輸入有問題時改為回報錯誤
-        where, where_o = l1b_cv.locate_folds(args.l1b, folds), l1b_cv.locate_folds(args.opp, folds)  # 每折的目標與對手評分來源
-        folds_df = pd.read_csv(args.folds_csv, dtype={"player_id": str})  # 讀入分折表（玩家 id 保持字串）
-        hd_all = read_hd_table(args.hd_table)  # 讀入整個訓練集的 HD 表
-        data, coverage = {}, {}  # 每折的資料與 HD 覆蓋率
-        for fold in folds:  # 讀入每一折
-            hsl, l1b = l1b_cv.load_fold(args.hsl, where[fold], fold)  # 目標玩家的兩種評分
-            opp = read_scored_games(Path(where_o[fold]) / f"fold{fold}")  # 對手落子的評分
-            if set(opp["game_key"]) != set(hsl["game_key"]):  # 對手評分涵蓋的棋局不同
-                raise ValueError(f"fold {fold}: the opponent scores cover other games than {args.hsl}")  # 兩邊棋局不一致時中止
-            hd = hd_all[hd_all["game_key"].isin(set(hsl["game_key"]))]  # 只取這一折已評分的棋局
-            missing = set(hsl["game_key"]) - set(hd["game_key"])  # HD 表中缺少的棋局
-            if missing:  # 有棋局查不到 HD
-                raise ValueError(  # 中止並列出例子
-                    f"fold {fold}: {len(missing)} scored games are not in {args.hd_table}, e.g. {sorted(missing)[:3]}")  # 訊息：缺少的局數、表路徑與前三個例子
-            players = l1b_cv.players_from_scores(hsl, folds_df)  # 還原玩家與選局順序
-            data[fold] = {"hsl": hsl, "l1b": l1b, "opp": opp, "hd": hd,  # 驗證題用 pilot 的切法
-                "players": players, "val": l1b_cv.pilot_questions(players)}  # 玩家表與 pilot 切法的驗證題
-            coverage[str(fold)] = hd_summary(hd)  # 這一折的 HD 覆蓋率
-            print(f"fold {fold}: {len(players)} players, {len(hsl)} games, {len(data[fold]['val'])} validation "  # 回報規模與讓先以上的比例
-                f"questions; HD>=1 {coverage[str(fold)]['share_hd1']:.3f}, "  # 訊息續：讓先以上（HD>=1）的比例
-                  f"HD>=2 {coverage[str(fold)]['share_hd2']:.3f}, absent {coverage[str(fold)]['hd'].get('absent', 0)}",  # 讓子局比例與缺 HD 的局數
-                  flush=True)  # 立即輸出
-    except (FileNotFoundError, ValueError, KeyError) as e:  # 缺檔或資料不一致
-        print(e, file=sys.stderr)  # 印出錯誤訊息
-        return 2  # 結束碼 2 表示輸入有誤
+def cross_validate_feature_sets(folds, args, data, start_time):  # 交叉驗證各特徵集並彙整結果
+    """main 的主體段：逐折擬合各特徵集的 MLP 並評分，彙整總分、預先指定的比較、讓子分類分數與殘差診斷後印出；回傳 buckets、comps、head、residual 四份結果。"""
     rows, per_fold, nll, dims, oof = [], {s: [] for s in SETS}, {s: [] for s in SETS}, {}, []  # 逐題結果、逐折指標、特徵維度與折外預測
     for val_fold in folds:  # 每一折輪流當驗證折
         rng = np.random.RandomState(l1b_cv.TRAIN_SEED + val_fold)  # 與 l1b_cv 相同的抽題亂數
@@ -192,6 +150,54 @@ def main(argv=None):  # 命令列進入點
           + " ".join(f"{m}: {residual['by_n'][str(m)]:.3f}" for m in SIZES) + "; mean residual "  # 各題目大小的相關與分組平均殘差
           + " ".join(f"{k} {v:+.3f}" if v is not None else f"{k} -"  # 各組平均殘差的格式，無值時印橫線
               for k, v in residual["mean_residual_by_gap_sign"].items()))  # 走過差距正負三組
+    return buckets, comps, head, residual  # 交回分類分數、比較、總分與殘差診斷
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
+    parser.add_argument("--l1b", nargs="+", required=True,  # 目標玩家落子的評分資料夾
+        help="l1b_score.py directories of the target's moves (each fold in exactly one)")  # 說明：每一折恰好出現在一個資料夾
+    parser.add_argument("--opp", nargs="+", required=True,  # 對手落子的評分資料夾
+        help="l1b_score.py --opponent directories (each fold in exactly one)")  # 說明：--opponent 產生的資料夾，每折恰一個
+    parser.add_argument("--hsl", default=str(ROOT / "results" / "scores"))  # Human SL 評分資料夾
+    parser.add_argument("--hd-table", required=True, help="scripts/hd_table.py's CSV")  # 訓練集的 HD 表
+    parser.add_argument("--folds", type=int, nargs="+", default=[1, 2, 3, 4])  # 參與交叉驗證的折
+    parser.add_argument("--per-player", type=int, default=32)  # 每位玩家抽的訓練題數
+    parser.add_argument("--n-boot", type=int, default=5000)  # bootstrap 次數
+    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
+    parser.add_argument("--out", required=True)  # 結果 JSON 的輸出路徑
+    args = parser.parse_args(argv)  # 解析參數
+    folds = sorted(set(args.folds))  # 去重並遞增排列（訓練題依此順序抽）
+    if 0 in folds:  # fold 0 留給 fold-0 檢查，不在這裡評估
+        parser.error("fold 0 is not evaluated here")  # 拒絕評估 fold 0
+    start_time = time.time()  # 開始計時
+    try:  # 輸入有問題時改為回報錯誤
+        where, where_o = l1b_cv.locate_folds(args.l1b, folds), l1b_cv.locate_folds(args.opp, folds)  # 每折的目標與對手評分來源
+        folds_df = pd.read_csv(args.folds_csv, dtype={"player_id": str})  # 讀入分折表（玩家 id 保持字串）
+        hd_all = read_hd_table(args.hd_table)  # 讀入整個訓練集的 HD 表
+        data, coverage = {}, {}  # 每折的資料與 HD 覆蓋率
+        for fold in folds:  # 讀入每一折
+            hsl, l1b = l1b_cv.load_fold(args.hsl, where[fold], fold)  # 目標玩家的兩種評分
+            opp = read_scored_games(Path(where_o[fold]) / f"fold{fold}")  # 對手落子的評分
+            if set(opp["game_key"]) != set(hsl["game_key"]):  # 對手評分涵蓋的棋局不同
+                raise ValueError(f"fold {fold}: the opponent scores cover other games than {args.hsl}")  # 兩邊棋局不一致時中止
+            hd = hd_all[hd_all["game_key"].isin(set(hsl["game_key"]))]  # 只取這一折已評分的棋局
+            missing = set(hsl["game_key"]) - set(hd["game_key"])  # HD 表中缺少的棋局
+            if missing:  # 有棋局查不到 HD
+                raise ValueError(  # 中止並列出例子
+                    f"fold {fold}: {len(missing)} scored games are not in {args.hd_table}, e.g. {sorted(missing)[:3]}")  # 訊息：缺少的局數、表路徑與前三個例子
+            players = l1b_cv.players_from_scores(hsl, folds_df)  # 還原玩家與選局順序
+            data[fold] = {"hsl": hsl, "l1b": l1b, "opp": opp, "hd": hd,  # 驗證題用 pilot 的切法
+                "players": players, "val": l1b_cv.pilot_questions(players)}  # 玩家表與 pilot 切法的驗證題
+            coverage[str(fold)] = hd_summary(hd)  # 這一折的 HD 覆蓋率
+            print(f"fold {fold}: {len(players)} players, {len(hsl)} games, {len(data[fold]['val'])} validation "  # 回報規模與讓先以上的比例
+                f"questions; HD>=1 {coverage[str(fold)]['share_hd1']:.3f}, "  # 訊息續：讓先以上（HD>=1）的比例
+                  f"HD>=2 {coverage[str(fold)]['share_hd2']:.3f}, absent {coverage[str(fold)]['hd'].get('absent', 0)}",  # 讓子局比例與缺 HD 的局數
+                  flush=True)  # 立即輸出
+    except (FileNotFoundError, ValueError, KeyError) as e:  # 缺檔或資料不一致
+        print(e, file=sys.stderr)  # 印出錯誤訊息
+        return 2  # 結束碼 2 表示輸入有誤
+    buckets, comps, head, residual = cross_validate_feature_sets(folds, args, data, start_time)  # 跑交叉驗證並取得四份彙整結果
     out = {"folds": folds, "per_player": args.per_player, "n_boot": args.n_boot,  # 設定與 HD 特徵名稱
         "min_diff": l1b_cv.MIN_DIFF, "hd_table": args.hd_table, "hd_feature_names": HD_FEATURE_NAMES,  # 最小差異門檻、讓子表路徑與 HD 特徵名稱
            "coverage": coverage, "scores": head, "comparisons": comps, "buckets": buckets,  # 各項結果、耗時與執行環境

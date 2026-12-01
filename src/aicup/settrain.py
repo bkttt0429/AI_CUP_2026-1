@@ -297,6 +297,19 @@ class _EarlyStop:  # 內層驗證與提早停止
         self.model.load_state_dict(self.best_state)  # 換成 CE 最低時的權重
 
 
+def validate_fit_config(cfg):  # 檢查訓練設定是否合理
+    """fit_set_model 的開頭段：檢查 cfg 的損失、pick、epoch 數、批次大小與提早停止設定是否合理，不合理就丟出 ValueError，沒有回傳值。"""
+    if cfg.loss not in LOSSES:  # 未知的損失
+        raise ValueError(f"unknown loss {cfg.loss!r}; known: {list(LOSSES)}")  # 回報可用的選項
+    if cfg.pick not in PICKS:  # 未知的 pick
+        raise ValueError(f"unknown pick {cfg.pick!r}; known: {list(PICKS)}")  # 回報可用的選項
+    if cfg.epochs < 0 or cfg.batch < 1:  # epoch 數或批次大小不合理
+        raise ValueError(f"need epochs >= 0 and batch >= 1, got {cfg.epochs}, {cfg.batch}")  # 回報設定值
+    if not 0.0 <= cfg.inner_frac < 1.0 or cfg.evals_per_epoch < 1 or cfg.patience < 1:  # 提早停止的設定不合理
+        raise ValueError(f"need 0 <= inner_frac < 1, evals_per_epoch >= 1 and patience >= 1, got {cfg.inner_frac}, "  # 回報設定值
+                         f"{cfg.evals_per_epoch}, {cfg.patience}")  # 錯誤訊息的後半
+
+
 def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: TrainCfg) -> Fitted:  # 訓練一個集合模型
     """Train make(d_in) on the packed training questions `data` against base logits [Q, 10]
     (cross-fitted, see crossfit_base_logits) with cfg; every question needs a rank (y >= 0) and the
@@ -310,15 +323,7 @@ def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: Train
     after `patience` evaluations in a row without a lower CE, and the model returned holds the weights
     of the lowest one -- no refit on all players. A non-finite inner CE raises FloatingPointError.
     cfg.inner_frac = 0: `epochs` epochs over every question, the last weights; player_id is not needed."""
-    if cfg.loss not in LOSSES:  # 未知的損失
-        raise ValueError(f"unknown loss {cfg.loss!r}; known: {list(LOSSES)}")  # 回報可用的選項
-    if cfg.pick not in PICKS:  # 未知的 pick
-        raise ValueError(f"unknown pick {cfg.pick!r}; known: {list(PICKS)}")  # 回報可用的選項
-    if cfg.epochs < 0 or cfg.batch < 1:  # epoch 數或批次大小不合理
-        raise ValueError(f"need epochs >= 0 and batch >= 1, got {cfg.epochs}, {cfg.batch}")  # 回報設定值
-    if not 0.0 <= cfg.inner_frac < 1.0 or cfg.evals_per_epoch < 1 or cfg.patience < 1:  # 提早停止的設定不合理
-        raise ValueError(f"need 0 <= inner_frac < 1, evals_per_epoch >= 1 and patience >= 1, got {cfg.inner_frac}, "  # 回報設定值
-                         f"{cfg.evals_per_epoch}, {cfg.patience}")  # 錯誤訊息的後半
+    validate_fit_config(cfg)  # 先檢查訓練設定是否合理
     base = _check(data, base)  # 檢查輸入並取得 float64 基礎 logits
     y = np.asarray(data["y"], dtype=np.int64)  # 每題的等級
     if len(y) != len(base) or y.min() < 0 or y.max() >= N_CLASSES:  # 標籤缺漏或超出範圍

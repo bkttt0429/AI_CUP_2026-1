@@ -358,15 +358,9 @@ def anchors(ident_out, seeds):  # 各折的錨點分數
     return out  # 回傳各折結果
 
 
-def stage_eval(tag):  # 單一配對來源的評估（取代 5e 的配對器）
+def make_matcher_scorer(players, var, dev, members, excl, net):  # 建立查詢的配對器計分函式
+    """stage_eval 的準備段：載入該變體所選成員的原型與查詢向量，建立計算查詢配對器分數的 zm 函式；回傳這個 zm 函式。"""
     import torch  # 需要 GPU 的階段才匯入
-    t0 = time.time()  # 起始時間，用來算經過秒數
-    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
-    var, members, _ = TAGS[tag]  # 標記對應的 var 檔與成員
-    dev = "cuda"  # 在 GPU 上計算
-    queries = np.load(CACHE / "queries.npz")  # 讀入查詢表
-    players, plab, excl, net = queries["players"], queries["plab"], queries["excl"], queries["net"]  # 候選人、其等級、各查詢要排除的本人與負責的網路
-    n_val, n_held, n_test = int(queries["Q"]), int(queries["H"]), int(queries["T"])  # 查詢表中驗證、留出局與測試三段的大小
     n_candidates = len(players)  # 候選人數
     V = np.load(CACHE / f"var_{var}.npz")  # 該變體的向量檔
     protos = torch.as_tensor(V["protos"][members], device=dev)  # 所選成員的原型，放上 GPU
@@ -393,6 +387,53 @@ def stage_eval(tag):  # 單一配對來源的評估（取代 5e 的配對器）
             sd = (((S - mu) ** 2 * valid).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 有效候選人上的標準差，設下限避免除以 0
             out += (S - mu) / sd  # 標準化後累加到成員總分
         return out / len(members), valid  # 成員平均與有效遮罩
+    return zm  # 交回建好的 zm 計分函式
+
+
+def run_anchor_tests_and_decide(base, val, d82, log, rep, tag):  # 執行錨點檢定並決定是否採用
+    """stage_eval 的檢定段：用兩組種子比較新識別器、5e 與基礎集成的錨點分數，依事先登錄的條件與快取檢查決定是否採用，寫出評估結果並在有候選檔時更新上傳指示，沒有回傳值。"""
+    ZN = {**base, "opp_lab": val["f_opp_lab"], "opp_m": val["f_opp_m"],  # 新識別器的錨點輸入
+        "imp_m": val["f_imp_m"], "imp_lab": val["f_imp_lab"]}  # 冒充者的 margin 與等級
+    ZO = {**base, "opp_lab": d82["f5e_opp_lab"], "opp_m": d82["f5e_opp_m"],  # 5e 的錨點輸入
+        "imp_m": d82["f5e_imp_m"], "imp_lab": d82["f5e_imp_lab"]}  # 5e 冒充者的 margin 與等級
+    seed_pass = []  # 收集兩組種子的主檢定是否通過
+    for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子（主檢定與重複驗證）
+        A, B_ = anchors(ZN, seeds), anchors(ZO, seeds)  # 新識別器與 5e 的各折錨點分數
+        y, n, pid = (np.concatenate([x[k] for x in A]) for k in (2, 3, 4))  # 四折合併的正解、題目局數與玩家
+        res = {}  # 這組種子的三組比較結果
+        for label, a, c in (("new_vs_base", [x[0] for x in A], [x[1] for x in A]),  # 三組比較：新對基礎、5e 對基礎、新對 5e
+                ("5e_vs_base", [x[0] for x in B_], [x[1] for x in B_]),  # 第二組：5e 識別器對基礎集成
+                ("new_vs_5e", [x[0] for x in A], [x[0] for x in B_])):  # 第三組：新識別器對 5e 識別器
+            dd = paired_diff(np.concatenate(a), np.concatenate(c), y, pid, n, sizes=SIZES, n=5000)  # 玩家層 bootstrap 的配對差（5,000 次）
+            pf = [balanced_mean_over_n(u, x[2], x[3], sizes=SIZES) - balanced_mean_over_n(v_, x[2], x[3], sizes=SIZES)  # 各折的類別平衡分數差
+                for u, v_, x in zip(a, c, A)]  # 逐折配對兩邊得分與該折的正解、局數
+            good = (dd["ci95"][0] > 0) and (sum(e > 0 for e in pf) >= 3) and (dd["diff"] >= 0.0025)  # M37：CI 下界 > 0、≥ 3/4 折為正、差 ≥ 0.0025
+            res[label] = {**dd, "per_fold": pf, "pass": bool(good)}  # 記下這組比較的配對差、各折差與是否通過
+            log(f"  seeds {seeds} {label:12s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds "  # 記錄差、信賴區間與各折
+                + " ".join(f"{e:+.4f}" for e in pf) + f"  -> {'PASS' if good else 'no'}")  # 各折的差與是否通過
+        rep[f"seeds_{seeds[0]}"] = res  # 以這組種子的第一個編號為鍵存入報告
+        seed_pass.append(res["new_vs_5e"]["pass"])  # 主檢定看新識別器對 5e 是否通過
+    ref = RV / "m84_ref_eval.json"  # 快取檢查結果檔的路徑
+    cache_ok = bool(json.loads(ref.read_text())["cache_ok"]) if ref.exists() else False  # 讀快取檢查的結果；沒有檔案視為未通過
+    rep["cache_ok"] = cache_ok  # 把快取檢查的結果記入報告
+    rep["adopt"] = bool(all(seed_pass) and cache_ok)  # 兩組種子都過且快取檢查通過才採用
+    log(f"PRE-REGISTERED: variant {tag} passes against the 5e identifier: {'YES' if rep['adopt'] else 'NO'}"  # 記錄事先登錄的判定；快取檢查沒過時加註
+        + ("" if cache_ok else " (cache check missing or failed)"))  # 快取檢查缺少或失敗時的附註
+    (RV / f"m84_{tag}_eval.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出評估結果
+    if TAGS[tag][2] is not None:  # 有候選檔編號的變體
+        finalize()  # 更新上傳指示與候選檔
+
+
+def stage_eval(tag):  # 單一配對來源的評估（取代 5e 的配對器）
+    import torch  # 需要 GPU 的階段才匯入
+    t0 = time.time()  # 起始時間，用來算經過秒數
+    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
+    var, members, _ = TAGS[tag]  # 標記對應的 var 檔與成員
+    dev = "cuda"  # 在 GPU 上計算
+    queries = np.load(CACHE / "queries.npz")  # 讀入查詢表
+    players, plab, excl, net = queries["players"], queries["plab"], queries["excl"], queries["net"]  # 候選人、其等級、各查詢要排除的本人與負責的網路
+    n_val, n_held, n_test = int(queries["Q"]), int(queries["H"]), int(queries["T"])  # 查詢表中驗證、留出局與測試三段的大小
+    zm = make_matcher_scorer(players, var, dev, members, excl, net)  # 載入向量並取得配對器計分函式
     hq = np.arange(2 * n_val, 2 * n_val + n_held)  # 留出本人局在查詢表中的位置
     hb = np.load(CACHE / "block_held.npy").astype(np.float32)  # 留出本人局的區塊分數（快取）
     zh = torch.cat([zm(hq[i:i + 4096])[0] for i in range(0, n_held, 4096)]).cpu().numpy()  # 留出本人局的配對器分數，每批 4,096 個查詢
@@ -445,36 +486,7 @@ def stage_eval(tag):  # 單一配對來源的評估（取代 5e 的配對器）
         rep["cache_ok"] = bool(min(same, same_t) >= 0.98)  # 一致率 ≥ 0.98 才算通過快取檢查
         (RV / "m84_ref_eval.json").write_text(json.dumps(rep, indent=1))  # 寫出 m84_ref_eval.json
         return  # ref 只做快取檢查，到此結束
-    ZN = {**base, "opp_lab": val["f_opp_lab"], "opp_m": val["f_opp_m"],  # 新識別器的錨點輸入
-        "imp_m": val["f_imp_m"], "imp_lab": val["f_imp_lab"]}  # 冒充者的 margin 與等級
-    ZO = {**base, "opp_lab": d82["f5e_opp_lab"], "opp_m": d82["f5e_opp_m"],  # 5e 的錨點輸入
-        "imp_m": d82["f5e_imp_m"], "imp_lab": d82["f5e_imp_lab"]}  # 5e 冒充者的 margin 與等級
-    seed_pass = []  # 收集兩組種子的主檢定是否通過
-    for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子（主檢定與重複驗證）
-        A, B_ = anchors(ZN, seeds), anchors(ZO, seeds)  # 新識別器與 5e 的各折錨點分數
-        y, n, pid = (np.concatenate([x[k] for x in A]) for k in (2, 3, 4))  # 四折合併的正解、題目局數與玩家
-        res = {}  # 這組種子的三組比較結果
-        for label, a, c in (("new_vs_base", [x[0] for x in A], [x[1] for x in A]),  # 三組比較：新對基礎、5e 對基礎、新對 5e
-                ("5e_vs_base", [x[0] for x in B_], [x[1] for x in B_]),  # 第二組：5e 識別器對基礎集成
-                ("new_vs_5e", [x[0] for x in A], [x[0] for x in B_])):  # 第三組：新識別器對 5e 識別器
-            dd = paired_diff(np.concatenate(a), np.concatenate(c), y, pid, n, sizes=SIZES, n=5000)  # 玩家層 bootstrap 的配對差（5,000 次）
-            pf = [balanced_mean_over_n(u, x[2], x[3], sizes=SIZES) - balanced_mean_over_n(v_, x[2], x[3], sizes=SIZES)  # 各折的類別平衡分數差
-                for u, v_, x in zip(a, c, A)]  # 逐折配對兩邊得分與該折的正解、局數
-            good = (dd["ci95"][0] > 0) and (sum(e > 0 for e in pf) >= 3) and (dd["diff"] >= 0.0025)  # M37：CI 下界 > 0、≥ 3/4 折為正、差 ≥ 0.0025
-            res[label] = {**dd, "per_fold": pf, "pass": bool(good)}  # 記下這組比較的配對差、各折差與是否通過
-            log(f"  seeds {seeds} {label:12s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds "  # 記錄差、信賴區間與各折
-                + " ".join(f"{e:+.4f}" for e in pf) + f"  -> {'PASS' if good else 'no'}")  # 各折的差與是否通過
-        rep[f"seeds_{seeds[0]}"] = res  # 以這組種子的第一個編號為鍵存入報告
-        seed_pass.append(res["new_vs_5e"]["pass"])  # 主檢定看新識別器對 5e 是否通過
-    ref = RV / "m84_ref_eval.json"  # 快取檢查結果檔的路徑
-    cache_ok = bool(json.loads(ref.read_text())["cache_ok"]) if ref.exists() else False  # 讀快取檢查的結果；沒有檔案視為未通過
-    rep["cache_ok"] = cache_ok  # 把快取檢查的結果記入報告
-    rep["adopt"] = bool(all(seed_pass) and cache_ok)  # 兩組種子都過且快取檢查通過才採用
-    log(f"PRE-REGISTERED: variant {tag} passes against the 5e identifier: {'YES' if rep['adopt'] else 'NO'}"  # 記錄事先登錄的判定；快取檢查沒過時加註
-        + ("" if cache_ok else " (cache check missing or failed)"))  # 快取檢查缺少或失敗時的附註
-    (RV / f"m84_{tag}_eval.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出評估結果
-    if TAGS[tag][2] is not None:  # 有候選檔編號的變體
-        finalize()  # 更新上傳指示與候選檔
+    run_anchor_tests_and_decide(base, val, d82, log, rep, tag)  # 做兩組種子的檢定並寫出判定
 
 
 def source_scores(ids, n_candidates, dev, excl, net, src):  # 各配對來源的標準化分數（M84 的多來源評估與 M127 的融合讀出共用）
@@ -692,17 +704,9 @@ def stage_wgrid():  # 階 W：融合權重以錨點分數選定
     finalize()  # 更新上傳指示與候選檔
 
 
-def stage_cgrid(tag="C"):  # 階 C：合併版配對器加上權重交叉擬合
-    """Rung C: the PR matcher (all games, phase rows, same-level episodes, three seeds averaged) with the fusion weight chosen by the
-    anchors' score, cross-fitted over folds on seeds 0-2. Primary: that identifier vs M82's 5e, M37 on seeds 0-2 and 6-8."""
+def scan_cgrid_matcher_weights(players, var, dev, members, excl, net):  # 掃描各配對器權重的最佳候選人
+    """stage_cgrid 的計算段：分批算出全部查詢的配對器分數，對每個候選權重與區塊分數融合後取最佳候選人與 margin；回傳 best_cand、grid 與 margins。"""
     import torch  # 需要 GPU 的階段才匯入
-    t0 = time.time()  # 起始時間，用來算經過秒數
-    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
-    var, members, ct_ = TAGS[tag]  # 標記對應的 var 檔、成員與 ct 編號
-    dev = "cuda"  # 在 GPU 上計算
-    q = np.load(CACHE / "queries.npz")  # 讀入查詢表
-    players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]  # 候選人、其等級、各查詢要排除的本人與負責的網路
-    n_val, n_test = int(q["Q"]), int(q["T"])  # 查詢表中驗證與測試兩段的大小
     n_candidates = len(players)  # 候選人數
     V = np.load(CACHE / f"var_{var}.npz")  # 該變體的向量檔
     protos = torch.as_tensor(V["protos"][members], device=dev)  # 成員的原型，放上 GPU
@@ -739,6 +743,20 @@ def stage_cgrid(tag="C"):  # 階 C：合併版配對器加上權重交叉擬合
             best_cand[grid_idx, batch_start:batch_start + 2048] = top.indices[:, 0].cpu().numpy()  # 該權重下的最佳候選人
             margins[grid_idx, batch_start:batch_start + 2048] = (top.values[:, 0] - top.values[:, 1]).cpu().numpy()  # 該權重下第一、二名之差（margin）
     del blk  # 釋放區塊分數
+    return best_cand, grid, margins  # 交回最佳候選人、權重表與 margin
+
+
+def stage_cgrid(tag="C"):  # 階 C：合併版配對器加上權重交叉擬合
+    """Rung C: the PR matcher (all games, phase rows, same-level episodes, three seeds averaged) with the fusion weight chosen by the
+    anchors' score, cross-fitted over folds on seeds 0-2. Primary: that identifier vs M82's 5e, M37 on seeds 0-2 and 6-8."""
+    t0 = time.time()  # 起始時間，用來算經過秒數
+    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
+    var, members, ct_ = TAGS[tag]  # 標記對應的 var 檔、成員與 ct 編號
+    dev = "cuda"  # 在 GPU 上計算
+    q = np.load(CACHE / "queries.npz")  # 讀入查詢表
+    players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]  # 候選人、其等級、各查詢要排除的本人與負責的網路
+    n_val, n_test = int(q["Q"]), int(q["T"])  # 查詢表中驗證與測試兩段的大小
+    best_cand, grid, margins = scan_cgrid_matcher_weights(players, var, dev, members, excl, net)  # 算出各權重下的最佳候選人與 margin
     log(f"fused {len(grid)} weights: " + " ".join(f"{x:.2f}" for x in grid))  # 記錄融合了幾個權重與各自的數值
     val_opp, val_own, test_opp, test_own = slice(0, n_val), slice(n_val, 2 * n_val), slice(2 * n_val,  # 各段的切片：驗證對手側、驗證本人側、測試對手側、測試本人側
         2 * n_val + n_test), slice(2 * n_val + n_test, 2 * n_val + 2 * n_test)  # 測試對手側的終點與測試本人側的範圍
@@ -795,23 +813,8 @@ def stage_cgrid(tag="C"):  # 階 C：合併版配對器加上權重交叉擬合
         finalize()  # 更新上傳指示與候選檔
 
 
-def finalize():  # 產生 upload_next/ 的上傳指示與候選檔
-    """upload_next/: the candidate of the highest-priority variant that passed, built with the unchanged composition, and a README for the user."""
-    UPLOAD_DIR.mkdir(exist_ok=True)  # 確保 upload_next/ 資料夾存在
-    variant_evals = {t: json.loads((RV / f"m84_{t}_eval.json").read_text())  # 讀各變體已有的評估結果
-        for t in PRIORITY if (RV / f"m84_{t}_eval.json").exists()}  # 依 PRIORITY 走訪，只取評估檔已存在的變體
-    passing = [t for t in PRIORITY if variant_evals.get(t, {}).get("adopt")]  # 依事先固定的順位列出通過者
-    md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()[:12]  # noqa: E731  檔案 md5 的前 12 碼
-    for tag in passing:  # 逐一通過的變體
-        cand_num, b = TAGS[tag][2]  # 候選檔與保守版的編號
-        cand_path = ROOT / f"submission_rank_ct{cand_num}.csv"  # 候選檔的路徑
-        if not cand_path.exists():  # 還沒建檔才建
-            r = subprocess.run([sys.executable, "-I", "scripts/m_series/m78_build_candidate.py", "--source", "file",  # 以 m78_build_candidate.py 建檔（組合方式不變，--ref ct44 只是比較基準）
-                    "--val", str(RV / f"m84_{tag}_val.npz"), "--test", str(RV / f"m84_{tag}_test.npz"), "--prefix",  # 驗證與測試的識別器輸出檔，接欄位前綴選項
-                    "f_", "--ref", "ct44", "--out", cand_num, b], capture_output=True, text=True, cwd=ROOT)  # 前綴值、比較基準、輸出編號；擷取輸出並在 ROOT 執行
-            (UPLOAD_DIR / f"build_{tag}.log").write_text(r.stdout + "\n" + r.stderr[-3000:])  # 保存建檔紀錄（標準輸出與錯誤輸出的末段）
-            print(r.stdout[-2500:], flush=True)  # 印出建檔輸出的末段
-    desc = DESC  # 各變體的中文說明
+def build_readme_and_copy_bundles(md5):  # 組出上傳指示並複製打包檔
+    """finalize 的主體段：組出上傳指示 README 的各行，逐版檢視打包檢定結果，把已採用的檔與其不改回版複製到待上傳資料夾；回傳是否有可用的打包檔 has_bundle 與 readme_lines。"""
     readme_lines = [f"# 上傳指示（自動產生，{time.strftime('%Y-%m-%d %H:%M')}）", "", "**2026-11-14 更新：建議的最終檔改為 "  # README 的開頭：目前建議的最終檔與備援
         "ct104b**（`submission_rank_ct104b.csv`，md5 7e00dc32133c，Public 0.8126304，2026-11-14 上傳，歷來最高，已是線上最後一筆；說明見 `ct104_decode.md`）。備援依序為 ct75u（0.8101304）→ ct75s → ct44。以下是 11/13 的說明，保留備查。",  # 11/14 更新的內文：ct104b 的資訊與備援順序
         "", "**（11/13）建議的最終檔：ct75u**（`submission_rank_ct75u.csv`，md5 9974e151b93e，Public 0.8101304，2026-11-13 "  # 空行，接 11/13 建議最終檔 ct75u 的開頭
@@ -890,6 +893,27 @@ def finalize():  # 產生 upload_next/ 的上傳指示與候選檔
             readme_lines += [  # 記下沒過的原因與差
                 f"- 打包檢定{note}：{'沒過' if not bj_.get('passed_cv') else '建檔檢查沒過'}（{seed_results[0]['diff']:+.4f}／{seed_results[1]['diff']:+.4f}）。"]  # 沒過的種類（CV 或建檔檢查）與兩組種子的差
     readme_lines += [""]  # 段落空行
+    return has_bundle, readme_lines  # 交回有無打包檔與 README 各行
+
+
+def finalize():  # 產生 upload_next/ 的上傳指示與候選檔
+    """upload_next/: the candidate of the highest-priority variant that passed, built with the unchanged composition, and a README for the user."""
+    UPLOAD_DIR.mkdir(exist_ok=True)  # 確保 upload_next/ 資料夾存在
+    variant_evals = {t: json.loads((RV / f"m84_{t}_eval.json").read_text())  # 讀各變體已有的評估結果
+        for t in PRIORITY if (RV / f"m84_{t}_eval.json").exists()}  # 依 PRIORITY 走訪，只取評估檔已存在的變體
+    passing = [t for t in PRIORITY if variant_evals.get(t, {}).get("adopt")]  # 依事先固定的順位列出通過者
+    md5 = lambda p: hashlib.md5(Path(p).read_bytes()).hexdigest()[:12]  # noqa: E731  檔案 md5 的前 12 碼
+    for tag in passing:  # 逐一通過的變體
+        cand_num, b = TAGS[tag][2]  # 候選檔與保守版的編號
+        cand_path = ROOT / f"submission_rank_ct{cand_num}.csv"  # 候選檔的路徑
+        if not cand_path.exists():  # 還沒建檔才建
+            r = subprocess.run([sys.executable, "-I", "scripts/m_series/m78_build_candidate.py", "--source", "file",  # 以 m78_build_candidate.py 建檔（組合方式不變，--ref ct44 只是比較基準）
+                    "--val", str(RV / f"m84_{tag}_val.npz"), "--test", str(RV / f"m84_{tag}_test.npz"), "--prefix",  # 驗證與測試的識別器輸出檔，接欄位前綴選項
+                    "f_", "--ref", "ct44", "--out", cand_num, b], capture_output=True, text=True, cwd=ROOT)  # 前綴值、比較基準、輸出編號；擷取輸出並在 ROOT 執行
+            (UPLOAD_DIR / f"build_{tag}.log").write_text(r.stdout + "\n" + r.stderr[-3000:])  # 保存建檔紀錄（標準輸出與錯誤輸出的末段）
+            print(r.stdout[-2500:], flush=True)  # 印出建檔輸出的末段
+    desc = DESC  # 各變體的中文說明
+    has_bundle, readme_lines = build_readme_and_copy_bundles(md5)  # 產生 README 內容並整理待上傳檔
     built = [t for t in passing if (ROOT / f"submission_rank_ct{TAGS[t][2][0]}.csv").exists()]  # 已建好候選檔的單項變體
     if built and has_bundle:  # 已有打包檔時，單項變體只列出不上傳
         for built_tag in built:  # 逐一列出

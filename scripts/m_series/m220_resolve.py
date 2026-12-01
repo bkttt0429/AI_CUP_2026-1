@@ -46,53 +46,8 @@ SPECIAL = {"pub_q_0103": "B", "pub_q_0157": "4D"}  # ct117 的兩題特別改動
 one = m10.one  # 子程序固定一題的一個真值後求解：與 M210 相同，直接沿用（它讀 m10.ST，也就是上面的 SHARED_DATA）
 
 
-def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
-    opt = dict(zip(sys.argv[1:], sys.argv[2:]))  # 把命令列讀成選項名對值的字典
-    workers = int(opt.get("--workers", "88"))  # 平行求解的工作程序數，預設 88
-    z = np.load(ROOT / "results/r_variants/m163_test_posterior_ct112.npz", allow_pickle=True)  # 讀入 ct112 背後的合併後驗
-    prior = {str(q): np.maximum(p / p.sum(), 1e-6) for q, p in zip(z["qid"], z["learned"].astype(float))}  # 先驗＝各題的後驗正規化，並設下限 1e-6
-    up = {**led.KNOWN_SCORES, **json.load(open(led.LEDGER)), **OLD, **NEW}  # 合併全部讀數：既有分數、帳本、舊探測與四個新探測
-    questions, cand, obs = led.build(up, prior)  # 建成聯立問題：受約束的題、候選真值與各上傳的觀測
-    for o in obs[-len(NEW):]:  # 四個新的探測檔
-        print(  # 印出改動題數與解出的兩個計數
-            f"  {o['name']}: against ct9 {len(o['moves'])} changed questions, exact {o['X']:+d}, within one {o['Y']:+d}"  # 上傳名稱、相對 ct9 的改動題數與兩個計數
-            )  # 結束此探測檔的 print 呼叫
-    comp = json.load(open(ROOT / "results/trunk_seq/es/public_composition.json"))["counts"]  # 讀入 Public 各等級的題數
-    counts = {i: int(comp[l]) for i, l in enumerate(LEV)}  # Public 的等級組成，改以等級索引為鍵
-    ref = led.decisions(REF_FILE)  # ct116 的答案
-    pub = [q for q in ref.index if q.startswith("pub")]  # 全部 Public 題的題號
-    cand2 = {q: (cand[q] if q in cand else list(range(10))) for q in pub}  # 各題的候選真值，未受約束的題給全部十級
-    SHARED_DATA.update(pub=pub, cand=cand2, obs=obs, prior=prior, counts=counts)  # 放進共用資料，供子程序求解使用
-    m0, c0 = ledger_probe_m208.solve(pub, cand2, obs, prior, counts)  # 先解一次含組成的聯立問題，確認有解
-    print(f"{len(obs)} uploads, {len(questions)} constrained Public questions; joint problem with the composition: "  # 印出上傳數、受約束題數與聯立問題的成本
-        + (f"cost {c0:.2f}" if isinstance(m0, dict) else f"NOT solved ({m0})"), flush=True)  # 解出時印成本，否則印未解出的原因
-    if not isinstance(m0, dict):  # 無解時
-        sys.exit("the joint problem with the new readings has no solution within the candidate sets - nothing written")  # 不寫任何檔就中止
-    tasks = [(q, c) for q in questions for c in cand2[q]]  # 求解工作清單：每個（題目, 候選真值）一次
-    print(f"{len(tasks)} solves, {workers} workers", flush=True)  # 印出求解次數與平行數
-    with mp.get_context("fork").Pool(workers) as pool:  # 以 fork 建立工作程序池（共用 SHARED_DATA）
-        res = pool.map(one, tasks, chunksize=1)  # 平行求解
-    cost = {}  # 各題各真值的成本
-    late = 0  # 逾時次數
-    for question, c, v, to in res:  # 每個結果
-        late += bool(to)  # 計入逾時
-        if v is not None:  # 有解時
-            cost.setdefault(question, {})[c] = v  # 記下成本
-    prof = {}  # 各題的真值權重
-    for question, d in cost.items():  # 每一題
-        m = min(d.values())  # 這題各真值中的最小成本
-        weights = {c: math.exp(-(v - m)) for c, v in d.items()}  # 權重＝exp(-(成本 - 最小值))
-        t = sum(weights.values())  # 權重總和，用來正規化
-        prof[question] = {c: v / t for c, v in weights.items()}  # 正規化後存成這題的真值權重
-    (ROOT / "results/r_variants/m220_profiles.json").write_text(  # 寫出各題的真值權重，鍵改用等級名稱
-        json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 等級索引換成名稱後轉成 JSON
-    print(f"profiles of {len(prof)} questions written to results/r_variants/m220_profiles.json; solves that hit the "  # 回報寫出的題數與逾時的求解次數
-        f"time limit: {late}", flush=True)  # 訊息結尾：逾時的求解次數
-    score_matrix = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：各答案對各真值的官方得分
-    n_obs = {q: sum(q in o["moves"] for o in obs[:-len(NEW)]) for q in questions}  # 支持數＝今晚探測之前已記錄、改過該題的上傳數
-    old = (json.load(open(ROOT / "results/r_variants/m210_profiles.json"))  # M210 的舊權重（有的話，供對照）
-        if (ROOT / "results/r_variants/m210_profiles.json").exists() else {})  # 檔案不存在時用空字典
-
+def resolve_and_write_ct118(prof, score_matrix, ref, n_obs, old, questions):  # 依新權重決定答案並寫出 ct118
+    """main 的主體段：在新的真值權重下檢視 ct117 與探測檔改動的題，依規則 (b)(c)(d) 決定各 Public 題的答案，確認 Private 列與 ct116 相同後寫出 ct118，沒有回傳值。"""
     def wv(question):  # 一題的十級真值權重向量
         v = np.zeros(10)  # 預設為 0
         for c, x in prof.get(question, {}).items():  # 有權重的真值
@@ -174,6 +129,56 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
         wr.writerow(["question_id", "pred_rank"])  # 寫入標題列
         wr.writerows((q, out[q]) for q in a116)  # 依 ct116 的題目順序寫出 ct118 的答案
     print(f"written {path.name}: {len(out)} rows, md5 {hashlib.md5(path.read_bytes()).hexdigest()[:12]}")  # 回報列數與 md5 前 12 碼
+
+
+def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
+    opt = dict(zip(sys.argv[1:], sys.argv[2:]))  # 把命令列讀成選項名對值的字典
+    workers = int(opt.get("--workers", "88"))  # 平行求解的工作程序數，預設 88
+    z = np.load(ROOT / "results/r_variants/m163_test_posterior_ct112.npz", allow_pickle=True)  # 讀入 ct112 背後的合併後驗
+    prior = {str(q): np.maximum(p / p.sum(), 1e-6) for q, p in zip(z["qid"], z["learned"].astype(float))}  # 先驗＝各題的後驗正規化，並設下限 1e-6
+    up = {**led.KNOWN_SCORES, **json.load(open(led.LEDGER)), **OLD, **NEW}  # 合併全部讀數：既有分數、帳本、舊探測與四個新探測
+    questions, cand, obs = led.build(up, prior)  # 建成聯立問題：受約束的題、候選真值與各上傳的觀測
+    for o in obs[-len(NEW):]:  # 四個新的探測檔
+        print(  # 印出改動題數與解出的兩個計數
+            f"  {o['name']}: against ct9 {len(o['moves'])} changed questions, exact {o['X']:+d}, within one {o['Y']:+d}"  # 上傳名稱、相對 ct9 的改動題數與兩個計數
+            )  # 結束此探測檔的 print 呼叫
+    comp = json.load(open(ROOT / "results/trunk_seq/es/public_composition.json"))["counts"]  # 讀入 Public 各等級的題數
+    counts = {i: int(comp[l]) for i, l in enumerate(LEV)}  # Public 的等級組成，改以等級索引為鍵
+    ref = led.decisions(REF_FILE)  # ct116 的答案
+    pub = [q for q in ref.index if q.startswith("pub")]  # 全部 Public 題的題號
+    cand2 = {q: (cand[q] if q in cand else list(range(10))) for q in pub}  # 各題的候選真值，未受約束的題給全部十級
+    SHARED_DATA.update(pub=pub, cand=cand2, obs=obs, prior=prior, counts=counts)  # 放進共用資料，供子程序求解使用
+    m0, c0 = ledger_probe_m208.solve(pub, cand2, obs, prior, counts)  # 先解一次含組成的聯立問題，確認有解
+    print(f"{len(obs)} uploads, {len(questions)} constrained Public questions; joint problem with the composition: "  # 印出上傳數、受約束題數與聯立問題的成本
+        + (f"cost {c0:.2f}" if isinstance(m0, dict) else f"NOT solved ({m0})"), flush=True)  # 解出時印成本，否則印未解出的原因
+    if not isinstance(m0, dict):  # 無解時
+        sys.exit("the joint problem with the new readings has no solution within the candidate sets - nothing written")  # 不寫任何檔就中止
+    tasks = [(q, c) for q in questions for c in cand2[q]]  # 求解工作清單：每個（題目, 候選真值）一次
+    print(f"{len(tasks)} solves, {workers} workers", flush=True)  # 印出求解次數與平行數
+    with mp.get_context("fork").Pool(workers) as pool:  # 以 fork 建立工作程序池（共用 SHARED_DATA）
+        res = pool.map(one, tasks, chunksize=1)  # 平行求解
+    cost = {}  # 各題各真值的成本
+    late = 0  # 逾時次數
+    for question, c, v, to in res:  # 每個結果
+        late += bool(to)  # 計入逾時
+        if v is not None:  # 有解時
+            cost.setdefault(question, {})[c] = v  # 記下成本
+    prof = {}  # 各題的真值權重
+    for question, d in cost.items():  # 每一題
+        m = min(d.values())  # 這題各真值中的最小成本
+        weights = {c: math.exp(-(v - m)) for c, v in d.items()}  # 權重＝exp(-(成本 - 最小值))
+        t = sum(weights.values())  # 權重總和，用來正規化
+        prof[question] = {c: v / t for c, v in weights.items()}  # 正規化後存成這題的真值權重
+    (ROOT / "results/r_variants/m220_profiles.json").write_text(  # 寫出各題的真值權重，鍵改用等級名稱
+        json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 等級索引換成名稱後轉成 JSON
+    print(f"profiles of {len(prof)} questions written to results/r_variants/m220_profiles.json; solves that hit the "  # 回報寫出的題數與逾時的求解次數
+        f"time limit: {late}", flush=True)  # 訊息結尾：逾時的求解次數
+    score_matrix = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：各答案對各真值的官方得分
+    n_obs = {q: sum(q in o["moves"] for o in obs[:-len(NEW)]) for q in questions}  # 支持數＝今晚探測之前已記錄、改過該題的上傳數
+    old = (json.load(open(ROOT / "results/r_variants/m210_profiles.json"))  # M210 的舊權重（有的話，供對照）
+        if (ROOT / "results/r_variants/m210_profiles.json").exists() else {})  # 檔案不存在時用空字典
+
+    resolve_and_write_ct118(prof, score_matrix, ref, n_obs, old, questions)  # 套用各規則並寫出 ct118
 
 
 if __name__ == "__main__":  # 直接執行時

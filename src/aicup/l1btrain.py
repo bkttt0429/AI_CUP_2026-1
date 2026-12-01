@@ -290,6 +290,16 @@ def _cfg_key(cfg):  # 判斷檢查點是否屬於同一設定的鍵
     return {k: v for k, v in asdict(cfg).items() if k not in ("epochs", "patience", "device")}  # 可以延長或更換的欄位不列入比對
 
 
+def all_reduce_param_grads(params):  # 跨行程加總並寫回各參數梯度
+    """梯度同步（train_heads 與 aicup.strength.train_strength_head 共用）：把各參數的梯度攤平後一次做跨行程加總，再拆回寫入各參數，沒有回傳值。"""
+    grads = [p.grad if p.grad is not None else torch.zeros_like(p) for p in params]  # 沒有梯度的參數補 0
+    flat = _all_reduce_(torch.cat([g.reshape(-1) for g in grads]))  # 攤平後一次加總
+    offset = 0  # 拆回各參數時的位置
+    for p, g in zip(params, grads):  # 逐一參數
+        p.grad = flat[offset:offset + g.numel()].view_as(g).clone()  # 寫回加總後的梯度
+        offset += g.numel()  # 推進位置
+
+
 def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True,  # 訓練等級頭的主函式
         extra_meta=None, init_heads=None, exclude_folds=(),  # 附加 meta、起始等級頭與排除的折
                 folds_csv=FOLDS_CSV):  # 分折表路徑
@@ -427,12 +437,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True,  # 訓練
             else:  # 最後一個全域批次可能讓某個行程（rank）分不到局面；它仍要參與加總
                 _all_reduce_(torch.zeros((), device=device))  # 對應其他行程的權重總和加總
             if world > 1:  # 多個行程時加總梯度
-                grads = [p.grad if p.grad is not None else torch.zeros_like(p) for p in params]  # 沒有梯度的參數補 0
-                flat = _all_reduce_(torch.cat([g.reshape(-1) for g in grads]))  # 攤平後一次加總
-                offset = 0  # 拆回各參數時的位置
-                for p, g in zip(params, grads):  # 逐一參數
-                    p.grad = flat[offset:offset + g.numel()].view_as(g).clone()  # 寫回加總後的梯度
-                    offset += g.numel()  # 推進位置
+                all_reduce_param_grads(params)  # 同步各行程的梯度
             opt.step()  # 更新參數
             step += 1  # 完成一次參數更新
             n_loop += len(sel) * world  # 累計處理的局面數（以本行程估計全域）

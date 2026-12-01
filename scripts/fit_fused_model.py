@@ -239,8 +239,8 @@ def fold0(models, hsl_dir, mlps, folds_df, n_boot, opp_dirs=None, diff=False, hd
     return out, table  # 回傳檢查結果與逐題機率表
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
+def add_fit_arguments(parser):  # 註冊融合模型擬合的命令列參數
+    """main 的參數定義段：把擬合融合模型所需的命令列參數（L1b 模型、對手評分、訓練折、fold 0 檢查、參照檔與輸出等）加到 parser，沒有回傳值。"""
     parser.add_argument("--l1b", nargs="+", required=True, metavar="NAME:SCORES_DIR:HEADS_SIDECAR")  # 各 L1b 模型的名稱、評分資料夾與側檔
     parser.add_argument("--opp", nargs="*", default=[], metavar="NAME:OPP_SCORES_DIR",  # 各模型的對手評分資料夾
                     help="l1b_score.py --opponent directories, one per --l1b model: fit the fused_opp MLP instead "  # 給了就改擬合 fused_opp MLP
@@ -267,6 +267,47 @@ def main(argv=None):  # 命令列進入點
                     "to compare the fold-0 numbers with")  # 說明後半：用來比對 fold-0 的數字
     parser.add_argument("--reference-run", default="disc")  # 參照檔中要比對的 run
     parser.add_argument("--overwrite", action="store_true")  # 允許覆寫既有文件
+
+
+def print_fold0_check_report(check, models, args, opponent):  # 印出 fold 0 檢查結果與參照比對
+    """main 的回報段：印出 fold 0 檢查的各組分數、各層特徵相對前一層的差異與區間，給了參照檔時再逐組比對數字，沒有回傳值。"""
+    if check["models_seen_fold0"]:  # 有模型看過 fold 0
+        print(f"fold 0: models {check['models_seen_fold0']} trained on it and are left out of the check; the averages "  # 提醒這些模型被排除
+            f"are over "  # 訊息銜接詞：平均只取自
+              f"{check['fold0_models']} only -- the submission's average over all {len(models)} models has no held-out check",  # 提交時的平均沒有留出檢查
+              flush=True)  # 立即輸出
+    for group, group_scores in check["scores"].items():  # 印出 fold 0 各組分數
+        diff_stats = check["vs_hsl"].get(group)  # 與 hsl 的差異
+        extra = (f"  vs hsl {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, {diff_stats['ci95'][1]:+.4f}]"  # 有差異時附上
+            if diff_stats else "")  # 沒有差異統計時為空字串
+        print(f"fold 0 {group:14s} {group_scores['balanced_mean_over_n']:.4f}  NLL {group_scores['nll_balanced']:.4f}  "  # 總分與 NLL
+            f"by n "  # 訊息銜接：各題目大小的標頭
+              + " ".join(f"{m}: {group_scores['balanced_by_n'][str(m)]:.4f}" for m in SIZES) + extra, flush=True)  # 各題目大小與相對 hsl 的差異
+    if opponent and not args.no_fold0:  # 有對手特徵且做了檢查
+        diff_stats = check["fused_opp_avg_vs_fused_avg"]  # 對手特徵帶來的差異
+        print(f"fold 0 fused_opp_avg vs fused_avg: {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, "  # 印出差異與區間
+            f"{diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：區間上界；立即輸出
+    if args.diff and not args.no_fold0:  # 有差值特徵且做了檢查
+        diff_stats = check["fused_opp_diff_avg_vs_fused_opp_avg"]  # 差值特徵帶來的差異
+        print(f"fold 0 fused_opp_diff_avg vs fused_opp_avg: {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, "  # 印出差異與區間
+            f"{diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：區間上界；立即輸出
+    if args.hd_table and not args.no_fold0:  # 有讓子特徵且做了檢查
+        diff_stats = check["fused_opp_diff_hd_avg_vs_fused_opp_diff_avg"]  # 讓子特徵帶來的差異
+        print(f"fold 0 fused_opp_diff_hd_avg vs fused_opp_diff_avg: {diff_stats['diff']:+.4f} "  # 印出差異與區間
+            f"[{diff_stats['ci95'][0]:+.4f}, {diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：95% 區間；立即輸出
+    if args.reference:  # 有參照檔時
+        ref = json.loads(Path(args.reference).read_text())  # 讀入參照檔
+        ref = ref["runs"][args.reference_run]["scores"] if "runs" in ref else ref["scores"]  # 前者是 fold0_check.json，後者是 opp_fold0_check.json
+        for group, group_scores in check["scores"].items():  # 逐組比對
+            if group in ref:  # 參照檔有這一組
+                delta = group_scores["balanced_mean_over_n"] - ref[group]["balanced_mean_over_n"]  # 與參照的差
+                print(f"  vs {args.reference} {group}: {delta:+.2e}"  # 差超過 1e-6 就警告
+                    + ("  WARNING: differs" if abs(delta) > 1e-6 else ""))  # 差的絕對值超過門檻才加警告字樣
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
+    add_fit_arguments(parser)  # 定義全部命令列參數
     args = parser.parse_args(argv)  # 解析參數
     opponent = bool(args.opp)  # 是否使用對手特徵
     if args.diff and not opponent:  # --diff 需要對手評分
@@ -310,38 +351,7 @@ def main(argv=None):  # 命令列進入點
     except (FileNotFoundError, ValueError, KeyError) as e:  # 缺檔或資料不一致
         print(e, file=sys.stderr)  # 印出錯誤訊息
         return 2  # 結束碼 2 表示輸入有誤
-    if check["models_seen_fold0"]:  # 有模型看過 fold 0
-        print(f"fold 0: models {check['models_seen_fold0']} trained on it and are left out of the check; the averages "  # 提醒這些模型被排除
-            f"are over "  # 訊息銜接詞：平均只取自
-              f"{check['fold0_models']} only -- the submission's average over all {len(models)} models has no held-out check",  # 提交時的平均沒有留出檢查
-              flush=True)  # 立即輸出
-    for group, group_scores in check["scores"].items():  # 印出 fold 0 各組分數
-        diff_stats = check["vs_hsl"].get(group)  # 與 hsl 的差異
-        extra = (f"  vs hsl {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, {diff_stats['ci95'][1]:+.4f}]"  # 有差異時附上
-            if diff_stats else "")  # 沒有差異統計時為空字串
-        print(f"fold 0 {group:14s} {group_scores['balanced_mean_over_n']:.4f}  NLL {group_scores['nll_balanced']:.4f}  "  # 總分與 NLL
-            f"by n "  # 訊息銜接：各題目大小的標頭
-              + " ".join(f"{m}: {group_scores['balanced_by_n'][str(m)]:.4f}" for m in SIZES) + extra, flush=True)  # 各題目大小與相對 hsl 的差異
-    if opponent and not args.no_fold0:  # 有對手特徵且做了檢查
-        diff_stats = check["fused_opp_avg_vs_fused_avg"]  # 對手特徵帶來的差異
-        print(f"fold 0 fused_opp_avg vs fused_avg: {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, "  # 印出差異與區間
-            f"{diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：區間上界；立即輸出
-    if args.diff and not args.no_fold0:  # 有差值特徵且做了檢查
-        diff_stats = check["fused_opp_diff_avg_vs_fused_opp_avg"]  # 差值特徵帶來的差異
-        print(f"fold 0 fused_opp_diff_avg vs fused_opp_avg: {diff_stats['diff']:+.4f} [{diff_stats['ci95'][0]:+.4f}, "  # 印出差異與區間
-            f"{diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：區間上界；立即輸出
-    if args.hd_table and not args.no_fold0:  # 有讓子特徵且做了檢查
-        diff_stats = check["fused_opp_diff_hd_avg_vs_fused_opp_diff_avg"]  # 讓子特徵帶來的差異
-        print(f"fold 0 fused_opp_diff_hd_avg vs fused_opp_diff_avg: {diff_stats['diff']:+.4f} "  # 印出差異與區間
-            f"[{diff_stats['ci95'][0]:+.4f}, {diff_stats['ci95'][1]:+.4f}]", flush=True)  # 訊息後半：95% 區間；立即輸出
-    if args.reference:  # 有參照檔時
-        ref = json.loads(Path(args.reference).read_text())  # 讀入參照檔
-        ref = ref["runs"][args.reference_run]["scores"] if "runs" in ref else ref["scores"]  # 前者是 fold0_check.json，後者是 opp_fold0_check.json
-        for group, group_scores in check["scores"].items():  # 逐組比對
-            if group in ref:  # 參照檔有這一組
-                delta = group_scores["balanced_mean_over_n"] - ref[group]["balanced_mean_over_n"]  # 與參照的差
-                print(f"  vs {args.reference} {group}: {delta:+.2e}"  # 差超過 1e-6 就警告
-                    + ("  WARNING: differs" if abs(delta) > 1e-6 else ""))  # 差的絕對值超過門檻才加警告字樣
+    print_fold0_check_report(check, models, args, opponent)  # 回報 fold 0 檢查的分數與差異
     records = [fused.l1b_model_record(name, side_path.with_suffix(".pt").name,  # 每個 L1b 模型的紀錄（含提供特徵的折）
             side, [f for f, s in info["sources"].items() if s == name])  # 側檔內容與由該模型提供特徵的折
                for name, _, side_path, side in models]  # 逐一處理每個模型
