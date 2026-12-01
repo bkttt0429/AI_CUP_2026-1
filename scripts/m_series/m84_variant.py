@@ -739,7 +739,8 @@ def finalize():  # 產生 upload_next/ 的上傳指示與候選檔
                       (f"- 完整版 `{f_.name}`（md5 {md5(f_)}）已上傳（Public {up_:.7f}）；CV 上它比「不改回」版高約 0.002 到 0.004，Public 上因為改回了 ct44 的改動而偏低。最終檔選定後，最後一筆必須再傳那個檔。" if up_ is not None else f"- 完整版 `{f_.name}`（md5 {md5(f_)}）是 CV 最高的版本，兩者期望差約 0.002；有多的上傳次數可以也傳，但最後一筆請留「不改回」版或現任最終檔。"), ""]  # 完整版的說明
             if first:  # 第一個採用的打包檔
                 L += [f"## {'完整版（已上傳，Public ' + format(up_, '.7f') + '）' if up_ is not None and not old_ else '目前不用傳。最新通過的打包檔（已上傳過，Public ' + format(up_, '.7f') + '）' if up_ is not None else '完整版' if bj_.get('file') not in ('ct64', 'ct70', 'ct71', 'ct72') else '要傳的檔'}：`{f_.name}`（md5 {md5(f_)}）", "", f"- 內容：ct44 加上一包小改良，{note}（{plain(bj_['picks']['all_folds'])}；設計文件 M86–M90）。", f"- 選與驗分開的 CV 估計：{d[0]['diff']:+.4f} [{d[0]['ci95'][0]:+.4f}, {d[0]['ci95'][1]:+.4f}]／{d[1]['diff']:+.4f} [{d[1]['ci95'][0]:+.4f}, {d[1]['ci95'][1]:+.4f}]；對 ct44 改 {bj_['test']['changed_vs_ct44']} 題（Public {bj_['test']['public']}／Private {bj_['test']['private']}）。",  # 標題、內容與選驗分開的估計
-                      "- 已上傳過，不必再傳。讀數高於 0.8027 的否決線，但低於 ct73（0.8060501）與 ct44（0.8067107）。" if up_ is not None and not old_ else "- 已上傳過，不必再傳；它的「不改回」版就是現任最終檔 ct73。" if up_ is not None else "- 傳一次、記下讀數即可；回來後判定（讀數 ≥ 0.8027 才可能取代現任最終檔）。", ""]; first = False  # 上傳狀態的說明；之後的打包檔只列一行
+                      "- 已上傳過，不必再傳。讀數高於 0.8027 的否決線，但低於 ct73（0.8060501）與 ct44（0.8067107）。" if up_ is not None and not old_ else "- 已上傳過，不必再傳；它的「不改回」版就是現任最終檔 ct73。" if up_ is not None else "- 傳一次、記下讀數即可；回來後判定（讀數 ≥ 0.8027 才可能取代現任最終檔）。", ""]  # 上傳狀態的說明
+                first = False  # 之後的打包檔只列一行
             else:  # 其他已採用的打包檔
                 L += [f"- 其他已通過的打包檔（不必傳）：`{f_.name}`（md5 {md5(f_)}，{note}，CV {d[0]['diff']:+.4f}／{d[1]['diff']:+.4f}{'，已上傳過，Public ' + format(up_, '.7f') if up_ is not None else ''}）"]  # 只列一行
         else:  # 沒採用或沒有檔案

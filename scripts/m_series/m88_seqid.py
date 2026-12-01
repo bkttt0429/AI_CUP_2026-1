@@ -107,7 +107,8 @@ def load_games_v1(smoke, log):  # 第一版載入程式（保留給 m90_loader_c
         f2 = np.array([int(tab.get(p, -9)) for p in p2], np.int8)  # 補算對局的折（不在分折表者記 -9）
         n_old = len(G["key"])  # 既有對局的局數，供紀錄加入前的數量
         G = dict(key=np.concatenate([G["key"], k2]), pid=np.concatenate([G["pid"], p2]), GL=np.concatenate([G["GL"]] + [x[1] for x in r2]), POS=np.concatenate([G["POS"]] + [x[2] for x in r2]), MOV=np.concatenate([G["MOV"]] + [x[3] for x in r2]),  # 把補算的對局接在既有對局之後
-                 LEN=np.concatenate([G["LEN"], cat(r2, 4)]), SUBJ=np.concatenate([G["SUBJ"], cat(r2, 5)]), fold=np.concatenate([G["fold"], f2])); del r2  # 其餘欄位；釋放暫存
+                 LEN=np.concatenate([G["LEN"], cat(r2, 4)]), SUBJ=np.concatenate([G["SUBJ"], cat(r2, 5)]), fold=np.concatenate([G["fold"], f2]))  # 其餘欄位
+        del r2  # 釋放補算結果的暫存
         log(f"added {len(k2)} extracted games to the {n_old} stored ones")  # 記錄加入的局數
     o = np.argsort(cat(rt, 0))  # 測試對局依棋局編號的排序順序
     Tt = dict(task=cat(rt, 0)[o], GL=cat(rt, 2)[o], POS=cat(rt, 3)[o], MOV=cat(rt, 4)[o], LEN=cat(rt, 5)[o], SUBJ=cat(rt, 6)[o])  # 測試對局的各欄位，依棋局編號排好
