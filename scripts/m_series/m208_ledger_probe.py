@@ -70,11 +70,11 @@ def solve(questions, cand, obs, prior, counts=None, fix=None, time_limit=120):  
     return {q: c for (q, c), v in zip(var, res.x) if v > 0.5}, float(cost @ np.round(res.x))  # 回傳各題真值與總成本
 
 
-def truth_weights(q, qs, cand, obs, cnt, prior):  # 一題各候選真值的權重（M208、M211 共用）
-    """逐一固定題目 q 的候選真值求最便宜的聯立解，權重＝exp(-成本差) 再正規化；全部不可行時回傳空字典。prior 是合併後驗（先驗），由呼叫端傳入。"""
+def truth_weights(question, questions, cand, obs, cnt, prior):  # 一題各候選真值的權重（M208、M211 共用）
+    """逐一固定題目 question 的候選真值求最便宜的聯立解，權重＝exp(-成本差) 再正規化；全部不可行時回傳空字典。prior 是合併後驗（先驗），由呼叫端傳入。"""
     per_truth = {}  # 各真值的最低成本
-    for c in cand[q]:  # 每個候選真值
-        a_, cost = solve(qs, cand, obs, prior, cnt, fix=(q, c), time_limit=90)  # 固定這個真值求最便宜的聯立解
+    for c in cand[question]:  # 每個候選真值
+        a_, cost = solve(questions, cand, obs, prior, cnt, fix=(question, c), time_limit=90)  # 固定這個真值求最便宜的聯立解
         if isinstance(a_, dict):  # 可行時
             per_truth[c] = cost  # 記下成本
     if not per_truth:  # 全部不可行
@@ -115,8 +115,8 @@ def main():  # 主流程：把探測讀數與組成併進帳本聯立求解
     groups = {"A -> B probe (7)": [q for q in pub if pa[q] != c112[q]], "4D -> 5D push, pool disagrees (3)": [q for q in pub if pl[q] != c112[q]], "4D -> 5D push, pool agrees (6)": [q for q in pub if c9[q] == 7 and c28[q] == 8 and pl[q] == c112[q]],  # 要剖析的題組：A→B 探測、4D→5D 推移（合併層不同意／同意）
               "1D -> A push (8)": [q for q in pub if c9[q] == 4 and c28[q] == 3]}  # 以及 1D→A 推移的題
 
-    def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重
-        return truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在本檔的 truth_weights（重複函式合併後的共用版本）
+    def profile(question, questions, cand, obs, cnt):  # 一題各候選真值的權重
+        return truth_weights(question, questions, cand, obs, cnt, prior)  # 本體在本檔的 truth_weights（重複函式合併後的共用版本）
     rep = {}  # 報告
     for gname, qg in groups.items():  # 每個題組
         print(f"\n== {gname}: truth weights (ledger + probes | + composition); the answer of ct112; the pooled posterior alone")  # 題組標題

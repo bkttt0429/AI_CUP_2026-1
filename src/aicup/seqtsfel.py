@@ -133,21 +133,21 @@ def standardise_impute(X_tr, X_va):  # 標準化並填補缺值
     keep = np.where(np.isfinite(mu) & np.isfinite(sd) & (sd > 1e-12))[0]  # 保留有值且有變化的欄位
     mu, sd = mu[keep], sd[keep]  # 只留保留欄位的統計量
 
-    def z(X):  # 套用標準化與填補
-        Z = (X[:, keep] - mu) / sd  # 以訓練統計量標準化
+    def z(features):  # 套用標準化與填補
+        Z = (features[:, keep] - mu) / sd  # 以訓練統計量標準化
         return np.where(np.isfinite(Z), Z, 0.0)  # NaN 填 0（即訓練平均）
 
     return z(X_tr), z(X_va), keep  # 回傳兩端的結果與保留欄位
 
 
-def pca_fit(Z, k):  # 在訓練資料上擬合 PCA
-    """Principal directions [d, k'] of the standardised training block (k' = min(k, rank)) by SVD of the centred data."""
-    Zc = Z - Z.mean(axis=0)  # 中心化
+def pca_fit(standardised, n_components):  # 在訓練資料上擬合 PCA
+    """Principal directions [d, k'] of the standardised training block (k' = min(n_components, rank)) by SVD of the centred data."""
+    Zc = standardised - standardised.mean(axis=0)  # 中心化
     _, s, vt = np.linalg.svd(Zc, full_matrices=False)  # 奇異值分解
     r = int((s > 1e-9 * max(s[0], 1e-300)).sum()) if len(s) else 0  # 數值上的秩
-    k = max(0, min(int(k), r))  # 主成分數不超過秩
-    return {"mean": Z.mean(axis=0), "components": vt[:k].T, "explained": (s[:k] ** 2 / max((s ** 2).sum(), 1e-300)).tolist()}  # 平均、主方向與解釋變異比例
+    n_components = max(0, min(int(n_components), r))  # 主成分數不超過秩
+    return {"mean": standardised.mean(axis=0), "components": vt[:n_components].T, "explained": (s[:n_components] ** 2 / max((s ** 2).sum(), 1e-300)).tolist()}  # 平均、主方向與解釋變異比例
 
 
-def pca_apply(pca, Z):  # 套用 PCA 投影
-    return (Z - pca["mean"]) @ pca["components"]  # 中心化後投影到主方向
+def pca_apply(pca, standardised):  # 套用 PCA 投影
+    return (standardised - pca["mean"]) @ pca["components"]  # 中心化後投影到主方向

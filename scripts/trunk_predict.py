@@ -68,9 +68,9 @@ P_COLS = [f"p_{lv}" for lv in LEVELS]  # 機率檔的欄名，每個等級一欄
 # train_sizes）只對可用局數落在該區間的題目投票；其他檢查點對所有題目投票（votes_of／ensemble）。
 
 
-def task_key(k):  # 任務編號 → 向量分段檔中的 game_key
-    """The vec parts' game_key of task k: a string, so the CSV round trip of the part tables keeps it."""
-    return f"g{k:07d}"  # 字母 g 開頭並補零到 7 位，CSV 讀回時仍是字串
+def task_key(task_index):  # 任務編號 → 向量分段檔中的 game_key
+    """The vec parts' game_key of task task_index: a string, so the CSV round trip of the part tables keeps it."""
+    return f"g{task_index:07d}"  # 字母 g 開頭並補零到 7 位，CSV 讀回時仍是字串
 
 
 def key_task(key):  # game_key → 任務編號
@@ -200,8 +200,8 @@ def score_arrays(games, moves_hsl, moves_l1b, moves_opp, n_models, moves_opp_hsl
     return scores.astype(np.float16)  # 以 fp16 回傳，與訓練端 build 寫的分數陣列同格式
 
 
-def question_r(qis, by_q, per_task, l1b_per_task, opp_per_task, task_games, m, opp_hsl_per_task=None):  # 每題的 R 特徵（題目層特徵）
-    """[Q, 64]: the fused_opp_diff_hd features of the questions `qis` from shard model m's sums and the games' HD[] (what
+def question_r(qis, by_q, per_task, l1b_per_task, opp_per_task, task_games, model_index, opp_hsl_per_task=None):  # 每題的 R 特徵（題目層特徵）
+    """[Q, 64]: the fused_opp_diff_hd features of the questions `qis` from shard model model_index's sums and the games' HD[] (what
     predict_submission.py's fused_probs computes for the _hd document, feature for feature); with opp_hsl_per_task (the shards'
     18-profile opponent pass: {k: (the opponent's n_moves, sums [18])}, section 4M M14) [Q, 103]: + the 39 opponent-HSL features."""
     rows = []  # 每題一列
@@ -209,7 +209,7 @@ def question_r(qis, by_q, per_task, l1b_per_task, opp_per_task, task_games, m, o
     for qi in qis:  # 逐題計算
         ks = by_q[qi]  # 這一題的可用任務
         hsl, n = np.stack([per_task[k][1] for k in ks]), np.array([per_task[k][0] for k in ks])  # 本人的 Human SL 總和與手數
-        l1b, opp = np.stack([l1b_per_task[k][m] for k in ks]), np.stack([opp_per_task[k][1][m] for k in ks])  # 模型 m 的本人與對手 L1b 總和
+        l1b, opp = np.stack([l1b_per_task[k][model_index] for k in ks]), np.stack([opp_per_task[k][1][model_index] for k in ks])  # 模型 model_index 的本人與對手 L1b 總和
         opp_n = np.array([opp_per_task[k][0] for k in ks])  # 對手的手數
         feats = [fused_opp_diff_features(hsl, l1b, n, opp, opp_n), question_hd_features_from_games([task_games[k] for k in ks])]  # 融合特徵加上讓子特徵
         if opp_hsl_per_task is not None:  # 需要對手 HSL 特徵時

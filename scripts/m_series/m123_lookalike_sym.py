@@ -50,9 +50,9 @@ def reading(tq_by_member, protos_by_member, cand_lab, beta):  # 「長得像的�
     return np.log(w), S.max(1), -(w * np.log(w)).sum(1)  # 對數讀數、最高相似度、等級分布的熵
 
 
-def pooled(P, lr, w):  # 把讀數以權重 w 併入基礎機率
-    w = np.asarray(w, float).reshape(-1, 1) if np.ndim(w) else w  # w 可為每題一個：是陣列時轉成直行以便逐題套用
-    x = P * np.exp(w * (lr - lr.max(1, keepdims=True)))  # P' ~ P x 讀數^w（先減每題最大值避免溢位）
+def pooled(base_proba, log_reading, weight):  # 把讀數以權重 weight 併入基礎機率
+    weight = np.asarray(weight, float).reshape(-1, 1) if np.ndim(weight) else weight  # weight 可為每題一個：是陣列時轉成直行以便逐題套用
+    x = base_proba * np.exp(weight * (log_reading - log_reading.max(1, keepdims=True)))  # base_proba' ~ base_proba x 讀數^weight（先減每題最大值避免溢位）
     return x / x.sum(1, keepdims=True)  # 正規化後回傳併入讀數的機率
 
 
@@ -167,10 +167,10 @@ def main():  # 命令列進入點
         Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, class_cond, pi0, scale, bmin)).groupby(test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 主識別器的每題證據（各局加總）
         LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 依配方加入編碼器並溫度縮放
 
-    def compose(P):  # 在給定的基礎機率上組出 ct44 與 ct75u 的答案
+    def compose(base_proba):  # 在給定的基礎機率上組出 ct44 與 ct75u 的答案
         dR, free_decisions = {}, {}  # 各配方的邊界區決策與不受限決策
         for name in LQ:  # 逐一配方
-            d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6)  # 此配方的基礎決策、不受限決策、邊界區決策與邊界區遮罩
+            d0, da, dr, _, region = mb.decisions(base_proba, LQ[name], 0.5, 3.0, 0.6)  # 此配方的基礎決策、不受限決策、邊界區決策與邊界區遮罩
             dR[name] = np.where(locked, l28, dr)  # 邊界區決策；鎖定題維持 ct28
             free_decisions[name] = np.where(locked, l28, da)  # 不受限決策；鎖定題維持 ct28
         base = np.where(locked, l28, d0)  # 基礎答案，鎖定題用 ct28

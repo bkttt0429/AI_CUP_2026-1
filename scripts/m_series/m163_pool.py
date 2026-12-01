@@ -85,9 +85,9 @@ def main():  # 主流程：交叉驗證的合併檢定與測試端建檔
     MEM = {"R": cur}  # 讀數的成員維持不變，不加新成員
     print(f"look-alike members: {len(cur)} ({la.VAR}), unchanged", flush=True)  # 印出讀數的成員數
 
-    def lookalike(mem, idx, owner, nq, net, cand):  # 長得像的人讀數
-        """Centred log reading [nq, 10]: mean target-side vector of each question (queries idx, question index owner) against the prototypes of network `net`."""
-        tq = np.zeros((len(mem), nq, 128))  # 每個成員每題的平均向量
+    def lookalike(mem, idx, owner, n_questions, net, cand):  # 長得像的人讀數
+        """Centred log reading [n_questions, 10]: mean target-side vector of each question (queries idx, question index owner) against the prototypes of network `net`."""
+        tq = np.zeros((len(mem), n_questions, 128))  # 每個成員每題的平均向量
         for j, (qv, _, m) in enumerate(mem):  # 每個成員
             np.add.at(tq[j], owner, qv[m, idx].astype(np.float64))  # 把各局向量加總到題目
         tq /= np.maximum(np.linalg.norm(tq, axis=2, keepdims=True), 1e-9)  # 正規化成單位向量
@@ -134,13 +134,13 @@ def main():  # 主流程：交叉驗證的合併檢定與測試端建檔
     bal = lambda S_: float(np.mean([balanced_mean_over_n(x, yy, nn, sizes=SIZES) for x, yy, nn in zip(S_, fold_labels, fold_n_games)]))  # noqa: E731  四折類別平衡分數的平均
     base_of = lambda v, seeds: np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # noqa: E731  一折的基礎集成機率（C、T 兩種結構乘種子的平均）
 
-    def pool_decisions(X, extra=()):  # 交叉擬合合併：其餘三折擬合，在留出折上決策
+    def pool_decisions(pool_inputs, extra=()):  # 交叉擬合合併：其餘三折擬合，在留出折上決策
         out = {}  # 各折的決策與係數
         for v in FOLDS:  # 輪流留出一折
             tr = [u for u in FOLDS if u != v]  # 留出折以外的其餘三折
-            Xt = {k: np.concatenate([X[u][k] for u in tr]) for k in X[v]}  # 其餘三折的輸入接起來當訓練資料
+            Xt = {k: np.concatenate([pool_inputs[u][k] for u in tr]) for k in pool_inputs[v]}  # 其餘三折的輸入接起來當訓練資料
             coef = m41.fit(Xt, np.concatenate([fold_inputs[u]["y"] for u in tr]), np.concatenate([fold_inputs[u]["n"] for u in tr]), np.concatenate([fold_inputs[u]["cw"] for u in tr]), extra)  # 擬合含額外輸入的 L0 合併
-            out[v] = (np.asarray(b.decide(m41.apply(coef, X[v], fold_inputs[v]["n"], extra)), int), coef)  # 以期望分數決策並保存係數
+            out[v] = (np.asarray(b.decide(m41.apply(coef, pool_inputs[v], fold_inputs[v]["n"], extra)), int), coef)  # 以期望分數決策並保存係數
         return out  # 回傳各折結果
     VARI = [("PRIMARY: + new source", "R", (args.new,)), *[(f"+ {x} only", "R", (x,)) for x in new_idents if x != args.new]]  # 主檢定（加 --new）與只報告的其他識別器
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子各檢定一次

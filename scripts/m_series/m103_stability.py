@@ -36,13 +36,13 @@ SM = b.SM  # 官方計分矩陣，沿用 M86 的定義
 Z10 = np.zeros(10)  # 無證據時的零向量
 
 
-def evidence(val_output, v, class_cond, pi0, band_min, scale):  # 驗證折 v 每局的錨點對數證據，以其他折校準
-    tr = val_output["fold"] != v  # 其他折的查詢，校準只用這些
+def evidence(val_output, val_fold, class_cond, pi0, band_min, scale):  # 驗證折 val_fold 每局的錨點對數證據，以其他折校準
+    tr = val_output["fold"] != val_fold  # 其他折的查詢，校準只用這些
     edges, cal, band_all, g_all = s2.fit(val_output, tr)  # 用其他折擬合分帶界線與校準，並取得每局的分帶與組別
     if pi0:  # 使用 M87 修正後的混合權重
         _, cal, _ = m87.corrected(val_output, tr)  # 取代校準結果
     cond_tables = m83.tables(val_output, tr, cal, band_all, g_all, m83.KAPPA) if class_cond else None  # 條件表（選用），不用時為 None
-    query_idx = np.flatnonzero(val_output["fold"] == v)  # 本折的查詢
+    query_idx = np.flatnonzero(val_output["fold"] == val_fold)  # 本折的查詢
     tb = val_output["target_black"][query_idx]  # 本折各局的目標方是否執黑
     band = np.where(tb, np.searchsorted(edges[False], val_output["opp_m"][query_idx]), np.searchsorted(edges[True], val_output["opp_m"][query_idx]))  # 每局的邊際分帶，界線取對手所執顏色的那一組
     g = s2.group_of(val_output["hd"][query_idx], tb)  # 每局的組別（依 HD 與目標執色）
@@ -56,8 +56,8 @@ def evidence(val_output, v, class_cond, pi0, band_min, scale):  # 驗證折 v �
     return dict(zip(val_output["key"][query_idx], out))  # {對局鍵: 對數證據 [10]}
 
 
-def test_evidence(V, T, name, class_cond, pi0, density_ratio, floor):  # 測試端每局的錨點對數證據，以全部驗證查詢校準
-    v, test_output = V[name], T[name]  # 此識別器的驗證輸出與測試輸出
+def test_evidence(val_outputs, test_outputs, name, class_cond, pi0, density_ratio, floor):  # 測試端每局的錨點對數證據，以全部驗證查詢校準
+    v, test_output = val_outputs[name], test_outputs[name]  # 此識別器的驗證輸出與測試輸出
     ones = np.ones(len(v["y"]), bool)  # 全選的遮罩：校準使用全部驗證查詢
     edges, cal, vband, vg = s2.fit(v, ones)  # 以全部驗證查詢擬合分帶界線與校準
     cal_e = m87.corrected(v, ones)[1] if pi0 else cal  # 要 pi0 修正時改用 M87 修正後的校準
@@ -74,20 +74,20 @@ def test_evidence(V, T, name, class_cond, pi0, density_ratio, floor):  # 測試�
     return logE  # [測試局數, 10]
 
 
-def loo_share(P_row, G, T, new):  # 去一局穩定度
+def loo_share(P_row, game_evidence, temperature, new):  # 去一局穩定度
     """Share of leave-one-game-out versions (evidence of one game removed) whose region decision is still `new`."""
-    if len(G) < 2:  # 少於兩局無法去一局
+    if len(game_evidence) < 2:  # 少於兩局無法去一局
         return 0.0  # 視為不穩定
-    L = (G.sum(0)[None, :] - G) * T  # 每個去一局版本的證據：總和扣掉該局後乘溫度
-    d = mb.decisions(np.repeat(P_row[None, :], len(G), 0), L, 0.5, 3.0, 0.6)[2]  # 每個版本的邊界區決策
+    L = (game_evidence.sum(0)[None, :] - game_evidence) * temperature  # 每個去一局版本的證據：總和扣掉該局後乘溫度
+    d = mb.decisions(np.repeat(P_row[None, :], len(game_evidence), 0), L, 0.5, 3.0, 0.6)[2]  # 每個版本的邊界區決策
     return float((d == new).mean())  # 仍做出同一改動的比例
 
 
-def margin_of(P, L, new, old):  # 改動在加入證據後驗下的期望分數差
-    Pa = P * np.exp(L - L.max(1, keepdims=True))  # 基礎機率乘上證據（先減最大值避免溢位）
+def margin_of(base_proba, log_evidence, new, old):  # 改動在加入證據後驗下的期望分數差
+    Pa = base_proba * np.exp(log_evidence - log_evidence.max(1, keepdims=True))  # 基礎機率乘上證據（先減最大值避免溢位）
     Pa /= Pa.sum(1, keepdims=True)  # 正規化成加入證據後的後驗
     E = Pa @ mb.S.T  # 各答案在後驗下的期望分數
-    r = np.arange(len(P))  # 題目索引，用來逐題取新舊答案的期望分數
+    r = np.arange(len(base_proba))  # 題目索引，用來逐題取新舊答案的期望分數
     return E[r, new] - E[r, old]  # 新答案減舊答案
 
 

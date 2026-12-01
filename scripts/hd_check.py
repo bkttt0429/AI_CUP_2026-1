@@ -46,17 +46,17 @@ BUCKETS = ("no_hd", "sente_only", "stones")  # 依讓子情形分的三類題目
 COL_SENTE, COL_STONES, COL_UP, COL_DOWN = (HD_FEATURE_NAMES.index(n) for n in ("hd_sente", "hd_stones", "hd_gap_up", "hd_gap_down"))  # HD 區塊中各欄的位置
 
 
-def features(hsl, l1b, opp, hd, questions):  # 四個特徵集（trunk_seq_check 用它算 64 個題目層特徵）
+def features(hsl, l1b, opp, hd_table, questions):  # 四個特徵集（trunk_seq_check 用它算 64 個題目層特徵）
     """The four feature sets of `questions`: fused_opp (56), fused_opp_diff (59), fused_opp + HD (61), fused_opp_diff + HD (64); also the HD block."""
     X, y, n = opp_check.features(hsl, l1b, opp, questions)  # 先算 fused_opp 等既有特徵
     diff = np.hstack([X["fused_opp"], question_diff_features(l1b, opp, questions)])  # 加上三個差值特徵即 fused_opp_diff
-    H = question_hd_features(hd, questions)  # 每題 5 個讓子特徵
+    H = question_hd_features(hd_table, questions)  # 每題 5 個讓子特徵
     return {"fused_opp": X["fused_opp"], "fused_opp_diff": diff, "fused_opp_hd": np.hstack([X["fused_opp"], H]), "fused_opp_diff_hd": np.hstack([diff, H])}, y, n, H  # 有無 HD 的各種組合與 HD 區塊
 
 
-def bucket_of(H):  # 依 HD 區塊把題目分類
+def bucket_of(hd_block):  # 依 HD 區塊把題目分類
     """no_hd: no game with HD >= 1; stones: at least one HD >= 2 game; sente_only: HD = 1 games but no stones game."""
-    stones, sente = H[:, COL_STONES] > 0, H[:, COL_SENTE] > 0  # 題目是否含讓子局、讓先局
+    stones, sente = hd_block[:, COL_STONES] > 0, hd_block[:, COL_SENTE] > 0  # 題目是否含讓子局、讓先局
     return np.where(stones, "stones", np.where(sente, "sente_only", "no_hd"))  # 讓子局優先，其次讓先
 
 
@@ -133,9 +133,9 @@ def main(argv=None):  # 命令列進入點
                 "per_fold": per_fold[s]} for s in SETS}  # 逐折分數
     need = max(1, len(folds) - 1)  # 條件 (3) 需要為正的折數
 
-    def compare(x, z):  # 比較兩個特徵集並判定條件
-        dd = paired_diff(question_table[x].to_numpy(), question_table[z].to_numpy(), y, pid, n, n=args.n_boot)  # 成對差異與玩家 bootstrap CI
-        pf = [p - q for p, q in zip(per_fold[x], per_fold[z])]  # 逐折的點差異
+    def compare(x, baseline_set):  # 比較兩個特徵集並判定條件
+        dd = paired_diff(question_table[x].to_numpy(), question_table[baseline_set].to_numpy(), y, pid, n, n=args.n_boot)  # 成對差異與玩家 bootstrap CI
+        pf = [p - q for p, q in zip(per_fold[x], per_fold[baseline_set])]  # 逐折的點差異
         cond = {"1": bool(dd["ci95"][0] > 0), "3": bool(sum(e > 0 for e in pf) >= need), "4": bool(dd["diff"] >= l1b_cv.MIN_DIFF)}  # 條件 1、3、4
         return {**dd, "per_fold_diff": pf, "conditions": cond, "pass": all(cond.values())}  # 三個條件都成立才通過
 

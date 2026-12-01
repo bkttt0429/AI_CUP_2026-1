@@ -90,9 +90,9 @@ def main(argv=None):  # 命令列進入點
                 "per_class": {LEVELS[c]: float(t[s].to_numpy()[labels == c].mean()) for c in range(len(LEVELS))},  # 各等級的平均分數
                 "per_fold": per_fold[s]} for s in SETS}  # 逐折分數
 
-    def compare(x, z):  # 比較兩個特徵集並判定條件
-        d = paired_diff(t[x].to_numpy(), t[z].to_numpy(), labels, pid, n, n=args.n_boot)  # 成對差異與玩家 bootstrap CI
-        pf = [p - q for p, q in zip(per_fold[x], per_fold[z])]  # 逐折的點差異
+    def compare(x, baseline_set):  # 比較兩個特徵集並判定條件
+        d = paired_diff(t[x].to_numpy(), t[baseline_set].to_numpy(), labels, pid, n, n=args.n_boot)  # 成對差異與玩家 bootstrap CI
+        pf = [p - q for p, q in zip(per_fold[x], per_fold[baseline_set])]  # 逐折的點差異
         cond = {"1": bool(d["ci95"][0] > 0), "3": bool(sum(e > 0 for e in pf) >= len(folds) - 1), "4": bool(d["diff"] >= l1b_cv.MIN_DIFF)}  # 條件 1、3、4
         return {**d, "per_fold_diff": pf, "conditions": cond, "pass": all(cond.values())}  # 三個條件都成立才通過
 

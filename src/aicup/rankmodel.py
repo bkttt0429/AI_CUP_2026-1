@@ -21,14 +21,14 @@ def class_weights(y, n_classes=N_CLASSES):  # 類別平衡的樣本權重
     return w / w.mean()  # 正規化成平均 1
 
 
-def _softmax(z):  # numpy 版 softmax
-    z = z - z.max(axis=1, keepdims=True)  # 減去每列最大值，避免溢位
-    e = np.exp(z)  # 取指數
+def _softmax(logits):  # numpy 版 softmax
+    logits = logits - logits.max(axis=1, keepdims=True)  # 減去每列最大值，避免溢位
+    e = np.exp(logits)  # 取指數
     return e / e.sum(axis=1, keepdims=True)  # 每列正規化為機率
 
 
-def _standardise(X):  # 輸入標準化的統計量
-    mean, std = X.mean(axis=0), X.std(axis=0)  # 各欄平均與標準差
+def _standardise(inputs):  # 輸入標準化的統計量
+    mean, std = inputs.mean(axis=0), inputs.std(axis=0)  # 各欄平均與標準差
     std[std < 1e-12] = 1.0  # 常數欄不縮放，避免除以 0
     return mean, std  # 訓練與預測共用
 

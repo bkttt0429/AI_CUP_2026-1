@@ -230,18 +230,18 @@ def build_model():  # 建立序列辨識網路
             self.register_buffer("sd", torch.ones(128))  # 主幹向量標準化用的標準差，初值 1
 
         @staticmethod  # 不需要網路狀態
-        def disp(pos, k):  # 相對 k 手前的位移索引
-            """Index of the displacement from the ply k steps earlier to this ply ((dx + 18) * 37 + dy + 18), NONE when either is a pass / padding / missing."""
+        def disp(pos, n_back):  # 相對 n_back 手前的位移索引
+            """Index of the displacement from the ply n_back steps earlier to this ply ((dx + 18) * 37 + dy + 18), NONE when either is a pass / padding / missing."""
             import torch  # 靜態方法內另行匯入
-            prev = torch.full_like(pos, 362)  # k 手前的落點，先全部填成填充值 362
-            prev[:, k:] = pos[:, :-k]  # 把落點往後移 k 手，得到 k 手前的落點
+            prev = torch.full_like(pos, 362)  # n_back 手前的落點，先全部填成填充值 362
+            prev[:, n_back:] = pos[:, :-n_back]  # 把落點往後移 n_back 手，得到 n_back 手前的落點
             ok = (pos < 361) & (prev < 361)  # 兩手都在盤上才有位移
             return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18), torch.full_like(pos, NONE))  # 位移索引，否則為 NONE
 
-        def forward(self, gl, pos, mov, length, subj):  # 前向：回傳每局 SUBJECT 方的單位向量
+        def forward(self, trunk_vecs, pos, mov, length, subj):  # 前向：回傳每局 SUBJECT 方的單位向量
             import torch  # 前向內另行匯入
             B, T = pos.shape  # 批次大小與每局的手數長度
-            x = self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov) + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2))  # 每手的輸入：主幹向量投影與各項嵌入相加
+            x = self.gl((trunk_vecs.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov) + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2))  # 每手的輸入：主幹向量投影與各項嵌入相加
             x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 正規化後在最前面接上 [CLS]，位置 0 是 [CLS]
             pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 填充遮罩：超過局長的位置不參與注意力
             h = self.enc(x, src_key_padding_mask=pad)[:, 0]  # 取 [CLS] 的輸出
@@ -249,28 +249,28 @@ def build_model():  # 建立序列辨識網路
     return SeqID()  # 回傳新網路
 
 
-def embed_games(src, rows, subj, net, tb, D_OUT):  # 分批計算對局的單位向量（M88、M120、M161p、M161q 的訓練函式共用）
-    """以評估模式分批算出 src（訓練對局或測試對局的字典）中 rows 各局、主體顏色為 subj 的單位向量，算完切回訓練模式。net 是網路、tb 把陣列轉成 GPU 張量、D_OUT 是輸出維度，都由呼叫端的訓練函式傳入。"""
+def embed_games(src, rows, subj, net, to_tensor, D_OUT):  # 分批計算對局的單位向量（M88、M120、M161p、M161q 的訓練函式共用）
+    """以評估模式分批算出 src（訓練對局或測試對局的字典）中 rows 各局、主體顏色為 subj 的單位向量，算完切回訓練模式。net 是網路、to_tensor 把陣列轉成 GPU 張量、D_OUT 是輸出維度，都由呼叫端的訓練函式傳入。"""
     import torch  # 延後匯入：本模組在匯入時不載入 torch
     net.eval()  # 切到推論模式
     out = np.zeros((len(rows), D_OUT), np.float32)  # 輸出陣列，每局一個單位向量
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不需梯度，以 bf16 計算
         for i in range(0, len(rows), 1024):  # 每批 1,024 局
             r = rows[i:i + 1024]  # 這一批（最多 1,024 局）的對局列
-            out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 前向算出單位向量後存回 CPU
+            out[i:i + 1024] = net(to_tensor(src["GL"][r]), to_tensor(src["POS"][r].astype(np.int64)), to_tensor(src["MOV"][r].astype(np.int64)), to_tensor(src["LEN"][r].astype(np.int64)), to_tensor(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 前向算出單位向量後存回 CPU
     net.train()  # 切回訓練模式
     return out  # 回傳各局的單位向量
 
 
-def evaluate_held(step, C, D_OUT, G, embed, h_truth, hk, is_held, log, owner, seen):  # 在留出本人局上量 top-1／5／20（M88、M120 的訓練函式共用）
-    """原型＝競賽玩家全部非留出局的向量和再單位化；回傳（評估結果, 原型）。step 以外的參數都是呼叫端訓練函式內的同名變數。"""
-    rows = np.flatnonzero(~is_held & (owner < C))  # 競賽玩家全部非留出局的對局列
-    E = embed(G, rows, G["SUBJ"][rows])  # 這些對局以本人為主體的單位向量
-    prototypes = np.zeros((C, D_OUT))  # 原型矩陣，每位競賽玩家一列，先填 0
+def evaluate_held(step, n_candidates, D_OUT, train_games, embed, h_truth, held_rows, is_held, log, owner, seen):  # 在留出本人局上量 top-1／5／20（M88、M120 的訓練函式共用）
+    """原型＝競賽玩家全部非留出局的向量和再單位化；回傳（評估結果, 原型）。step 以外的參數都由呼叫端的訓練函式傳入，是該函式內對應的變數。"""
+    rows = np.flatnonzero(~is_held & (owner < n_candidates))  # 競賽玩家全部非留出局的對局列
+    E = embed(train_games, rows, train_games["SUBJ"][rows])  # 這些對局以本人為主體的單位向量
+    prototypes = np.zeros((n_candidates, D_OUT))  # 原型矩陣，每位競賽玩家一列，先填 0
     np.add.at(prototypes, owner[rows], E)  # 把每局的向量加到其主人的原型上
     prototypes /= np.maximum(np.linalg.norm(prototypes, axis=1, keepdims=True), 1e-12)  # 原型單位化（長度為 0 時避免除以 0）
-    S = embed(G, hk, G["SUBJ"][hk]) @ prototypes.T  # 留出局對各原型的相似度
-    r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1)  # 正解的名次＝相似度比正解高的原型數
+    S = embed(train_games, held_rows, train_games["SUBJ"][held_rows]) @ prototypes.T  # 留出局對各原型的相似度
+    r = (S > S[np.arange(len(held_rows)), h_truth][:, None]).sum(1)  # 正解的名次＝相似度比正解高的原型數
     res = {"step": step}  # 評估結果，先記下步數
     for name, s in (("seen", seen), ("unseen", ~seen)):  # 看過與沒看過的玩家分開統計
         if s.any():  # 有該類留出局才計算

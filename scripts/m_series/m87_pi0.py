@@ -24,10 +24,10 @@ SM[_i[:-1], _i[:-1] + 1] = SM[_i[:-1] + 1, _i[:-1]] = np.exp(-1.0)  # 差一級�
 NOM = np.diff(np.concatenate([[0.0], s2.QS, [1.0]]))  # 各 margin 帶的名目占比
 
 
-def corrected(z, calib_mask):  # 依真配對占比修正的混合權重
+def corrected(queries, calib_mask):  # 依真配對占比修正的混合權重
     """anchor_step2.fit with the null mass scaled by (1 - pi) per group; returns edges, cal (a, ratio replaced), and the (1 - pi) used."""
-    edges, cal, band, g = s2.fit(z, calib_mask)  # 先做現行的校正
-    rank_gap = z["opp_lab"] - z["y"]  # rank_gap＝對手等級減本人等級
+    edges, cal, band, g = s2.fit(queries, calib_mask)  # 先做現行的校正
+    rank_gap = queries["opp_lab"] - queries["y"]  # rank_gap＝對手等級減本人等級
     null_scale_by_group = {}  # 各組的 1 − pi，稍後填入
     for group_id in (0, 1, 2):  # 三組：HD0、HD1 本人執黑、HD1 本人執白
         group_cal = cal[group_id]  # 該組現行的校正表
@@ -45,9 +45,9 @@ def corrected(z, calib_mask):  # 依真配對占比修正的混合權重
     return edges, cal, null_scale_by_group  # 帶界、校正表與各組的 1 − pi
 
 
-def evidence(queries, v, fix):  # 驗證折 v 的每局對數證據（現行或修正）
-    tr = queries["fold"] != v  # 以其餘三折校正
-    eval_idx = np.flatnonzero(queries["fold"] == v)  # 在折 v 上評估的查詢
+def evidence(queries, val_fold, fix):  # 驗證折 val_fold 的每局對數證據（現行或修正）
+    tr = queries["fold"] != val_fold  # 以其餘三折校正
+    eval_idx = np.flatnonzero(queries["fold"] == val_fold)  # 在折 val_fold 上評估的查詢
     tb = queries["target_black"][eval_idx]  # 這些查詢的本人是否執黑
     if fix:  # 修正版
         edges, cal, _ = corrected(queries, tr)  # 用修正後的權重

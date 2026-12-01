@@ -124,12 +124,12 @@ def _dist():  # 取得分散式訓練的 rank 與 world size
     return 0, 1  # 單一行程
 
 
-def _all_reduce_(t):  # 跨行程加總
+def _all_reduce_(tensor):  # 跨行程加總
     """Sum a tensor across ranks in place (no-op in a single process)."""
     if _dist()[1] > 1:  # 多個行程才需要
         import torch.distributed as dist  # 用到時才匯入
-        dist.all_reduce(t)  # 預設的運算為加總
-    return t  # 回傳同一個張量
+        dist.all_reduce(tensor)  # 預設的運算為加總
+    return tensor  # 回傳同一個張量
 
 
 def _barrier():  # 跨行程同步
@@ -217,13 +217,13 @@ def _true_head_logp(model, heads, bins, globs, legal, target, rank, color, rows,
     return lp[torch.arange(len(target), device=lp.device), rank]  # 取各自等級的那一欄
 
 
-def position_losses(lp, rank, disc_weight):  # 逐局面的損失
+def position_losses(head_logps, rank, disc_weight):  # 逐局面的損失
     """Per-position (generative NLL of the true head, rank cross-entropy, total = NLL + disc_weight x CE) from the
     heads' log p [B, n_ranks]: the CE treats the 10 log p of the played move as logits over the ranks (a uniform
     prior), so it rewards heads whose differences point at the player's rank."""
-    i = torch.arange(len(rank), device=lp.device)  # 批次內的索引
-    gen = -lp[i, rank]  # 真實等級之頭的 NLL
-    disc = -torch.log_softmax(lp, dim=1)[i, rank]  # 把 10 個 log p 當作 logits 的等級交叉熵
+    i = torch.arange(len(rank), device=head_logps.device)  # 批次內的索引
+    gen = -head_logps[i, rank]  # 真實等級之頭的 NLL
+    disc = -torch.log_softmax(head_logps, dim=1)[i, rank]  # 把 10 個 log p 當作 logits 的等級交叉熵
     return gen, disc, gen + disc_weight * disc if disc_weight > 0 else gen  # 未啟用鑑別項時總損失即為 NLL
 
 

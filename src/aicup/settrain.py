@@ -90,12 +90,12 @@ class Fitted:  # 訓練好的集合模型與其紀錄
     n_inner_questions: Optional[int] = None  # 內層題目數
 
 
-def final_loss(logits_ticks, deltas, y, w, gamma):  # 只看最後一個 tick 的損失
-    """CE(base + Δ_T, y) weighted by w (normalised by the batch's sum of w) + γ · mean ‖Δ_T‖².
+def final_loss(logits_ticks, deltas, y, weights, gamma):  # 只看最後一個 tick 的損失
+    """CE(base + Δ_T, y) weighted by weights (normalised by the batch's sum of weights) + γ · mean ‖Δ_T‖².
 
     logits_ticks, deltas: [B, T, 10]; only the last tick enters."""
     ce = F.cross_entropy(logits_ticks[:, -1], y, reduction="none")  # 最後一個 tick 的逐題交叉熵
-    return (w * ce).sum() / w.sum() + gamma * deltas[:, -1].pow(2).sum(dim=-1).mean()  # 加權平均 CE 加上 Δ 懲罰
+    return (weights * ce).sum() / weights.sum() + gamma * deltas[:, -1].pow(2).sum(dim=-1).mean()  # 加權平均 CE 加上 Δ 懲罰
 
 
 def certainty(logits):  # 預測的把握程度
@@ -217,10 +217,10 @@ class _Inputs:  # 放在裝置上的打包題目集合
         return tokens, mask, self.qglob[ix]  # 回傳 token、遮罩與題目層特徵
 
 
-def _n_inner(n, frac):  # 一個等級的內層玩家數
-    """Inner players of a rank with n players: ceil(frac × n) with frac taken as written in decimal
-    (0.1 × 30 is 3, not the 4 of float ceil(3.0000000000000004)), at most n − 1, none when n < 2."""
-    return 0 if n < 2 else min(n - 1, math.ceil(Decimal(repr(float(frac))) * n))  # 以 Decimal 避免浮點誤差
+def _n_inner(n_players, frac):  # 一個等級的內層玩家數
+    """Inner players of a rank with n_players players: ceil(frac × n_players) with frac taken as written in decimal
+    (0.1 × 30 is 3, not the 4 of float ceil(3.0000000000000004)), at most n_players − 1, none when n_players < 2."""
+    return 0 if n_players < 2 else min(n_players - 1, math.ceil(Decimal(repr(float(frac))) * n_players))  # 以 Decimal 避免浮點誤差
 
 
 def inner_players(player_id, rank_idx, frac, seed=INNER_SEED):  # 決定內層驗證玩家
@@ -256,14 +256,14 @@ class _EarlyStop:  # 內層驗證與提早停止
     copy of the weights of the lowest one (ties: the earlier) and says stop after cfg.patience
     evaluations in a row without a lower CE."""
 
-    def __init__(self, model, inputs, base, y, ix, cfg, fitted):  # 準備內層驗證的資料
+    def __init__(self, model, inputs, base, y, inner_ix, cfg, fitted):  # 準備內層驗證的資料
         dev = cfg.device  # 執行裝置
         self.model, self.inputs, self.batch, self.patience, self.fitted = model, inputs, cfg.batch, cfg.patience, fitted  # 記下模型、輸入與設定
         self.pick = cfg.pick  # 評估所用的 tick
-        self.ix = torch.from_numpy(ix).to(dev)  # 內層題目的索引
-        self.base = torch.tensor(base[ix], dtype=torch.float64, device=dev)  # 內層題目的基礎 logits（float64）
-        self.y = torch.tensor(y[ix], device=dev)  # 內層題目的等級
-        self.w = torch.tensor(class_weights(y[ix]), dtype=torch.float64, device=dev)  # 內層題目的類別平衡權重
+        self.ix = torch.from_numpy(inner_ix).to(dev)  # 內層題目的索引
+        self.base = torch.tensor(base[inner_ix], dtype=torch.float64, device=dev)  # 內層題目的基礎 logits（float64）
+        self.y = torch.tensor(y[inner_ix], device=dev)  # 內層題目的等級
+        self.w = torch.tensor(class_weights(y[inner_ix]), dtype=torch.float64, device=dev)  # 內層題目的類別平衡權重
         self.best_state, self.bad = None, 0  # 最佳權重與未進步次數
 
     def ce(self):  # 計算內層 CE
@@ -436,8 +436,8 @@ def crossfit_base_logits(make_static, X_by_fold: dict, y_by_fold: dict, X_eval):
         if len(X_by_fold[f]) != len(y_by_fold[f]):  # 列數與標籤數不符
             raise ValueError(f"fold {f}: {len(X_by_fold[f])} rows of X, {len(y_by_fold[f])} labels")  # 回報錯誤
 
-    def fit_on(fs):  # 在指定的折上擬合靜態模型
-        return make_static().fit(np.concatenate([X_by_fold[f] for f in fs]), np.concatenate([y_by_fold[f] for f in fs]))  # 依折號順序堆疊後擬合
+    def fit_on(fit_folds):  # 在指定的折上擬合靜態模型
+        return make_static().fit(np.concatenate([X_by_fold[f] for f in fit_folds]), np.concatenate([y_by_fold[f] for f in fit_folds]))  # 依折號順序堆疊後擬合
 
     def logits(proba):  # 機率轉成 logits
         return np.log(np.clip(proba, BASE_CLIP, None))  # 夾住下限後取對數

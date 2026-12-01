@@ -152,8 +152,8 @@ def main():  # 命令列進入點
                 out.append(x)  # 存下此折
             return out  # 回傳各折的逐題分數
         if picks is None:  # 只在第一組種子上選擇
-            def best(fl):  # 在指定折上選出最好的 (A, 各局數權重)
-                idx = [fold_position[v] for v in fl]  # 指定折在串列中的位置
+            def best(selection_folds):  # 在指定折上選出最好的 (A, 各局數權重)
+                idx = [fold_position[v] for v in selection_folds]  # 指定折在串列中的位置
                 cands = []  # 候選組合（平均分數, A, 各局數權重）
                 for A in SWITCH_A_VALUES:  # 逐一 A
                     wm = {m: max(WEIGHT_GRID, key=lambda c: fsz((A, c), m)[idx].mean()) for m in SIZES}  # 各局數各自挑最好的權重
@@ -207,16 +207,16 @@ def main():  # 命令列進入點
     pub = np.char.startswith(qids.astype(str), "pub_")  # Public 題的標記
     Leq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, "enc", 0, 1, m3.R_ENC, 1)).groupby(test_outputs["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 編碼器的測試證據（每題加總）
 
-    def evidence_of(A):  # 開關 A 水準下各配方的測試端證據
+    def evidence_of(switch_a):  # 開關 A 水準下各配方的測試端證據
         LQ = {}  # 各配方的每題證據
         for name in ("v44",) + FIVE:  # ct44 配方與五個投票配方
-            idn, enc, cc, temp, pi0, bmin, sc = rec[A][name]  # 取出 A 水準下此配方的設定
+            idn, enc, cc, temp, pi0, bmin, sc = rec[switch_a][name]  # 取出 A 水準下此配方的設定
             Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, cc, pi0, sc, bmin)).groupby(test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 主識別器的每題證據（各局加總）
             LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 依配方加入編碼器並溫度縮放
         return LQ  # 回傳各配方的證據
 
-    def compose(P, LQ):  # 組出 ct44 與 ct75u 的答案
-        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
+    def compose(base_proba, evidence_by_source):  # 組出 ct44 與 ct75u 的答案
+        return mf.compose_rules(base_proba, evidence_by_source, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(ct9_proba, evidence_of(0))  # 全部關閉時組出 ct44 與 ct75u 的答案
     assert (lev[d44_0] == c44).all(), int((lev[d44_0] != c44).sum())  # 必須逐題重現 ct44，否則回報不同的題數
     assert (lev[fin_0] == c75u).all(), int((lev[fin_0] != c75u).sum())  # 必須逐題重現 ct75u，否則回報不同的題數

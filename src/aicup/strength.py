@@ -63,14 +63,14 @@ def move_scores(model, head, bins, globs, target, color, rows, autocast, grad_tr
     return out.gather(1, target[:, None])[:, 0]  # 取出實際著手處的分數
 
 
-def pairwise_bt(s, rank, w):  # 成對的 Bradley-Terry 損失
+def pairwise_bt(scores, rank, weights):  # 成對的 Bradley-Terry 損失
     """(weighted loss sum, weight sum, correctly ordered pairs, pairs) over every ordered pair (i, j) of positions of
     different ranks: -log sigmoid(sign(r_i - r_j) (s_i - s_j)) with weight sqrt(w_i w_j). Each unordered pair enters
     twice with the same loss, so the weighted mean is unchanged."""
-    diff = s[:, None] - s[None, :]  # 所有配對的分數差
-    sign = torch.sign((rank[:, None] - rank[None, :]).to(s.dtype))  # 等級差的正負號
+    diff = scores[:, None] - scores[None, :]  # 所有配對的分數差
+    sign = torch.sign((rank[:, None] - rank[None, :]).to(scores.dtype))  # 等級差的正負號
     cross = sign != 0  # 只算不同等級的配對
-    pw = torch.sqrt(w[:, None] * w[None, :]) * cross  # 配對權重
+    pw = torch.sqrt(weights[:, None] * weights[None, :]) * cross  # 配對權重
     nll = -torch.nn.functional.logsigmoid(sign * diff)  # 每一對的負對數概似
     return (nll * pw).sum(), pw.sum(), ((sign * diff > 0) & cross).sum(), cross.sum()  # 加權損失、權重和、正確數、配對數
 

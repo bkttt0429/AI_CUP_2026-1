@@ -23,20 +23,20 @@ QS = [0.5, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999]  # 帶界所用的冒充者
 D = np.arange(-9, 10)  # 標籤差 d 的範圍 -9..9
 
 
-def group_of(hd, tb):  # 依讓子數與本人執色分組
-    return np.where(hd == 0, 0, np.where(hd == 1, np.where(tb, 1, 2), -1))  # HD0；HD1 本人執黑；HD1 本人執白；-1 = 不給證據
+def group_of(handicap, target_black):  # 依讓子數與本人執色分組
+    return np.where(handicap == 0, 0, np.where(handicap == 1, np.where(target_black, 1, 2), -1))  # HD0；HD1 本人執黑；HD1 本人執白；-1 = 不給證據
 
 
-def fit(z, tr):  # 以訓練查詢校準證據模型
-    """Calibration from the queries in `tr`: band edges per model colour, and per group P0, K, a_b."""
-    edges = {True: np.quantile(z["imp_m"][tr & z["target_black"]], QS), False: np.quantile(z["imp_m"][tr & ~z["target_black"]], QS)}  # 依模型顏色取冒充者分位當帶界
+def fit(queries, train_mask):  # 以訓練查詢校準證據模型
+    """Calibration from the queries in `train_mask`: band edges per model colour, and per group P0, K, a_b."""
+    edges = {True: np.quantile(queries["imp_m"][train_mask & queries["target_black"]], QS), False: np.quantile(queries["imp_m"][train_mask & ~queries["target_black"]], QS)}  # 依模型顏色取冒充者分位當帶界
     nominal = np.diff(np.concatenate([[0.0], QS, [1.0]]))  # 各帶的名目占比
-    band = np.where(z["target_black"], np.searchsorted(edges[False], z["opp_m"]), np.searchsorted(edges[True], z["opp_m"]))  # 對手執另一色
-    query_group = group_of(z["hd"], z["target_black"])  # 每個查詢的分組
-    d = z["opp_lab"] - z["y"]  # 標籤差 d = 候選人標籤減本人標籤
+    band = np.where(queries["target_black"], np.searchsorted(edges[False], queries["opp_m"]), np.searchsorted(edges[True], queries["opp_m"]))  # 對手執另一色
+    query_group = group_of(queries["hd"], queries["target_black"])  # 每個查詢的分組
+    d = queries["opp_lab"] - queries["y"]  # 標籤差 d = 候選人標籤減本人標籤
     cal = {}  # 各分組的校準表
     for group_id in (0, 1, 2):  # 逐分組校準
-        s = tr & (query_group == group_id)  # 本組的訓練查詢
+        s = train_mask & (query_group == group_id)  # 本組的訓練查詢
         nb = len(QS) + 1  # 帶數（帶界數加 1）
         share = np.array([(s & (band == b)).sum() for b in range(nb)]) / max(s.sum(), 1)  # 對手查詢落在各帶的占比
         a = np.clip(1 - nominal / np.maximum(share, 1e-9), 0, 0.98)  # a_b = 1 - 冒充者占比 / 對手占比
@@ -50,15 +50,15 @@ def fit(z, tr):  # 以訓練查詢校準證據模型
     return edges, cal, band, query_group  # 回傳帶界、校準表、帶與分組
 
 
-def evidence_per_query(z, v):  # 第 v 折各查詢的對數證據
-    """log e_g(c) [Q, 10] for the queries of fold v, calibrated on the other folds."""
-    tr = z["fold"] != v  # 其餘三折的查詢
-    edges, cal, _, _ = fit(z, tr)  # 只用其餘三折校準出帶界與校準表
-    te = np.flatnonzero(z["fold"] == v)  # 本折的查詢索引
+def evidence_per_query(queries, val_fold):  # 第 val_fold 折各查詢的對數證據
+    """log e_g(c) [Q, 10] for the queries of fold val_fold, calibrated on the other folds."""
+    tr = queries["fold"] != val_fold  # 其餘三折的查詢
+    edges, cal, _, _ = fit(queries, tr)  # 只用其餘三折校準出帶界與校準表
+    te = np.flatnonzero(queries["fold"] == val_fold)  # 本折的查詢索引
     out = np.zeros((len(te), 10))  # 輸出陣列：每個查詢對 10 個等級的對數證據
-    band = np.where(z["target_black"][te], np.searchsorted(edges[False], z["opp_m"][te]), np.searchsorted(edges[True], z["opp_m"][te]))  # 對手查詢的帶
-    g = group_of(z["hd"][te], z["target_black"][te])  # 本折查詢的分組
-    lab = z["opp_lab"][te]  # 配對到的候選人標籤
+    band = np.where(queries["target_black"][te], np.searchsorted(edges[False], queries["opp_m"][te]), np.searchsorted(edges[True], queries["opp_m"][te]))  # 對手查詢的帶
+    g = group_of(queries["hd"][te], queries["target_black"][te])  # 本折查詢的分組
+    lab = queries["opp_lab"][te]  # 配對到的候選人標籤
     for k in (0, 1, 2):  # 逐分組
         s = g == k  # 本組的查詢
         dd = lab[s][:, None] - np.arange(10)[None, :]  # 候選人標籤 - c

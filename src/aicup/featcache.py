@@ -50,10 +50,10 @@ def unpack_legal(packed):  # 還原合法手遮罩
     return np.unpackbits(packed, axis=1, count=N_MOVES).astype(bool)  # 只取前 362 個位元
 
 
-def part_paths(cache_dir, shard, k):  # 一個分段的兩個檔案路徑
-    """(npz path, csv path) of part k of a shard."""
+def part_paths(cache_dir, shard, part_index):  # 一個分段的兩個檔案路徑
+    """(npz path, csv path) of part part_index of a shard."""
     cache_dir = Path(cache_dir)  # 統一成 Path
-    return cache_dir / f"cache_s{shard}_p{k:03d}.npz", cache_dir / f"games_s{shard}_p{k:03d}.csv"  # 依分片與分段編號命名
+    return cache_dir / f"cache_s{shard}_p{part_index:03d}.npz", cache_dir / f"games_s{shard}_p{part_index:03d}.csv"  # 依分片與分段編號命名
 
 
 def write_part(cache_dir, shard, part_index, games, parts):  # 寫入一個分段

@@ -108,7 +108,7 @@ def decide(probs, rule):  # 由機率決定每題的答案
     return np.array(out, dtype=int)  # 整數答案陣列
 
 
-def report(pred, true_ranks, qs, sizes=(5, 10, 20)):  # 彙整官方分數與信賴區間
+def report(pred, true_ranks, questions, sizes=(5, 10, 20)):  # 彙整官方分數與信賴區間
     """Official scores of question decisions, with the keys of results/rank_model_eval.json plus `by_n` details.
 
     The headline `balanced_mean_over_n` gets the CI of that same statistic (one player resample
@@ -117,7 +117,7 @@ def report(pred, true_ranks, qs, sizes=(5, 10, 20)):  # 彙整官方分數與信
     """
     pred, true_ranks = np.asarray(pred, dtype=int), np.asarray(true_ranks, dtype=int)  # 預測與真實等級
     question_scores = np.array([score(p, t) for p, t in zip(pred, true_ranks)])  # 每題的官方分數
-    players, game_counts = qs["player_id"].to_numpy(), qs["n_games"].to_numpy()  # 每題的玩家與局數
+    players, game_counts = questions["player_id"].to_numpy(), questions["n_games"].to_numpy()  # 每題的玩家與局數
     classes = range(len(LEVELS))  # 10 個等級索引
 
     def balanced(mask):  # 各級平均分數

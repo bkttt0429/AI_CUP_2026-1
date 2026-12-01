@@ -29,23 +29,23 @@ E1 = float(np.exp(-1.0))  # 差一級時的官方得分 e^-1
 FOLDS = (1, 2, 3, 4)  # 四個驗證折
 
 
-def decide(P):  # 期望分決策（多支腳本共用）
-    es = P.copy()  # 每級期望分先放本級機率
-    es[:, 1:] += E1 * P[:, :-1]  # 加上 e^-1×低一級的機率
-    es[:, :-1] += E1 * P[:, 1:]  # 加上 e^-1×高一級的機率
+def decide(proba):  # 期望分決策（多支腳本共用）
+    es = proba.copy()  # 每級期望分先放本級機率
+    es[:, 1:] += E1 * proba[:, :-1]  # 加上 e^-1×低一級的機率
+    es[:, :-1] += E1 * proba[:, 1:]  # 加上 e^-1×高一級的機率
     return es.argmax(1)  # 取期望分最高的等級
 
 
-def qscore(d, y):  # 每題的官方得分
-    k = np.abs(d - y)  # 決策與真值差幾級
+def qscore(decision, y):  # 每題的官方得分
+    k = np.abs(decision - y)  # 決策與真值差幾級
     return np.where(k == 0, 1.0, np.where(k == 1, E1, 0.0))  # 答對 1、差一級 e^-1、其餘 0
 
 
-def features(P, n, R):  # 組出閘門與修正模型的輸入 X
-    lp = np.log(np.clip(P, 1e-9, 1))  # 對數機率，先截到 1e-9 以上避免 log 0
-    ent = -(P * lp).sum(1, keepdims=True)  # 機率分布的熵
-    s = np.sort(P, 1)  # 每題的機率由小到大排序，供算前兩名的差
-    return np.hstack([lp, ent, (s[:, -1] - s[:, -2])[:, None], n[:, None].astype(float), R]).astype(np.float32)  # 共 77 欄：10＋熵＋前兩名差＋局數＋64
+def features(proba, n_games, r_features):  # 組出閘門與修正模型的輸入 X
+    lp = np.log(np.clip(proba, 1e-9, 1))  # 對數機率，先截到 1e-9 以上避免 log 0
+    ent = -(proba * lp).sum(1, keepdims=True)  # 機率分布的熵
+    s = np.sort(proba, 1)  # 每題的機率由小到大排序，供算前兩名的差
+    return np.hstack([lp, ent, (s[:, -1] - s[:, -2])[:, None], n_games[:, None].astype(float), r_features]).astype(np.float32)  # 共 77 欄：10＋熵＋前兩名差＋局數＋64
 
 
 def train_mlp(X, y, n_out, groups, seed, hidden=32, epochs=80, learn_rate=1e-3, decay=1e-4, batch=512, patience=6):  # 訓練 MLP 並回傳預測函式

@@ -70,12 +70,12 @@ STEPS = [  # 從 ct112 到最終檔的每一步，依時間順序
 FAILED = []  # 失敗的檢查；最後依它決定結束碼
 
 
-def check(ok, what, show=True):  # 記錄並印出一項檢查
-    if show or not ok:  # 要顯示或失敗時才印
-        print(f"  [{'ok' if ok else 'FAIL'}] {what}")  # 印出結果與說明
-    if not ok:  # 檢查失敗
+def check(passed, what, show=True):  # 記錄並印出一項檢查
+    if show or not passed:  # 要顯示或失敗時才印
+        print(f"  [{'ok' if passed else 'FAIL'}] {what}")  # 印出結果與說明
+    if not passed:  # 檢查失敗
         FAILED.append(what)  # 記下，最後決定結束碼
-    return ok  # 回傳結果，方便串接
+    return passed  # 回傳結果，方便串接
 
 
 def md5_ok(name, digest):  # md5 是否符合登記值

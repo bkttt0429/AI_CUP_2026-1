@@ -125,9 +125,9 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, centres=True, mask=0.3, war
         S /= np.maximum(np.linalg.norm(S, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量，即各玩家的原型
         return to_tensor(S.astype(np.float32))  # 回傳 GPU 上的原型
 
-    def unit_centres(W):  # 中心轉成單位向量
+    def unit_centres(centre_weights):  # 中心轉成單位向量
         """Unit centre vectors [num_players, D_OUT] (numpy), zero rows for the players without a centre."""
-        Wn = nn_functional.normalize(W.detach().float(), dim=-1).cpu().numpy().astype(np.float32)  # 中心正規化成單位向量並轉成 numpy
+        Wn = nn_functional.normalize(centre_weights.detach().float(), dim=-1).cpu().numpy().astype(np.float32)  # 中心正規化成單位向量並轉成 numpy
         Wn[~trained] = 0.0  # 沒有訓練的玩家清為 0
         return Wn  # 回傳中心
 
@@ -139,8 +139,8 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, centres=True, mask=0.3, war
     band = np.array([next((k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi), 0) for n in cnt[h_truth]])  # 真實玩家依訓練局數所屬的局數帶
     share = np.array([cnt[(cnt >= lo) & (cnt < hi)].sum() for lo, hi in BANDS]) / max(cnt.sum(), 1)  # 各局數帶的列數占比
 
-    def summary(S, sel):  # 彙整一組留出局的認人準度
-        return m61p.band_summary(S, sel, band, h_truth, held_rows, share)  # 本體在 m161p_prod.py 的 band_summary（重複函式合併後的共用版本）
+    def summary(similarity, sel):  # 彙整一組留出局的認人準度
+        return m61p.band_summary(similarity, sel, band, h_truth, held_rows, share)  # 本體在 m161p_prod.py 的 band_summary（重複函式合併後的共用版本）
 
     def line(x):  # 把一組評估結果排成一行文字
         return f"top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}; by games " + "  ".join(f"{lo}+ {('-' if b is None else format(b, '.3f'))}" for (lo, hi), b in zip(BANDS, x["by_band"])) + f"; weighted by rows {x['top1w']:.3f}"  # top-1／5／20、各局數帶與列數加權的 top-1

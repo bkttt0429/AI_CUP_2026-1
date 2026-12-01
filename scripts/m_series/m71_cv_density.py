@@ -17,16 +17,16 @@ import m71_step2 as s2  # noqa: E402  錨點證據的校準
 from ens_compare import ES, FOLDS, load_fold  # noqa: E402  折外機率與驗證折
 
 
-def thin(z, rho, seed):  # 把錨點稀疏到 rho 倍的密度
+def thin(queries, rho, seed):  # 把錨點稀疏到 rho 倍的密度
     rng = np.random.default_rng(seed)  # 以種子建立亂數產生器，讓稀疏化可重現
-    out = {k: v.copy() for k, v in z.items()}  # 複製查詢表，不動原資料
-    drop = rng.random(len(z["y"])) > rho  # 以 1 - rho 的機率選出要換掉的查詢
+    out = {k: v.copy() for k, v in queries.items()}  # 複製查詢表，不動原資料
+    drop = rng.random(len(queries["y"])) > rho  # 以 1 - rho 的機率選出要換掉的查詢
     for f in FOLDS:  # 逐折
         for model_black in (True, False):  # 逐一模型顏色
-            src = np.flatnonzero((z["fold"] == f) & (z["target_black"] == model_black))  # 在此模型顏色上評分的冒充者
-            dst = np.flatnonzero(drop & (z["fold"] == f) & (z["target_black"] != model_black))  # 在此模型顏色上評分的對手查詢
+            src = np.flatnonzero((queries["fold"] == f) & (queries["target_black"] == model_black))  # 在此模型顏色上評分的冒充者
+            dst = np.flatnonzero(drop & (queries["fold"] == f) & (queries["target_black"] != model_black))  # 在此模型顏色上評分的對手查詢
             pick = rng.choice(src, len(dst))  # 隨機抽出冒充者
-            out["opp_lab"][dst], out["opp_m"][dst] = z["imp_lab"][pick], z["imp_m"][pick]  # 以冒充者的標籤與 margin 取代
+            out["opp_lab"][dst], out["opp_m"][dst] = queries["imp_lab"][pick], queries["imp_m"][pick]  # 以冒充者的標籤與 margin 取代
     return out  # 回傳稀疏後的查詢表
 
 

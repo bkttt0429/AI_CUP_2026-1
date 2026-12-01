@@ -49,15 +49,15 @@ def keep_old(d_new, d_old):  # 套用兩條防護：違反的改動還原成舊�
     return d  # 回傳加防護後的決策
 
 
-def fit(X, y, n, w, variant, steps=300):  # 依題目大小擬合一個版本的合併係數
+def fit(pool_inputs, y, game_counts, w, variant, steps=300):  # 依題目大小擬合一個版本的合併係數
     """{size: (theta [8] = alpha, six betas, gamma; offset [10])} of one variant."""
     use_b, use_a, use_s = VARIANTS[variant]  # 取出這個版本要學哪些項：偏移、alpha、來源權重
     out = {}  # 各題目大小的係數存放處
     free = torch.tensor([1.0 if use_a else 0.0] + [1.0 if use_s else 0.0] * 7, dtype=torch.float64)  # 遮罩：哪些係數可以離開初始值
     for size in SIZES:  # 每種題目大小各擬合一組
-        m = n == size  # 這個大小的題目
-        base_logp, reading = torch.tensor(X["logp"][m]), torch.tensor(X["R"][m])  # 基礎對數機率與長得像的人讀數，轉成張量
-        source_evidence = torch.stack([torch.tensor(X[k][m]) for k in NAMES], 0)  # 六個來源的證據疊成一個張量
+        m = game_counts == size  # 這個大小的題目
+        base_logp, reading = torch.tensor(pool_inputs["logp"][m]), torch.tensor(pool_inputs["R"][m])  # 基礎對數機率與長得像的人讀數，轉成張量
+        source_evidence = torch.stack([torch.tensor(pool_inputs[k][m]) for k in NAMES], 0)  # 六個來源的證據疊成一個張量
         true_levels, balance_weights = torch.tensor(y[m]), torch.tensor(w[m])  # 真實等級與類別平衡權重
         th0 = torch.tensor([1.0] + [1.0 if k == "v5" else 0.0 for k in NAMES] + [W_FIN[size]], dtype=torch.float64)  # 初始值＝手工規則（alpha 1、只有 v5 為 1、gamma 用手工權重）
         coef_delta = torch.zeros(8, dtype=torch.float64, requires_grad=True)  # 要學的 8 個係數增量，從 0 起步
@@ -77,25 +77,25 @@ def fit(X, y, n, w, variant, steps=300):  # 依題目大小擬合一個版本的
     return out  # 回傳各大小的係數
 
 
-def apply(coef, X, n):  # 以擬合的係數算出合併後的後驗
-    P = np.zeros_like(X["logp"])  # 輸出的後驗機率
-    for s in sorted(set(int(x) for x in n)):  # 逐一處理出現的題目大小
-        m = n == s  # 這個大小的題目遮罩
+def apply(coef, pool_inputs, game_counts):  # 以擬合的係數算出合併後的後驗
+    P = np.zeros_like(pool_inputs["logp"])  # 輸出的後驗機率
+    for s in sorted(set(int(x) for x in game_counts)):  # 逐一處理出現的題目大小
+        m = game_counts == s  # 這個大小的題目遮罩
         th, bias = coef[s]  # 取出這個大小的係數與等級偏移
-        z = th[0] * X["logp"][m] + sum(th[1 + i] * X[k][m] for i, k in enumerate(NAMES)) + th[7] * X["R"][m] + bias  # 合併的 logit
+        z = th[0] * pool_inputs["logp"][m] + sum(th[1 + i] * pool_inputs[k][m] for i, k in enumerate(NAMES)) + th[7] * pool_inputs["R"][m] + bias  # 合併的 logit
         z = z - z.max(1, keepdims=True)  # 先減去每題的最大值，避免指數溢位
         e = np.exp(z)  # 取指數得到未正規化的機率
         P[m] = e / e.sum(1, keepdims=True)  # 正規化成後驗，完成數值穩定的 softmax
     return P  # 回傳後驗
 
 
-def evidence_table(rec, Leq, T, Tq, V, qids):  # 依配方表算測試端各來源的每題證據（M137b、M137f 的建檔流程共用）
-    """rec 是配方表；回傳 {來源: 每題證據}。Leq、T、Tq、V、qids 對應呼叫端 main 內的 Leq、test_outputs、Tq、val_outputs、qids（編碼器證據、測試端輸出、降溫係數、驗證端輸出、題號）。"""
+def evidence_table(rec, Leq, test_outputs, cooling_factors, val_outputs, qids):  # 依配方表算測試端各來源的每題證據（M137b、M137f 的建檔流程共用）
+    """rec 是配方表；回傳 {來源: 每題證據}。Leq、test_outputs、cooling_factors、val_outputs、qids 對應呼叫端 main 內的 Leq、test_outputs、Tq、val_outputs、qids（編碼器證據、測試端輸出、降溫係數、驗證端輸出、題號）。"""
     LQ = {}  # 各來源的每題證據
     for name in NAMES:  # 六個來源
         idn, enc, cc, temp, pi0, bmin, sc = rec[name]  # 拆開這個來源的配方設定
-        Lq = pd.DataFrame(m3.test_evidence(V, T, idn, cc, pi0, sc, bmin)).groupby(T[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 測試端各局證據依題號加總，沒有證據的題補 0
-        LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (Tq if temp else 1.0)  # 需要時加上編碼器證據並乘上降溫係數
+        Lq = pd.DataFrame(m3.test_evidence(val_outputs, test_outputs, idn, cc, pi0, sc, bmin)).groupby(test_outputs[idn]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy()  # 測試端各局證據依題號加總，沒有證據的題補 0
+        LQ[name] = ((Lq + b.U_ENC * Leq) if enc else Lq) * (cooling_factors if temp else 1.0)  # 需要時加上編碼器證據並乘上降溫係數
     return LQ  # 回傳各來源證據
 
 
@@ -238,8 +238,8 @@ def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     def evidence_of(rec):  # 依配方表算測試端各來源的每題證據
         return evidence_table(rec, Leq, test_outputs, Tq, val_outputs, qids)  # 本體在本檔的 evidence_table（重複函式合併後的共用版本）
 
-    def compose(P, LQ):  # 重現 ct44 與 ct75u 的手工組成規則
-        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
+    def compose(base_proba, evidence_by_source):  # 重現 ct44 與 ct75u 的手工組成規則
+        return mf.compose_rules(base_proba, evidence_by_source, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(ct9_proba, evidence_of(rec0))  # 用原設定的配方表重跑手工組成規則
     assert (lev[d44_0] == c44).all() and (lev[fin_0] == c75u).all()  # 檢查：不用學出來的合併時要逐題重現 ct44 與 ct75u
     print("checks: with the learned pool off the builder reproduces the files ct44 and ct75u")  # 回報重現檢查通過

@@ -54,15 +54,15 @@ def fold_data(z_cal, z_eval, scale, seeds):  # 每折的真值、後驗與錨點
     return out  # 回傳四折的資料
 
 
-def decisions(P, L, mass, rmax, tau):  # 各種決策規則的結果
-    base_decision = (P @ S.T).argmax(1)  # 基礎集成的期望分決策
-    Pa = P * np.exp(L - L.max(1, keepdims=True))  # 後驗乘上錨點對全部十級的證據
+def decisions(base_proba, log_evidence, mass, rmax, tau):  # 各種決策規則的結果
+    base_decision = (base_proba @ S.T).argmax(1)  # 基礎集成的期望分決策
+    Pa = base_proba * np.exp(log_evidence - log_evidence.max(1, keepdims=True))  # 後驗乘上錨點對全部十級的證據
     dA = (Pa @ S.T).argmax(1)  # 錨點作用於全部十級後的期望分決策
-    top = np.argsort(-P, axis=1)[:, :2]  # 後驗最高的兩個等級
+    top = np.argsort(-base_proba, axis=1)[:, :2]  # 後驗最高的兩個等級
     c1, c2 = top[:, 0], top[:, 1]  # 後驗的第一名與第二名
-    r = np.arange(len(P))  # 題目的列索引，取各題兩級機率用
-    region = (np.abs(c1 - c2) == 1) & (P[r, c1] + P[r, c2] >= mass) & (P[r, c1] / np.maximum(P[r, c2], 1e-12) <= rmax)  # 邊界區域：相鄰、合占夠大、比值不懸殊
-    w1, w2 = P[r, c1] * np.exp(L[r, c1]), P[r, c2] * np.exp(L[r, c2])  # 兩級各自的機率乘上錨點證據
+    r = np.arange(len(base_proba))  # 題目的列索引，取各題兩級機率用
+    region = (np.abs(c1 - c2) == 1) & (base_proba[r, c1] + base_proba[r, c2] >= mass) & (base_proba[r, c1] / np.maximum(base_proba[r, c2], 1e-12) <= rmax)  # 邊界區域：相鄰、合占夠大、比值不懸殊
+    w1, w2 = base_proba[r, c1] * np.exp(log_evidence[r, c1]), base_proba[r, c2] * np.exp(log_evidence[r, c2])  # 兩級各自的機率乘上錨點證據
     p2 = w2 / (w1 + w2)  # 第二名在這兩級中的成對後驗（Noul）
     dB = np.where(region & (p2 >= tau), c2, np.where(region & (1 - p2 >= tau), c1, base_decision))  # 區域內取成對後驗 >= tau 的那一級；兩級都未達或在區域外，維持基礎集成的決策
     return base_decision, dA, np.where(region, dA, base_decision), dB, region  # 基礎集成、全部十級、只在區域內、成對規則的決策與區域遮罩

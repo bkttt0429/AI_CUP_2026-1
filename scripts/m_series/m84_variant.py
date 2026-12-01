@@ -294,14 +294,14 @@ def stage_embed(var):  # 訓練配對器變體並寫出原型與查詢向量
     log("written")  # 記錄已寫出
 
 
-def anchors(z, seeds):  # 各折的錨點分數
-    """Per fold: scores of the ensemble posterior with the anchor evidence of identifier z (vectorised expected-score decision), and of the base."""
+def anchors(ident_out, seeds):  # 各折的錨點分數
+    """Per fold: scores of the ensemble posterior with the anchor evidence of identifier ident_out (vectorised expected-score decision), and of the base."""
     out = []  # 每折一組結果
     for v in FOLDS:  # 驗證折 1–4
         true_levels, n_games, pid, q = load_fold(v)  # 該折的題目：正解、題目局數、玩家與題目表
         P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 基礎集成各成員 × 種子的平均機率
-        te, logE, _ = s2.evidence_per_query(z, v)  # 以其餘三折校正的每局對數證據與其所在的列
-        key_row = {k: i for i, k in enumerate(z["key"][te])}  # 局鍵→證據列的對照
+        te, logE, _ = s2.evidence_per_query(ident_out, v)  # 以其餘三折校正的每局對數證據與其所在的列
+        key_row = {k: i for i, k in enumerate(ident_out["key"][te])}  # 局鍵→證據列的對照
         L = np.zeros_like(P)  # 每題的對數證據，先全部填 0
         for i, gk in enumerate(q["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 該題有證據的對局

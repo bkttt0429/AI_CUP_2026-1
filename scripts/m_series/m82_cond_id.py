@@ -199,11 +199,11 @@ def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入�
     held_idx = np.flatnonzero(is_held)  # 留出列的索引
     truth = owner[held_idx]  # 留出列真正的玩家
 
-    def ident(v, sel):  # 以網路 v 認出留出局的準度
+    def ident(net_fold, sel):  # 以網路 net_fold 認出留出局的準度
         Pm = np.zeros((len(players), 128))  # 每位玩家的原型，先填 0
-        np.add.at(Pm, owner[~is_held], emb[v][~is_held])  # 加總各玩家非留出列的嵌入
+        np.add.at(Pm, owner[~is_held], emb[net_fold][~is_held])  # 加總各玩家非留出列的嵌入
         Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
-        S = emb[v][held_idx[sel]] @ Pm.T  # 選中的留出查詢對各玩家原型的相似度
+        S = emb[net_fold][held_idx[sel]] @ Pm.T  # 選中的留出查詢對各玩家原型的相似度
         r = (S > S[np.arange(sel.sum()), truth[sel]][:, None]).sum(1)  # 真正玩家的名次（0 為第一名）
         return {"queries": int(sel.sum()), "top1": float((r == 0).mean()), "top5": float((r < 5).mean()), "top20": float((r < 20).mean())}  # 查詢數與 top-1／5／20
     rep["heldout_all_net"] = ident(-1, np.ones(len(held_idx), bool))  # 全部玩家網路認出留出局的準度
@@ -217,12 +217,12 @@ def stage_embed():  # embed 階段：訓練五個網路並輸出每列的嵌入�
     log("written")  # 回報已寫出
 
 
-def raw_scores(i):  # 第 i 個查詢的七成分原始分數
-    v = G["qviews"][i]  # 這個查詢的視角
+def raw_scores(query_index):  # 第 query_index 個查詢的七成分原始分數
+    v = G["qviews"][query_index]  # 這個查詢的視角
     sc = G["pools"][v[0]].scores([v])  # 在對應視角的候選池算五成分分數
-    u, cnt = np.unique(G["qtac"][i], return_counts=True)  # 查詢的戰術 token 與出現次數
+    u, cnt = np.unique(G["qtac"][query_index], return_counts=True)  # 查詢的戰術 token 與出現次數
     tac = cnt.astype(np.float64) @ G["logpT"][u] if len(u) else np.zeros(G["C"])  # 戰術成分（M81）
-    return np.vstack([np.stack([sc[c] for c in COMPS]), tac[None], (G["protos"][G["qnet"][i]] @ G["qvec"][i]).astype(np.float64)[None]])  # 形狀 [7, C]：五成分、戰術、配對器
+    return np.vstack([np.stack([sc[c] for c in COMPS]), tac[None], (G["protos"][G["qnet"][query_index]] @ G["qvec"][query_index]).astype(np.float64)[None]])  # 形狀 [7, C]：五成分、戰術、配對器
 
 
 def score_chunk(idx):  # 一批查詢在四種融合下的 top-1

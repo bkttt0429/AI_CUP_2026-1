@@ -479,13 +479,13 @@ def check_pairing(models, base_doc, base_path):  # 核對集合模型與配對�
     return warnings  # 回傳警告
 
 
-def average_set_models(frame, vec, X, base_model, models):  # 集合模型的平均機率
+def average_set_models(frame, vec, q24_features, base_model, models):  # 集合模型的平均機率
     """(P [Q, 10], info) of the set models on the questions of `frame` (question_id, player_id, n_games, game_keys
-    into `vec`) with q24 features X [Q, 24]: the base logits are log(clip(base_model probabilities, BASE_CLIP));
+    into `vec`) with q24 features q24_features [Q, 24]: the base logits are log(clip(base_model probabilities, BASE_CLIP));
     every model's predict_set_model gives probabilities, averaged first over the models of one rung (its seeds),
     then over the rungs. A question whose averaged probabilities are not finite gets the base's softmax instead
     and is listed in info["set_model_fallback_questions"]; info["rungs"] counts the models per rung."""
-    base = np.log(np.clip(base_model.predict_proba(X), BASE_CLIP, None))  # 基準 logits：log(clip(基準機率))
+    base = np.log(np.clip(base_model.predict_proba(q24_features), BASE_CLIP, None))  # 基準 logits：log(clip(基準機率))
     packed = {rep: pack_questions(frame, vec, rep, True) for rep in {meta["rep"] for _, meta, _ in models}}  # 每種表示各打包一次題目集合
     per_rung = {}  # 階 → 各模型的機率
     for fitted, meta, _ in models:  # 逐個集合模型

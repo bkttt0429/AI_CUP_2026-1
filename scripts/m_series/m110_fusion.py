@@ -23,11 +23,11 @@ WEIGHT_GRID = (0.1, 0.2, 0.3, 0.5, 0.75, 1.0)  # 融合權重 w 的網格
 ARMS = ("A", "B", "A_big", "B_big", "B_lambda_3")  # 探針的各臂（A、B、加大版與 lambda 3）
 
 
-def rule75u(base_proba, Ls):  # 套用 ct75u 規則（供其他實驗匯入）
+def rule75u(base_proba, recipe_evidence):  # 套用 ct75u 規則（供其他實驗匯入）
     """Base decision and the ct75u rule's decision for base probabilities base_proba (as m109_error_budget.py)."""
     dR, dA = {}, {}  # 各配方的邊界區決策與不受限決策
     for name in REC:  # 逐一配方
-        base_decision, dA[name], dR[name], _, region = mb.decisions(base_proba, Ls[name], 0.5, 3.0, 0.6)  # 基礎決策、兩種決策與邊界區
+        base_decision, dA[name], dR[name], _, region = mb.decisions(base_proba, recipe_evidence[name], 0.5, 3.0, 0.6)  # 基礎決策、兩種決策與邊界區
     d44 = dR["v44"]  # ct44 規則（v44 配方）的邊界區決策
     keep = d44 != base_decision  # ct44 相對基礎決策有改動的題，這些改動要保留
     ct75u_decision = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 規則：ct44 沒改的題在 v3、v5（SP 與 SP2e）一致時才改採 v5
@@ -44,11 +44,11 @@ def rule75u(base_proba, Ls):  # 套用 ct75u 規則（供其他實驗匯入）
     return base_decision, ct75u_decision  # 回傳基礎決策與 ct75u 規則決策
 
 
-def compose_rules(P, LQ, l28, locked):  # 重現 ct44 與 ct75u 的手工組成規則（M129、M137b、M137f 的建檔流程共用）
-    """P 是基礎機率、LQ 是各來源的每題證據；回傳（ct44 規則的答案, ct75u 規則的答案）。l28 是 ct28 的答案、locked 是 ct28 鎖定題的遮罩，由呼叫端傳入。"""
+def compose_rules(base_proba, recipe_evidence, l28, locked):  # 重現 ct44 與 ct75u 的手工組成規則（M129、M137b、M137f 的建檔流程共用）
+    """base_proba 是基礎機率、recipe_evidence 是各來源的每題證據；回傳（ct44 規則的答案, ct75u 規則的答案）。l28 是 ct28 的答案、locked 是 ct28 鎖定題的遮罩，由呼叫端傳入。"""
     dR, global_decisions = {}, {}  # 各來源的邊界區決策與全域決策
-    for name in LQ:  # 逐一來源
-        d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6)  # 這個來源的基礎決策、全域決策、邊界區決策與邊界區
+    for name in recipe_evidence:  # 逐一來源
+        d0, da, dr, _, region = mb.decisions(base_proba, recipe_evidence[name], 0.5, 3.0, 0.6)  # 這個來源的基礎決策、全域決策、邊界區決策與邊界區
         dR[name] = np.where(locked, l28, dr)  # 邊界區決策；鎖定題固定為 ct28 的答案
         global_decisions[name] = np.where(locked, l28, da)  # 全域決策，鎖定題同樣固定為 ct28 的答案
     base = np.where(locked, l28, d0)  # 基礎答案，鎖定題用 ct28 的答案
@@ -119,8 +119,8 @@ def main():  # 命令列進入點
         cf = lambda S, arm: [S[(arm, picks[arm][v])][fold_index[v]] for v in FOLDS] if arm != "base" else S[("base", 0)]  # noqa: E731  取交叉擬合權重下各折的逐題分數
         print(f"\n=== seeds {seeds}: base ensemble {fold_scores(base_scores, ('base', 0)).mean():.4f}; after the ct75u rule {fold_scores(ct75u_scores, ('base', 0)).mean():.4f} ===")  # 基準分數
 
-        def cmp(S, new, old, tag):  # 比較兩臂的成對差
-            A_, B_ = cf(S, new), cf(S, old)  # 新舊兩臂在交叉擬合權重下各折的逐題分數
+        def cmp(arm_scores, new, old, tag):  # 比較兩臂的成對差
+            A_, B_ = cf(arm_scores, new), cf(arm_scores, old)  # 新舊兩臂在交叉擬合權重下各折的逐題分數
             d = paired_diff(np.concatenate(A_), np.concatenate(B_), labels, pid, n_games, sizes=SIZES, n=3000)  # 合併各折後的成對差與信賴區間
             pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES)) for a, c, yy, nn in zip(A_, B_, fold_labels, fold_n_games)]  # 各折的類別平衡分數差
             print(f"  [{tag}] base+{new:10s} vs {('base+' + old) if old != 'base' else 'base':15s} {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf), flush=True)  # 印出這項比較的差、信賴區間與各折差

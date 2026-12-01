@@ -191,8 +191,8 @@ def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     def evidence_of(rec):  # 依配方表算測試端各來源的每題證據
         return mb7.evidence_table(rec, Leq, test_outputs, Tq, val_outputs, qids)  # 本體在 m137b_build.py 的 evidence_table（重複函式合併後的共用版本）
 
-    def compose(P, LQ):  # 重現 ct44 與 ct75u 的手工組成規則
-        return mf.compose_rules(P, LQ, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
+    def compose(base_proba, evidence_by_source):  # 重現 ct44 與 ct75u 的手工組成規則
+        return mf.compose_rules(base_proba, evidence_by_source, l28, locked)  # 本體在 m110_fusion.py 的 compose_rules（重複函式合併後的共用版本）
     d44_0, fin_0 = compose(ct9_proba, evidence_of(rec0))  # 用原設定配方表、不經學出來的合併重建決策
     assert (lev[d44_0] == c44).all() and (lev[fin_0] == c75u).all()  # 檢查：必須逐題重現 ct44 與 ct75u
     print("checks: with the learned pool off the builder reproduces the files ct44 and ct75u")  # 回報重現檢查通過

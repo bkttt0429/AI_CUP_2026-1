@@ -33,14 +33,14 @@ NAMES, FIVE, STAT, W_FIN, CACHE, RIDGE = mb7.NAMES, mb7.FIVE, mb7.STAT, mb7.W_FI
 EXTRA = ("Ro",)  # 新的輸入，每種題目大小各一個係數（初始 0）
 
 
-def fit(X, y, n, w, extra, steps=300):  # 擬合含額外輸入的 L0 合併係數
+def fit(pool_inputs, y, num_games, w, extra, steps=300):  # 擬合含額外輸入的 L0 合併係數
     """{size: theta = alpha, six betas, gamma, one per extra input} (no level offset: the L0 pool)."""
     out = {}  # 各大小的係數
     for question_size in SIZES:  # 每種題目大小各擬合一組
-        m = n == question_size  # 這個大小的題目
-        base_logp, own_reading = torch.tensor(X["logp"][m]), torch.tensor(X["R"][m])  # 這個大小題目的基礎對數機率與本人側讀數
-        source_evidence = torch.stack([torch.tensor(X[k][m]) for k in NAMES], 0)  # 六個來源的證據疊成一個張量
-        extra_inputs = [torch.tensor(X[k][m]) for k in extra]  # 各個額外輸入
+        m = num_games == question_size  # 這個大小的題目
+        base_logp, own_reading = torch.tensor(pool_inputs["logp"][m]), torch.tensor(pool_inputs["R"][m])  # 這個大小題目的基礎對數機率與本人側讀數
+        source_evidence = torch.stack([torch.tensor(pool_inputs[k][m]) for k in NAMES], 0)  # 六個來源的證據疊成一個張量
+        extra_inputs = [torch.tensor(pool_inputs[k][m]) for k in extra]  # 各個額外輸入
         target_levels, class_weights = torch.tensor(y[m]), torch.tensor(w[m])  # 真實等級與類別平衡權重
         th0 = torch.tensor([1.0] + [1.0 if k == "v5" else 0.0 for k in NAMES] + [W_FIN[question_size]] + [0.0] * len(extra), dtype=torch.float64)  # 初始值＝手工規則，額外輸入的係數從 0 開始
         coef_delta = torch.zeros(len(th0), dtype=torch.float64, requires_grad=True)  # 要學的係數增量（沒有偏移）
@@ -60,12 +60,12 @@ def fit(X, y, n, w, extra, steps=300):  # 擬合含額外輸入的 L0 合併係�
     return out  # 回傳各大小的係數
 
 
-def apply(coef, X, n, extra):  # 以擬合的係數算出合併後驗（含額外輸入）
-    P = np.zeros_like(X["logp"])  # 輸出的後驗機率
-    for s in sorted(set(int(x) for x in n)):  # 逐一處理出現的題目大小
-        m = n == s  # 這個大小的題目
+def apply(coef, pool_inputs, num_games, extra):  # 以擬合的係數算出合併後驗（含額外輸入）
+    P = np.zeros_like(pool_inputs["logp"])  # 輸出的後驗機率
+    for s in sorted(set(int(x) for x in num_games)):  # 逐一處理出現的題目大小
+        m = num_games == s  # 這個大小的題目
         th = coef[s]  # 這個大小擬合出的係數
-        z = th[0] * X["logp"][m] + sum(th[1 + i] * X[k][m] for i, k in enumerate(NAMES)) + th[7] * X["R"][m] + sum(th[8 + i] * X[k][m] for i, k in enumerate(extra))  # 合併的 logit（含額外輸入）
+        z = th[0] * pool_inputs["logp"][m] + sum(th[1 + i] * pool_inputs[k][m] for i, k in enumerate(NAMES)) + th[7] * pool_inputs["R"][m] + sum(th[8 + i] * pool_inputs[k][m] for i, k in enumerate(extra))  # 合併的 logit（含額外輸入）
         z = z - z.max(1, keepdims=True)  # 每題減去最大值，避免指數溢位
         e = np.exp(z)  # 取指數
         P[m] = e / e.sum(1, keepdims=True)  # 正規化成機率，完成數值穩定的 softmax

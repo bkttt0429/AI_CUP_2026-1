@@ -250,39 +250,39 @@ def _check_players(players, vec, fold_of, folds):  # 核對向量與玩家選擇
                              f"(missing {len(want - have)}, extra {len(have - want)})")  # 缺少與多出的局數
 
 
-def training_questions(players, v, folds, per_player):  # 切分 v 的訓練題目
-    """Training questions of split v (fit_rank_model.train_set): one RandomState(42 + v), then
+def training_questions(players, val_fold, folds, per_player):  # 切分 val_fold 的訓練題目
+    """Training questions of split val_fold (fit_rank_model.train_set): one RandomState(42 + val_fold), then
     sample_questions per training fold in ascending order; a `fold` column records the fold."""
-    rng = np.random.RandomState(TRAIN_SEED + v)  # 整個切分共用一個亂數器
-    return pd.concat([sample_questions(players[f], per_player, rng).assign(fold=f) for f in sorted(folds) if f != v],  # 依折號由小到大抽樣，略過驗證折
+    rng = np.random.RandomState(TRAIN_SEED + val_fold)  # 整個切分共用一個亂數器
+    return pd.concat([sample_questions(players[f], per_player, rng).assign(fold=f) for f in sorted(folds) if f != val_fold],  # 依折號由小到大抽樣，略過驗證折
                      ignore_index=True)  # 重新編號
 
 
-def validation_questions(players, v):  # 切分 v 的驗證題目
-    return pilot_questions(players[v]).assign(fold=v)  # 驗證折玩家的巢狀題目
+def validation_questions(players, val_fold):  # 切分 val_fold 的驗證題目
+    return pilot_questions(players[val_fold]).assign(fold=val_fold)  # 驗證折玩家的巢狀題目
 
 
-def _labels(qs):  # 題目的類別索引
-    y = qs["rank"].map(RANK_TO_IDX)  # 等級轉索引
+def _labels(questions):  # 題目的類別索引
+    y = questions["rank"].map(RANK_TO_IDX)  # 等級轉索引
     if y.isna().any():  # 有不認得的等級
         raise ValueError(f"{int(y.isna().sum())} questions without a known rank")  # 拒絕
     return y.to_numpy(dtype=np.int64)  # 整數陣列
 
 
-def _chunks(qs, vec, rep, counts):  # 分批打包題目
-    for i in range(0, len(qs), CHUNK):  # 每批 CHUNK 題
-        yield pack_questions(qs.iloc[i:i + CHUNK], vec, rep, counts)  # 打包這一批
+def _chunks(questions, vec, rep, counts):  # 分批打包題目
+    for i in range(0, len(questions), CHUNK):  # 每批 CHUNK 題
+        yield pack_questions(questions.iloc[i:i + CHUNK], vec, rep, counts)  # 打包這一批
 
 
-def _features(qs, vec, kind, rep, counts, clip_k=None):  # 分批計算靜態特徵
+def _features(questions, vec, kind, rep, counts, clip_k=None):  # 分批計算靜態特徵
     """static_features of the questions, packed CHUNK at a time to bound memory; every kind is a
     function of each question alone, so the rows equal those of one packing of all questions."""
-    return np.vstack([static_features(p, vec, kind, counts, clip_k) for p in _chunks(qs, vec, rep, counts)])  # 逐批計算後堆疊
+    return np.vstack([static_features(p, vec, kind, counts, clip_k) for p in _chunks(questions, vec, rep, counts)])  # 逐批計算後堆疊
 
 
-def _game_rows(qs, vec, rep, counts):  # fit_clip_k 需要的打包結果
+def _game_rows(questions, vec, rep, counts):  # fit_clip_k 需要的打包結果
     """{"idx": per question its vec rows}: the part of a packing that fit_clip_k reads."""
-    return {"idx": [ix for p in _chunks(qs, vec, rep, counts) for ix in p["idx"]]}  # 只保留各批的 idx
+    return {"idx": [ix for p in _chunks(questions, vec, rep, counts) for ix in p["idx"]]}  # 只保留各批的 idx
 
 
 def _fit_predict(make, X_tr, y_tr, X_val):  # 擬合靜態模型並預測
@@ -419,10 +419,10 @@ def _set_split(rung, v, vec, train_q, val_q, counts, per_player, seed, device, c
                  "n_inner_players": fitted.n_inner_players}  # 內層驗證玩家數
 
 
-def _frame(val_q, v, probas):  # 整理驗證結果資料表
+def _frame(val_q, val_fold, probas):  # 整理驗證結果資料表
     """Validation frame: KEY_COLS, then p0..p9 and score per prediction ("" first, then each extra X as @X)."""
     y = _labels(val_q)  # 驗證題的標籤
-    cols = {"question_id": val_q["question_id"].to_numpy(dtype=str), "fold": np.full(len(val_q), v, dtype=np.int64),  # 題號與折
+    cols = {"question_id": val_q["question_id"].to_numpy(dtype=str), "fold": np.full(len(val_q), val_fold, dtype=np.int64),  # 題號與折
             "player_id": val_q["player_id"].to_numpy(dtype=str), "y": y, "n_games": val_q["n_games"].to_numpy(dtype=np.int64)}  # 玩家、標籤與局數
     for name, P in probas.items():  # 逐個預測
         sfx = f"@{name}" if name else ""  # 額外預測的欄名後綴
@@ -496,17 +496,17 @@ def _plain(obj):  # 轉成可寫入 JSON 的純 Python 物件
     return obj  # 其他型別原樣保留
 
 
-def to_json(obj, **kw):  # 嚴格 JSON 輸出（最終流程與競賽一的腳本也使用）
+def to_json(obj, **json_kwargs):  # 嚴格 JSON 輸出（最終流程與競賽一的腳本也使用）
     """Strict JSON (allow_nan=False) of obj after _plain, so NaN / inf become null."""
-    return json.dumps(_plain(obj), allow_nan=False, **kw)  # 不允許寫出 NaN，確保輸出是標準 JSON
+    return json.dumps(_plain(obj), allow_nan=False, **json_kwargs)  # 不允許寫出 NaN，確保輸出是標準 JSON
 
 
-def save_cv(df, path):  # 寫出一次 CV 的結果
+def save_cv(cv_frame, path):  # 寫出一次 CV 的結果
     """Write a run_rung_cv frame and its attrs (as a JSON string) to an npz, atomically. String columns
     are fixed-width unicode, so np.load(path, allow_pickle=False) reads it back (see load_cv)."""
-    arrays = {c: df[c].to_numpy() if pd.api.types.is_numeric_dtype(df[c]) else df[c].to_numpy(dtype=str)  # 數值欄原樣，其他欄轉成固定寬度字串
-              for c in df.columns}  # 逐欄處理
-    arrays["__meta__"] = np.asarray(to_json({**df.attrs, "columns": list(df.columns)}))  # attrs 與欄位順序存成 JSON 字串
+    arrays = {c: cv_frame[c].to_numpy() if pd.api.types.is_numeric_dtype(cv_frame[c]) else cv_frame[c].to_numpy(dtype=str)  # 數值欄原樣，其他欄轉成固定寬度字串
+              for c in cv_frame.columns}  # 逐欄處理
+    arrays["__meta__"] = np.asarray(to_json({**cv_frame.attrs, "columns": list(cv_frame.columns)}))  # attrs 與欄位順序存成 JSON 字串
     path = Path(path)  # 轉成 Path
     path.parent.mkdir(parents=True, exist_ok=True)  # 確保資料夾存在
     tmp = path.with_name(path.stem + ".tmp.npz")  # 先寫暫存檔
@@ -612,9 +612,9 @@ def _label(rung, per_player, counts, extra=None):  # 摘要中的標籤
             + (f"@{extra}" if extra else ""))  # 額外預測的後綴
 
 
-def _same_keys(a, b, what):  # 確認兩個結果的題目相同
+def _same_keys(keys_a, keys_b, what):  # 確認兩個結果的題目相同
     for c in KEY_COLS:  # 逐個鍵欄
-        if not np.array_equal(np.asarray(a[c]).astype(str), np.asarray(b[c]).astype(str)):  # 內容或順序不同
+        if not np.array_equal(np.asarray(keys_a[c]).astype(str), np.asarray(keys_b[c]).astype(str)):  # 內容或順序不同
             raise ValueError(f"{what}: the validation questions differ (column {c}); paired results need identical questions")  # 成對比較需要相同的題目
 
 
@@ -648,8 +648,8 @@ def _arrays(keys):  # 取出標籤、局數與折
     return keys["y"].to_numpy(dtype=np.int64), keys["n_games"].to_numpy(dtype=np.int64), keys["fold"].to_numpy(dtype=np.int64)  # 三個整數陣列
 
 
-def _per_fold(s, y, n, fold):  # 各驗證折的標題分數
-    return {int(f): balanced_mean_over_n(s[fold == f], y[fold == f], n[fold == f]) for f in np.unique(fold)}  # 每折分別計算
+def _per_fold(scores, y, n_games, fold):  # 各驗證折的標題分數
+    return {int(f): balanced_mean_over_n(scores[fold == f], y[fold == f], n_games[fold == f]) for f in np.unique(fold)}  # 每折分別計算
 
 
 def _rung_summary(run):  # 一個標籤的摘要
@@ -681,16 +681,16 @@ def _rung_summary(run):  # 一個標籤的摘要
     return out  # 該標籤的摘要
 
 
-def _seed_pairs(A, B):  # 比較雙方的種子組合
+def _seed_pairs(run_a, run_b):  # 比較雙方的種子組合
     """Per-seed pairs (key, seed of a, seed of b). Only a static side (deterministic, seed 0) is reused
     against every seed of the other side; two set rungs pair the seeds both have, so a set rung that
     has run fewer seeds yields fewer pairs (and check_comparison counts each side's seeds)."""
-    sa, sb = A["seeds"], B["seeds"]  # 雙方的種子
-    if A["kind"] == "static" and B["kind"] == "static":  # 兩個都是靜態梯級
+    sa, sb = run_a["seeds"], run_b["seeds"]  # 雙方的種子
+    if run_a["kind"] == "static" and run_b["kind"] == "static":  # 兩個都是靜態梯級
         return [(sa[0], sa[0], sb[0])]  # 只有一個差值
-    if B["kind"] == "static":  # 只有 b 是靜態
+    if run_b["kind"] == "static":  # 只有 b 是靜態
         return [(s, s, sb[0]) for s in sa]  # a 的每個種子對 b 的唯一結果
-    if A["kind"] == "static":  # 只有 a 是靜態
+    if run_a["kind"] == "static":  # 只有 a 是靜態
         return [(s, sa[0], s) for s in sb]  # b 的每個種子對 a 的唯一結果
     return [(s, s, s) for s in sorted(set(sa) & set(sb))]  # 兩個集合梯級：雙方共有的種子
 
@@ -751,8 +751,8 @@ def summarize(cv_dir, n_boot=N_BOOT):  # 產生 CV 摘要
 
 # ---------------------------------------------------------------- 門檻
 
-def _gt(x, t):  # 缺值視為不通過的大於比較
-    return x is not None and x > t  # None 時為 False
+def _gt(x, threshold):  # 缺值視為不通過的大於比較
+    return x is not None and x > threshold  # None 時為 False
 
 
 def check_comparison(comparison):  # 判定一組比較的四個條件

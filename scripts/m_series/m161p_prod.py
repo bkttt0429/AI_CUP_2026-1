@@ -33,9 +33,9 @@ BANDS = [(1, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]  # 玩家
 EMA = 0.95  # 原型記憶庫的 EMA 係數
 
 
-def band_summary(S, sel, band, h_truth, hk, share):  # 彙整一組留出局的認人準度（M161p、M161q 的訓練函式共用）
-    """S 是留出局對各玩家的相似度、sel 是要統計的留出局遮罩；回傳 top-1／5／20、各局數帶的 top-1 與依局數帶加權的 top-1。band、h_truth、hk、share 是呼叫端訓練函式內的同名變數。"""
-    r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1)  # 每個留出局中真實玩家的名次（0 = 第一名）
+def band_summary(similarity, sel, band, h_truth, held_rows, share):  # 彙整一組留出局的認人準度（M161p、M161q 的訓練函式共用）
+    """similarity 是留出局對各玩家的相似度、sel 是要統計的留出局遮罩；回傳 top-1／5／20、各局數帶的 top-1 與依局數帶加權的 top-1。band、h_truth、held_rows、share 是呼叫端訓練函式內的同名變數。"""
+    r = (similarity > similarity[np.arange(len(held_rows)), h_truth][:, None]).sum(1)  # 每個留出局中真實玩家的名次（0 = 第一名）
     t1 = np.array([float((r[sel & (band == k)] == 0).mean()) if (sel & (band == k)).any() else np.nan for k in range(len(BANDS))])  # 各局數帶的 top-1，該帶沒有留出局時記為 NaN
     ok = np.isfinite(t1)  # 有留出局、可以納入加權的局數帶
     return {"n": int(sel.sum()), "top1": float((r[sel] == 0).mean()), "top5": float((r[sel] < 5).mean()), "top20": float((r[sel] < 20).mean()), "by_band": [None if not np.isfinite(x) else float(x) for x in t1], "top1w": float((share[ok] * t1[ok]).sum() / max(share[ok].sum(), 1e-12))}  # top-1／5／20、各帶與列數加權的 top-1
@@ -138,8 +138,8 @@ def train_one(v, seed, G, Tt, steps, log, gamma=1.0, bank_kind="none", margin=0.
     band = np.array([next((k for k, (lo, hi) in enumerate(BANDS) if lo <= n < hi), 0) for n in cnt[h_truth]])  # 每個留出局所屬玩家的局數帶
     share = np.array([cnt[(cnt >= lo) & (cnt < hi)].sum() for lo, hi in BANDS]) / max(cnt.sum(), 1)  # 各局數帶的列數占比，當加權 top-1 的權重
 
-    def summary(S, sel):  # 彙整一組留出局的認人準度
-        return band_summary(S, sel, band, h_truth, held_rows, share)  # 本體在本檔的 band_summary（重複函式合併後的共用版本）
+    def summary(similarity, sel):  # 彙整一組留出局的認人準度
+        return band_summary(similarity, sel, band, h_truth, held_rows, share)  # 本體在本檔的 band_summary（重複函式合併後的共用版本）
 
     def evaluate(step):  # 評估：留出本人局對全體玩家的原型
         rows = np.flatnonzero(~is_held & (owner < num_players))  # 非留出局的列號，用來建原型

@@ -88,12 +88,12 @@ def rules(base_decision, d44, region_decisions, global_decisions, region, locked
     return keep, free, r75s, r75u, (a10, c10), (o10, k10)  # 回傳規則族所需的全部材料
 
 
-def family(r75s, keep, free, A, O, tr, to):  # 套用門檻 (tr, to) 的投票規則
+def family(r75s, keep, free, reversal_votes, outside_votes, reversal_threshold, outside_threshold):  # 套用門檻 (reversal_threshold, outside_threshold) 的投票規則
     d = r75s.copy()  # 從 ct75s 規則的答案出發
-    s = keep & (A[1] >= tr)  # (a) ct44 改過、且同一其他答案的票數達門檻 tr 的題
-    d[s] = A[0][s]  # 推翻 ct44 的改動，換成多數答案
-    s = free & (O[1] >= to)  # (b) 可動的區外題中，同一改動的票數達門檻 to 的題
-    d[s] = O[0][s]  # 區外題改成多數的那個改動
+    s = keep & (reversal_votes[1] >= reversal_threshold)  # (a) ct44 改過、且同一其他答案的票數達門檻 reversal_threshold 的題
+    d[s] = reversal_votes[0][s]  # 推翻 ct44 的改動，換成多數答案
+    s = free & (outside_votes[1] >= outside_threshold)  # (b) 可動的區外題中，同一改動的票數達門檻 outside_threshold 的題
+    d[s] = outside_votes[0][s]  # 區外題改成多數的那個改動
     return d  # 回傳決策
 
 

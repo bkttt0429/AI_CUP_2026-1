@@ -65,8 +65,8 @@ def games_sha256(table):  # 選局表的雜湊，用來核對各分片的選局�
     return h.hexdigest()  # 回傳十六進位雜湊
 
 
-def other_colour(c):  # 對手的顏色
-    return "W" if c == "B" else "B"  # 黑白互換
+def other_colour(colour):  # 對手的顏色
+    return "W" if colour == "B" else "B"  # 黑白互換
 
 
 def build_parts(table, out, shard, nshards, part_size, workers, config, log=print, opponent=False):  # 寫出本分片的快取分段

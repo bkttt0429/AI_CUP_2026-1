@@ -34,23 +34,23 @@ CACHE, RV = m84.CACHE, m84.RV  # 查詢快取與結果資料夾
 BANDS = [(0, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]  # 依局數分帶，用於列數加權的 top-1
 
 
-def fit_w(Zs, truth, log, l2_penalty=1e-3):  # 擬合各來源的融合權重
+def fit_w(source_scores, truth, log, l2_penalty=1e-3):  # 擬合各來源的融合權重
     """ident_pool.fit_weights; when its undamped Newton diverges, a damped Newton on the same objective."""
-    weights = ident_pool_mod.fit_weights(Zs, truth, l2=l2_penalty)  # 先用 ident_pool 的牛頓法
+    weights = ident_pool_mod.fit_weights(source_scores, truth, l2=l2_penalty)  # 先用 ident_pool 的牛頓法
     if np.isfinite(weights).all() and np.abs(weights).max() < 20:  # 沒有發散就直接採用
         return weights  # 回傳權重
     log(f"   fit_weights diverged (largest |w| {np.abs(weights).max():.1f}): damped refit")  # 回報發散，改用阻尼版重新擬合
-    score_stack = np.stack(Zs).astype(np.float32)  # 各來源分數疊成 [來源, 查詢, 候選人] 的陣列
+    score_stack = np.stack(source_scores).astype(np.float32)  # 各來源分數疊成 [來源, 查詢, 候選人] 的陣列
     n_sources, n_queries, _ = score_stack.shape  # 來源數與查詢數
     query_rows = np.arange(n_queries)  # 查詢的列索引，用來取出真實玩家那一格
     weights = np.ones(n_sources)  # 權重從 1 開始
 
-    def obj(w_):  # 目標函式：負的平均對數概似加 L2 懲罰
-        lg = np.einsum("j,jqc->qc", w_, score_stack)  # 以權重加總各來源，得到融合分數
+    def obj(trial_weights):  # 目標函式：負的平均對數概似加 L2 懲罰
+        lg = np.einsum("j,jqc->qc", trial_weights, score_stack)  # 以權重加總各來源，得到融合分數
         lg -= lg.max(1, keepdims=True)  # 每列減去最大值，避免 exp 溢位
         P = np.exp(lg)  # softmax 的分子
         s = P.sum(1, keepdims=True)  # softmax 的分母（每個查詢的總和）
-        return float(-(lg[query_rows, truth] - np.log(s[:, 0])).mean() + l2_penalty * (w_ ** 2).sum()), P / s  # 回傳目標值與機率
+        return float(-(lg[query_rows, truth] - np.log(s[:, 0])).mean() + l2_penalty * (trial_weights ** 2).sum()), P / s  # 回傳目標值與機率
     current_loss, probs = obj(weights)  # 起點的目標值
     for _ in range(100):  # 最多 100 次阻尼牛頓迭代
         EZ = np.einsum("jqc,qc->jq", score_stack, probs)  # 各來源分數在目前機率下的期望值

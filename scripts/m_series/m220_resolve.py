@@ -85,18 +85,18 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
     n_obs = {q: sum(q in o["moves"] for o in obs[:-len(NEW)]) for q in questions}  # 支持數＝今晚探測之前已記錄、改過該題的上傳數
     old = json.load(open(ROOT / "results/r_variants/m210_profiles.json")) if (ROOT / "results/r_variants/m210_profiles.json").exists() else {}  # M210 的舊權重（有的話，供對照）
 
-    def wv(q):  # 一題的十級真值權重向量
+    def wv(question):  # 一題的十級真值權重向量
         v = np.zeros(10)  # 預設為 0
-        for c, x in prof.get(q, {}).items():  # 有權重的真值
+        for c, x in prof.get(question, {}).items():  # 有權重的真值
             v[c] = x  # 填入權重
         return v  # 回傳
 
-    def show(q, note=""):  # 產生一題的說明行
-        w = wv(q)  # 這題的十級真值權重
+    def show(question, note=""):  # 產生一題的說明行
+        w = wv(question)  # 這題的十級真值權重
         es = score_matrix @ w  # 各答案在這組權重下的期望分數
-        cur = int(ref[q])  # ct116 對這題的答案
+        cur = int(ref[question])  # ct116 對這題的答案
         top = np.argsort(-w)[:3]  # 權重最高的前三個真值
-        return f"  {q}: ct116 {LEV[cur]:>2}; weights " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} ({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(q, 0)}" + ("; M210 weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(old[q].items(), key=lambda t_: -t_[1])[:2]) if q in old else "") + note  # 權重、最佳答案與增益、支持數與 M210 的舊權重
+        return f"  {question}: ct116 {LEV[cur]:>2}; weights " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} ({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(question, 0)}" + ("; M210 weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(old[question].items(), key=lambda t_: -t_[1])[:2]) if question in old else "") + note  # 權重、最佳答案與增益、支持數與 M210 的舊權重
 
     read_answers = lambda f: {r["question_id"]: r["pred_rank"] for r in csv.DictReader(open(ROOT / f))}  # noqa: E731  讀成題號對答案的字典
     a116, a117 = read_answers(REF_FILE), read_answers("submission_rank_ct117.csv")  # ct116 與 ct117 的答案

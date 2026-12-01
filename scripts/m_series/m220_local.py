@@ -51,9 +51,9 @@ def main():  # 主流程：七題的局部精確更新並建出 ct118（--best �
         prior[question] = (weights / weights.sum(), src)  # 正規化並記下來源
     inc = [led.xy(LEV.index("C"), LEV.index("B"), c) for c in range(10)]  # 一題由 C 改成 B 時，依真值對 (x, y) 兩個計數的增量
 
-    def dist(qs):  # 一組題目兩個計數加總的分布（動態規劃）
+    def dist(questions):  # 一組題目兩個計數加總的分布（動態規劃）
         d = {(0, 0): 1.0}  # 起點：加總為 (0, 0)
-        for q in qs:  # 逐題加入
+        for q in questions:  # 逐題加入
             n = {}  # 新的分布
             for (x, y), p in d.items():  # 目前的每個加總
                 for c in range(10):  # 這一題的每個真值

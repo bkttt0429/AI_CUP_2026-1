@@ -45,14 +45,14 @@ def main():  # 主流程：以兩個讀數精確更新 ct118d 改動的 18 題
     level_index = LEV.index  # 等級名稱轉成索引
     inc = {q: [(*(led.xy(level_index("C"), level_index("B"), c) if q in seven else (0, 0)), *led.xy(level_index(a116[q]), level_index(a118[q]), c)) for c in range(10)] for q in questions}  # 每題依真值對四個計數的增量：probe_C2B 的 (x, y) 與 ct118d 的 (x, y)
 
-    def step(d, q, sign=1):  # 把一題加進計數加總的分布
+    def step(sum_dist, question, sign=1):  # 把一題加進計數加總的分布
         n = {}  # 新的分布
-        for s, p in d.items():  # 目前的每個加總
+        for s, p in sum_dist.items():  # 目前的每個加總
             for c in range(10):  # 這一題的每個真值
-                pc = p * prior[q][c]  # 聯合機率
+                pc = p * prior[question][c]  # 聯合機率
                 if pc < EPS:  # 機率極小
                     continue  # 略過以控制狀態數
-                k = tuple(a + sign * b for a, b in zip(s, inc[q][c]))  # 加上（sign 為 -1 時扣掉）這題增量後的新加總
+                k = tuple(a + sign * b for a, b in zip(s, inc[question][c]))  # 加上（sign 為 -1 時扣掉）這題增量後的新加總
                 n[k] = n.get(k, 0.0) + pc  # 把聯合機率累加到新的加總
         return n  # 回傳分布
     pre = [{(0, 0, 0, 0): 1.0}]  # 前綴分布：前 i 題的加總

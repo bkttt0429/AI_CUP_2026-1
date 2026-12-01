@@ -40,13 +40,13 @@ RV = ROOT / "results/r_variants"  # 識別器檔與報告的資料夾
 E1 = math.exp(-1.0)  # 差一級的分數
 
 
-def compose(d0, d44, dR, dA, region, five, locked=None):  # 投票配方的 ct75u 組合
+def compose(base_decision, d44, region_decisions, free_decisions, region, five, locked=None):  # 投票配方的 ct75u 組合
     """The ct75u composition for the voters `five` (the first two are the pair whose shared new changes are taken)."""
-    keep = d44 != d0  # ct44 配方改過的題
+    keep = d44 != base_decision  # ct44 配方改過的題
     free = ~region & ~keep if locked is None else ~region & ~keep & ~locked  # 邊界區以外、可以動的題
-    r = np.where(keep, d44, np.where(dR[five[0]] == dR[five[1]], dR[five[1]], d44))  # 保留 ct44 的改動；前兩個配方一致才改
-    a5, c5 = voters_m105.modal(np.stack([dR[k] for k in five]), d44)  # 推翻 ct44 改動的多數票：不同於 ct44 答案的最多票答案與票數
-    o5, k5 = voters_m105.modal(np.stack([dA[k] for k in five]), d0)  # 邊界區以外改動的多數票
+    r = np.where(keep, d44, np.where(region_decisions[five[0]] == region_decisions[five[1]], region_decisions[five[1]], d44))  # 保留 ct44 的改動；前兩個配方一致才改
+    a5, c5 = voters_m105.modal(np.stack([region_decisions[k] for k in five]), d44)  # 推翻 ct44 改動的多數票：不同於 ct44 答案的最多票答案與票數
+    o5, k5 = voters_m105.modal(np.stack([free_decisions[k] for k in five]), base_decision)  # 邊界區以外改動的多數票
     s = keep & (c5 >= len(five))  # 全票才推翻 ct44 的改動：挑出五票一致的題
     r[s] = a5[s]  # 這些題改成投票配方一致的答案
     s = free & (k5 >= len(five))  # 全票才動邊界區以外的題：挑出五票一致的題

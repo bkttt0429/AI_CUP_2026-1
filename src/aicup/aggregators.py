@@ -110,14 +110,14 @@ class _MAB(nn.Module):  # Set Transformer 的多頭注意力區塊
     """Multihead attention block of the Set Transformer (Lee et al. 2019), post-norm:
     H = LN(Q + MHA(Q, K, K)), out = LN(H + rFF(H)), with the padded keys masked."""
 
-    def __init__(self, d, heads):  # 建立注意力、兩個 LayerNorm 與前饋層
+    def __init__(self, d_tok, heads):  # 建立注意力、兩個 LayerNorm 與前饋層
         super().__init__()  # 初始化 nn.Module
-        self.attn = nn.MultiheadAttention(d, heads, batch_first=True)  # 多頭注意力
-        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)  # 兩次殘差相加後的正規化
-        self.ff = nn.Sequential(nn.Linear(d, d), nn.ReLU(), nn.Linear(d, d))  # 逐列前饋層 rFF
+        self.attn = nn.MultiheadAttention(d_tok, heads, batch_first=True)  # 多頭注意力
+        self.ln1, self.ln2 = nn.LayerNorm(d_tok), nn.LayerNorm(d_tok)  # 兩次殘差相加後的正規化
+        self.ff = nn.Sequential(nn.Linear(d_tok, d_tok), nn.ReLU(), nn.Linear(d_tok, d_tok))  # 逐列前饋層 rFF
 
-    def forward(self, q, kv, key_padding_mask):  # q 讀取 kv，遮掉補白的 key
-        h = self.ln1(q + self.attn(q, kv, kv, key_padding_mask=key_padding_mask, need_weights=False)[0])  # 注意力加殘差後正規化
+    def forward(self, q, key_value, key_padding_mask):  # q 讀取 key_value，遮掉補白的 key
+        h = self.ln1(q + self.attn(q, key_value, key_value, key_padding_mask=key_padding_mask, need_weights=False)[0])  # 注意力加殘差後正規化
         return self.ln2(h + self.ff(h))  # 前饋加殘差後正規化
 
 
@@ -176,13 +176,13 @@ class _NLM(nn.Module):  # CTM 的神經元層級模型（seqmodel 也沿用）
     through its own MLP history -> hidden -> 1 (ReLU), all neurons at once by einsum.
     A [B, n, history] -> z [B, n]. Initialised as nn.Linear per neuron (U(±1/sqrt(fan_in)))."""
 
-    def __init__(self, n, history, hidden):  # 建立每個神經元各自的兩層權重
+    def __init__(self, n_neurons, history, hidden):  # 建立每個神經元各自的兩層權重
         super().__init__()  # 初始化 nn.Module
         b1, b2 = 1 / math.sqrt(history), 1 / math.sqrt(hidden)  # 兩層的均勻分布初始化範圍
-        self.w1 = nn.Parameter(torch.empty(n, history, hidden).uniform_(-b1, b1))  # 第一層權重（每個神經元一份）
-        self.b1 = nn.Parameter(torch.empty(n, hidden).uniform_(-b1, b1))  # 第一層偏置
-        self.w2 = nn.Parameter(torch.empty(n, hidden).uniform_(-b2, b2))  # 第二層權重
-        self.b2 = nn.Parameter(torch.empty(n).uniform_(-b2, b2))  # 第二層偏置
+        self.w1 = nn.Parameter(torch.empty(n_neurons, history, hidden).uniform_(-b1, b1))  # 第一層權重（每個神經元一份）
+        self.b1 = nn.Parameter(torch.empty(n_neurons, hidden).uniform_(-b1, b1))  # 第一層偏置
+        self.w2 = nn.Parameter(torch.empty(n_neurons, hidden).uniform_(-b2, b2))  # 第二層權重
+        self.b2 = nn.Parameter(torch.empty(n_neurons).uniform_(-b2, b2))  # 第二層偏置
 
     def forward(self, A):  # A：每個神經元的預激活歷史
         h = torch.relu(torch.einsum("bnm,nmh->bnh", A, self.w1) + self.b1)  # 每個神經元各自的隱藏層
@@ -196,11 +196,11 @@ class _SynapseUNet(nn.Module):  # 原始 CTM 的 U-Net 突觸
     matching up blocks w_{i+1} -> w_i in reverse, each output added to the down path's output of width w_i and
     passed through that width's LayerNorm. x [B, d_in] -> [B, w_0 = d]."""
 
-    def __init__(self, d_in, d, depth, min_width=16):  # 建立下行、上行區塊與跳接的正規化
+    def __init__(self, d_in, d_out, depth, min_width=16):  # 建立下行、上行區塊與跳接的正規化
         super().__init__()  # 初始化 nn.Module
         if depth < 2:  # 深度 1 應改用簡單的突觸
             raise ValueError(f"the U-Net synapse needs depth >= 2, got {depth}")  # 拒絕不合法的深度
-        w = [int(d + (min_width - d) * i / (depth - 1)) for i in range(depth)]  # 等同 np.linspace(d, min_width, depth) 取整數
+        w = [int(d_out + (min_width - d_out) * i / (depth - 1)) for i in range(depth)]  # 等同 np.linspace(d_out, min_width, depth) 取整數
         self.widths = w  # 記下各層寬度
         self.first = nn.Sequential(nn.Linear(d_in, w[0]), nn.LayerNorm(w[0]), nn.SiLU())  # 把輸入投影到最寬的一層
         self.down = nn.ModuleList(nn.Sequential(nn.Linear(w[i], w[i + 1]), nn.LayerNorm(w[i + 1]), nn.SiLU())  # 下行區塊：逐步變窄
@@ -219,14 +219,14 @@ class _SynapseUNet(nn.Module):  # 原始 CTM 的 U-Net 突觸
         return h  # 輸出 [B, d]
 
 
-def _sync(Z, idx, r):  # 計算神經元配對的同步量
-    """Synchronisation of the neuron pairs idx [P, 2] over the history Z (a list of [B, n], oldest
+def _sync(z_history, idx, decay_rate):  # 計算神經元配對的同步量
+    """Synchronisation of the neuron pairs idx [P, 2] over the history z_history (a list of [B, n], oldest
     first): S_p = Σ_τ w_τ z_i^τ z_j^τ / sqrt(Σ_τ w_τ), w_τ = exp(−r_p (τ_now − τ)) -> [B, P].
-    r [P] must already lie in [0, 15] (CTM.forward projects it): a clamp inside the graph would pass
-    no gradient at r = 0, where the decays start, and they would never move."""
-    Zs = torch.stack(Z, dim=1)  # 疊成 [B, τ, n] 的張量
-    age = torch.arange(len(Z) - 1, -1, -1, dtype=Zs.dtype, device=Zs.device)  # 每個時刻的年齡 τ_now − τ
-    w = torch.exp(-r[None, :] * age[:, None])  # 每個時刻、每個配對的權重 [τ, P]
+    decay_rate [P] must already lie in [0, 15] (CTM.forward projects it): a clamp inside the graph would pass
+    no gradient at decay_rate = 0, where the decays start, and they would never move."""
+    Zs = torch.stack(z_history, dim=1)  # 疊成 [B, τ, n] 的張量
+    age = torch.arange(len(z_history) - 1, -1, -1, dtype=Zs.dtype, device=Zs.device)  # 每個時刻的年齡 τ_now − τ
+    w = torch.exp(-decay_rate[None, :] * age[:, None])  # 每個時刻、每個配對的權重 [τ, P]
     return (w * Zs[..., idx[:, 0]] * Zs[..., idx[:, 1]]).sum(dim=1) / w.sum(dim=0).sqrt()  # 加權乘積和除以權重和的平方根
 
 

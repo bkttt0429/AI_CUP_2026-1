@@ -75,8 +75,8 @@ def _h(vals, seed):  # 整數序列的多項式雜湊
     return h  # 回傳雜湊值
 
 
-def _pt(c):  # 座標轉成單一點編號
-    return c[0] * 20 + c[1]  # 以 20 為底，虛手 (19, 19) 也有編號
+def _pt(coord):  # 座標轉成單一點編號
+    return coord[0] * 20 + coord[1]  # 以 20 為底，虛手 (19, 19) 也有編號
 
 
 def opening_keys(toks):  # 開局 token 轉成雜湊鍵
@@ -104,10 +104,10 @@ def orient_ids(toks):  # 方位 token 轉成整數 id
     return np.array(out, dtype=np.int16)  # 回傳 id 陣列
 
 
-def best_margin(x, ex):  # 取最高分的候選人與領先第二名的差
-    if ex >= 0:  # 有要排除的候選人（本人）
+def best_margin(x, exclude_index):  # 取最高分的候選人與領先第二名的差
+    if exclude_index >= 0:  # 有要排除的候選人（本人）
         x = x.copy()  # 先複製一份，避免改到呼叫端的分數
-        x[ex] = -np.inf  # 本人的分數設為負無限大，不會被選為第一名
+        x[exclude_index] = -np.inf  # 本人的分數設為負無限大，不會被選為第一名
     o = np.argpartition(-x, 1)[:2]  # 取出分數最高的前兩名（此時尚未排序）
     o = o[np.argsort(-x[o])]  # 前兩名依分數由高到低排序
     return int(o[0]), float(x[o[0]] - x[o[1]])  # 第一名索引與 margin
@@ -126,15 +126,15 @@ class PoolModel:  # 開局成分：一次算全部候選玩家的退讓模型，
     """Competition 1's opening back-off model over all players, built only for the keys the queries need:
     p(mv | full) = (n(full, mv) + a_full p(mv | black)) / (n(full) + a_full); p(mv | black) = (n(black, mv) + alpha p_bg) / (n(black) + alpha)."""
 
-    def __init__(self, C):  # 建立模型
-        self.C = C  # 候選玩家數
+    def __init__(self, n_candidates):  # 建立模型
+        self.C = n_candidates  # 候選玩家數
 
-    def fit(self, pl, keys, need):  # 統計每個鍵在各玩家的次數
+    def fit(self, player_of_key, keys, need):  # 統計每個鍵在各玩家的次數
         self.tabs = []  # 四種鍵各一張稀疏表
         for key_kind in range(4):  # 逐一處理四種鍵
             kind_keys = keys[:, key_kind]  # 取出第 key_kind 種鍵的整欄
             keep = np.isin(kind_keys, need[key_kind])  # 標出查詢會用到的鍵
-            kind_keys, p = kind_keys[keep], pl[keep]  # 只保留查詢會用到的鍵與其對應的玩家
+            kind_keys, p = kind_keys[keep], player_of_key[keep]  # 只保留查詢會用到的鍵與其對應的玩家
             order = np.lexsort((p, kind_keys))  # 依（鍵, 玩家）排序的順序，鍵為主、玩家為次
             ks, ps = kind_keys[order], p[order]  # 排序後的鍵與玩家，相同組合會連在一起
             new = np.ones(len(ks), bool)  # 起點旗標，第一筆必為某個組合的起點
@@ -155,9 +155,9 @@ class PoolModel:  # 開局成分：一次算全部候選玩家的退讓模型，
             d.update(zip(u.tolist(), c.tolist()))  # 把背景次數存進對應的字典
         return self  # 方便串接呼叫
 
-    def _dense(self, j, key):  # 取出一個鍵在全部玩家的次數向量
+    def _dense(self, key_kind, key):  # 取出一個鍵在全部玩家的次數向量
         v = np.zeros(self.C)  # 全部玩家的次數向量，預設全為 0
-        idx, up, cnt = self.tabs[j]  # 取出第 j 種鍵的稀疏表：鍵的範圍、玩家、次數
+        idx, up, cnt = self.tabs[key_kind]  # 取出第 key_kind 種鍵的稀疏表：鍵的範圍、玩家、次數
         se = idx.get(key)  # 此鍵在表中的起訖範圍，沒有玩家出現過時為 None
         if se is not None:  # 有玩家出現過此鍵時
             v[up[se[0]:se[1]]] = cnt[se[0]:se[1]]  # 填入這些玩家的次數
@@ -176,8 +176,8 @@ class PoolModel:  # 開局成分：一次算全部候選玩家的退讓模型，
 class Multi:  # 局部棋形、方位、HD 共用的多項分布成分
     """Per-player multinomial with a fixed vocabulary, shrunk towards the pool background (aicup_pid.local's form)."""
 
-    def __init__(self, C, V, alpha=2.0, beta=5.0):  # 設定玩家數、詞彙數與平滑常數
-        self.C, self.V, self.alpha, self.beta = C, V, alpha, beta  # 保存設定
+    def __init__(self, n_candidates, vocab_size, alpha=2.0, beta=5.0):  # 設定玩家數、詞彙數與平滑常數
+        self.C, self.V, self.alpha, self.beta = n_candidates, vocab_size, alpha, beta  # 保存設定
 
     def fit(self, pl_tok, ids):  # 由每個 token 的玩家與 id 擬合
         counts = np.bincount(pl_tok.astype(np.int64) * self.V + ids.astype(np.int64), minlength=self.C * self.V).reshape(self.C, self.V).astype(np.float64)  # 玩家 × 詞彙的次數表
@@ -195,14 +195,14 @@ class Multi:  # 局部棋形、方位、HD 共用的多項分布成分
 class Gauss:  # 風格成分：逐玩家的高斯模型
     """aicup_pid.style.StyleModel vectorised over players, means shrunk towards the pool mean with kappa pseudo-games."""
 
-    def __init__(self, C, kappa=2.0, shrink=0.1):  # 設定玩家數與收縮強度
-        self.C, self.kappa, self.shrink = C, kappa, shrink  # 保存設定
+    def __init__(self, n_candidates, kappa=2.0, shrink=0.1):  # 設定玩家數與收縮強度
+        self.C, self.kappa, self.shrink = n_candidates, kappa, shrink  # 保存設定
 
-    def fit(self, pl, style_features):  # 由每局的玩家與風格特徵擬合
+    def fit(self, player_of_game, style_features):  # 由每局的玩家與風格特徵擬合
         style_features = np.asarray(style_features, dtype=np.float64)  # 特徵矩陣轉成 float64，避免累加時精度不足
         D = style_features.shape[1]  # 風格特徵的維度
-        n = np.bincount(pl, minlength=self.C).astype(float)  # 每位玩家的局數
-        S1 = np.stack([np.bincount(pl, weights=style_features[:, j], minlength=self.C) for j in range(D)], axis=1)  # 每位玩家的特徵總和
+        n = np.bincount(player_of_game, minlength=self.C).astype(float)  # 每位玩家的局數
+        S1 = np.stack([np.bincount(player_of_game, weights=style_features[:, j], minlength=self.C) for j in range(D)], axis=1)  # 每位玩家的特徵總和
         mu = S1 / np.maximum(n, 1)[:, None]  # 每位玩家的平均
         cov = (style_features.T @ style_features - (mu * n[:, None]).T @ mu) / max(len(style_features) - int((n > 0).sum()), 1)  # 合併的玩家內共變異數
         cov = (1 - self.shrink) * cov + self.shrink * np.diag(np.diag(cov))  # 共變異數向對角收縮，降低估計雜訊
@@ -226,8 +226,8 @@ class Gauss:  # 風格成分：逐玩家的高斯模型
 class ViewPool:  # 一個視角下五個成分的集合
     """All five components for one view (target = B first mover, or target = B second mover after the swap)."""
 
-    def __init__(self, C):  # 建立視角池
-        self.C = C  # 候選玩家數
+    def __init__(self, n_candidates):  # 建立視角池
+        self.C = n_candidates  # 候選玩家數
 
     def fit(self, views, idx, player_of_game, need):  # 以選定的對局擬合五個成分
         player_of_game = player_of_game[idx]  # 選定對局的玩家索引
@@ -256,19 +256,19 @@ class ViewPool:  # 一個視角下五個成分的集合
         return out  # 回傳各成分分數
 
 
-def fit_scenario(views, marks, pl, include, need, C, log):  # 在一個情境（納入的對局）下擬合 B、W 兩個視角池
+def fit_scenario(views, marks, player_of_game, include, need, n_candidates, log):  # 在一個情境（納入的對局）下擬合 B、W 兩個視角池
     t0 = time.time()  # 記下開始時間，用來回報擬合耗時
     pools = {}  # 收集 B、W 兩個視角的池
     for mark in ("B", "W"):  # 兩個視角分開擬合
         idx = np.flatnonzero(include & (marks == mark))  # 只取納入且目標記號為此視角的對局
-        pools[mark] = ViewPool(C).fit(views, idx, pl, need)  # 以這些對局擬合此視角的池
+        pools[mark] = ViewPool(n_candidates).fit(views, idx, player_of_game, need)  # 以這些對局擬合此視角的池
         log(f"   {mark}-view pool fitted on {len(idx)} games")  # 回報擬合的局數
     log(f"   scenario fitted in {time.time() - t0:.0f} s")  # 回報耗時
     return pools  # 回傳 {記號: ViewPool}
 
 
-def score_questions(pools, qviews, C):  # 每題對每位候選人的五個成分分數
-    S = {c: np.zeros((len(qviews), C)) for c in COMPS}  # 每個成分一個 [題數, C] 矩陣
+def score_questions(pools, qviews, n_candidates):  # 每題對每位候選人的五個成分分數
+    S = {c: np.zeros((len(qviews), n_candidates)) for c in COMPS}  # 每個成分一個 [題數, n_candidates] 矩陣
     for qi, vs in enumerate(qviews):  # 逐題處理
         for mark in ("B", "W"):  # 兩個視角
             sub = [v for v in vs if v[0] == mark]  # 題內屬於此視角的對局
@@ -279,17 +279,17 @@ def score_questions(pools, qviews, C):  # 每題對每位候選人的五個成�
     return S  # 回傳各成分分數
 
 
-def standardise(S):  # 每題對候選人做標準化
-    S = np.asarray(S, dtype=np.float64)  # 轉成 float64 陣列再計算
-    mu = S.mean(1, keepdims=True)  # 每列（每題）對候選人的平均
-    sd = S.std(1, keepdims=True)  # 每列對候選人的標準差
+def standardise(scores):  # 每題對候選人做標準化
+    scores = np.asarray(scores, dtype=np.float64)  # 轉成 float64 陣列再計算
+    mu = scores.mean(1, keepdims=True)  # 每列（每題）對候選人的平均
+    sd = scores.std(1, keepdims=True)  # 每列對候選人的標準差
     sd[sd < 1e-12] = 1.0  # 標準差近 0 時改為 1，避免除以 0
-    return (S - mu) / sd  # 回傳 z 分數
+    return (scores - mu) / sd  # 回傳 z 分數
 
 
-def fit_weights(Zs, truth, l2=1e-3, iters=60):  # 擬合融合權重（供其他實驗匯入）
+def fit_weights(component_z_scores, truth, l2=1e-3, iters=60):  # 擬合融合權重（供其他實驗匯入）
     """One weight per component: maximise the multinomial log-likelihood of the true candidate under softmax(sum_j w_j Z_j) (Newton)."""
-    z_scores = np.stack(Zs).astype(np.float32)  # 各成分的 z 分數疊成 [成分, 題, 候選人]
+    z_scores = np.stack(component_z_scores).astype(np.float32)  # 各成分的 z 分數疊成 [成分, 題, 候選人]
     n_comps, n_questions, _ = z_scores.shape  # 成分數與題數
     weights = np.ones(n_comps)  # 每個成分一個權重，初值為 1
     qi = np.arange(n_questions)  # 題目索引，用來取出真實候選人的 z_scores
@@ -310,24 +310,24 @@ def fit_weights(Zs, truth, l2=1e-3, iters=60):  # 擬合融合權重（供其他
     return weights  # 回傳 [n_comps] 權重
 
 
-def fuse(S, valid, w):  # 依權重融合標準化後的成分分數
-    return np.einsum("j,jqc->qc", np.asarray(w), np.stack([standardise(S[c][:, valid]) for c in COMPS]))  # 只在有效候選人上標準化後加權相加
+def fuse(component_scores, valid, weights):  # 依權重融合標準化後的成分分數
+    return np.einsum("j,jqc->qc", np.asarray(weights), np.stack([standardise(component_scores[c][:, valid]) for c in COMPS]))  # 只在有效候選人上標準化後加權相加
 
 
-def top2(F):  # 每題分數最高的兩位候選人與其差距
-    o = np.argpartition(-F, 1, axis=1)[:, :2]  # 每題分數最高的兩位候選人（此時尚未排序）
-    a = np.take_along_axis(F, o, 1)  # 這兩位候選人的分數
+def top2(fused_scores):  # 每題分數最高的兩位候選人與其差距
+    o = np.argpartition(-fused_scores, 1, axis=1)[:, :2]  # 每題分數最高的兩位候選人（此時尚未排序）
+    a = np.take_along_axis(fused_scores, o, 1)  # 這兩位候選人的分數
     sw = a[:, 1] > a[:, 0]  # 標出第二欄分數較高、順序顛倒的題
     o[sw] = o[sw][:, ::-1]  # 順序顛倒的題交換候選人索引，讓第一欄為最高分
     a[sw] = a[sw][:, ::-1]  # 分數也同步交換，與候選人索引對齊
     return o[:, 0], o[:, 1], a[:, 0] - a[:, 1]  # 第一名、第二名、邊際
 
 
-def label_post(F, lab_valid, K=len(LEVELS)):  # 由候選人分數得到標籤後驗
-    Z = F - F.max(1, keepdims=True)  # 減去每題的最高分，避免取指數時溢位
+def label_post(fused_scores, lab_valid, n_levels=len(LEVELS)):  # 由候選人分數得到標籤後驗
+    Z = fused_scores - fused_scores.max(1, keepdims=True)  # 減去每題的最高分，避免取指數時溢位
     P = np.exp(Z)  # 取指數得到未正規化的機率
     P /= P.sum(1, keepdims=True)  # 正規化成候選人上的 softmax
-    return np.stack([np.bincount(lab_valid, weights=P[q], minlength=K) for q in range(len(F))])  # 依候選人的標籤加總機率
+    return np.stack([np.bincount(lab_valid, weights=P[q], minlength=n_levels) for q in range(len(fused_scores))])  # 依候選人的標籤加總機率
 
 
 def fit_p(obs, f_true, f_imp):  # 混合模型估計觀測邊際中「玩家在池內」的占比

@@ -35,17 +35,17 @@ def kernel_targets(y, n_classes=N_CLASSES):  # 核目標軟標籤
     return T / T.sum(axis=1, keepdims=True)  # 每列正規化為和 1
 
 
-def softmax(z):  # numpy 版 softmax
-    z = np.asarray(z, dtype=float)  # 轉成浮點陣列
-    e = np.exp(z - z.max(axis=1, keepdims=True))  # 先減去每列最大值，避免溢位
+def softmax(logits):  # numpy 版 softmax
+    logits = np.asarray(logits, dtype=float)  # 轉成浮點陣列
+    e = np.exp(logits - logits.max(axis=1, keepdims=True))  # 先減去每列最大值，避免溢位
     return e / e.sum(axis=1, keepdims=True)  # 每列正規化為機率
 
 
-def _weighted(g, h, weight):  # 梯度與 Hessian 乘上樣本權重
+def _weighted(grad, hess, weight):  # 梯度與 Hessian 乘上樣本權重
     if weight is None:  # 沒有樣本權重
-        return g, h  # 原樣回傳
+        return grad, hess  # 原樣回傳
     w = np.asarray(weight, dtype=float)[:, None]  # 權重轉成欄向量以便廣播
-    return g * w, h * w  # 逐樣本加權
+    return grad * w, hess * w  # 逐樣本加權
 
 
 def kernel_grad_hess(margin, y, weight=None):  # 核目標的 XGBoost 自訂目標
@@ -74,8 +74,8 @@ def kernel_ce_torch(logits, targets):  # 訓練迴圈用的核目標交叉熵
     return -(targets * torch.log_softmax(logits, dim=1)).sum(dim=1)  # 以軟目標加權的負對數機率
 
 
-def expected_score_loss_torch(logits, y, S=None):  # 訓練迴圈用的負期望分損失
-    """Per-sample negative expected official score; S is score_matrix as a tensor on logits' device (built when None)."""
-    if S is None:  # 呼叫端沒有傳入得分矩陣
-        S = torch.as_tensor(score_matrix(logits.shape[1]), dtype=logits.dtype, device=logits.device)  # 在 logits 的裝置上建立
-    return -(torch.softmax(logits, dim=1) * S[:, y].T).sum(dim=1)  # 負的期望官方分數
+def expected_score_loss_torch(logits, y, score_tensor=None):  # 訓練迴圈用的負期望分損失
+    """Per-sample negative expected official score; score_tensor is score_matrix as a tensor on logits' device (built when None)."""
+    if score_tensor is None:  # 呼叫端沒有傳入得分矩陣
+        score_tensor = torch.as_tensor(score_matrix(logits.shape[1]), dtype=logits.dtype, device=logits.device)  # 在 logits 的裝置上建立
+    return -(torch.softmax(logits, dim=1) * score_tensor[:, y].T).sum(dim=1)  # 負的期望官方分數

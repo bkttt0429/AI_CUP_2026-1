@@ -25,14 +25,14 @@ RANK = {lv: i for i, lv in enumerate(LEVELS)}  # 等級名稱轉成索引 0-9
 FOLDS = (1, 2, 3, 4)  # 預設使用的驗證折
 
 
-def load_fold(v):  # 讀取一個驗證折的題目與標籤（供其他實驗匯入）
-    m = json.load(open(ROOT / f"results/trunk_seq/r_val{v}.json"))["val"]  # 該折驗證題的定義
+def load_fold(val_fold):  # 讀取一個驗證折的題目與標籤（供其他實驗匯入）
+    m = json.load(open(ROOT / f"results/trunk_seq/r_val{val_fold}.json"))["val"]  # 該折驗證題的定義
     return np.array([RANK[r] for r in m["rank"]]), np.array(m["n_games"]), np.array(m["player_id"], dtype=str), pd.DataFrame(m)  # 回傳等級索引、每題局數、玩家 id 與題目表
 
 
-def ensemble_scores(v, members, y, q, sizes):  # 一組成員集成後的逐題分數
-    P = np.mean([np.load(ES / f"val{v}/{tag}_s{s}.npz")["proba"].astype(np.float64) for tag, s in members], axis=0)  # 各成員（臂, 種子）的機率取平均
-    return evaluate(P, y, q, sizes=sizes)[1]  # 以期望分數決策評分，只取逐題分數
+def ensemble_scores(val_fold, members, y, questions, sizes):  # 一組成員集成後的逐題分數
+    P = np.mean([np.load(ES / f"val{val_fold}/{tag}_s{s}.npz")["proba"].astype(np.float64) for tag, s in members], axis=0)  # 各成員（臂, 種子）的機率取平均
+    return evaluate(P, y, questions, sizes=sizes)[1]  # 以期望分數決策評分，只取逐題分數
 
 
 def main():  # 命令列進入點

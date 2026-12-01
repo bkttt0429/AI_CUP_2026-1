@@ -89,25 +89,25 @@ def fuse(tag):  # 一個識別器的融合分數讀出（--stage fuse，需 GPU�
     print(f"tag {tag}: fused ({n_src} sources), stored identifier reproduced; held-out first candidate right {float(hit.mean()):.3f} ({time.time() - start_time:.0f} s)", flush=True)  # 回報核對結果與留出正確率
 
 
-def simple_stats(TV):  # 由前 20 名分數算出各種把握統計量
-    out = {"m12": TV[:, 0] - TV[:, 1]}  # 第一名減第二名
+def simple_stats(top_values):  # 由前 20 名分數算出各種把握統計量
+    out = {"m12": top_values[:, 0] - top_values[:, 1]}  # 第一名減第二名
     for k in K_VALUES:  # 各個 k
-        out[f"m1{k}"] = TV[:, 0] - TV[:, 1:k].mean(1)  # 第一名減第 2 到第 k 名的平均
+        out[f"m1{k}"] = top_values[:, 0] - top_values[:, 1:k].mean(1)  # 第一名減第 2 到第 k 名的平均
     for k in (10, 20):  # 標準化版本
-        out[f"z{k}"] = (TV[:, 0] - TV[:, 1:k].mean(1)) / np.maximum(TV[:, 1:k].std(1), 1e-6)  # 再除以第 2 到第 k 名的標準差
+        out[f"z{k}"] = (top_values[:, 0] - top_values[:, 1:k].mean(1)) / np.maximum(top_values[:, 1:k].std(1), 1e-6)  # 再除以第 2 到第 k 名的標準差
     return out  # 回傳 {統計量名稱: 陣列}
 
 
-def features(TV, SR, SG):  # 邏輯迴歸 lr 的特徵
-    s = simple_stats(TV)  # 先算簡單統計量
-    return np.column_stack([s["m12"], s["m15"], s["m110"], s["m120"], s["z20"], TV[:, 1] - TV[:, 2], np.clip(SG, -8, 8), (SR == 0).astype(np.float32)]).astype(np.float64)  # 統計量、第二名減第三名、各來源的差距與是否也排第一
+def features(top_values, source_ranks, source_gaps):  # 邏輯迴歸 lr 的特徵
+    s = simple_stats(top_values)  # 先算簡單統計量
+    return np.column_stack([s["m12"], s["m15"], s["m110"], s["m120"], s["z20"], top_values[:, 1] - top_values[:, 2], np.clip(source_gaps, -8, 8), (source_ranks == 0).astype(np.float32)]).astype(np.float64)  # 統計量、第二名減第三名、各來源的差距與是否也排第一
 
 
-def fit_logistic(X, y, l2=1.0, iters=200):  # 以牛頓法擬合 L2 正則化的邏輯迴歸
+def fit_logistic(X, y, l2_penalty=1.0, iters=200):  # 以牛頓法擬合 L2 正則化的邏輯迴歸
     feature_mean, feature_std = X.mean(0), X.std(0) + 1e-9  # 特徵的平均與標準差
     Z = np.column_stack([(X - feature_mean) / feature_std, np.ones(len(X))])  # 標準化特徵並加上截距欄
     coefs = np.zeros(Z.shape[1])  # 係數從 0 開始
-    R = l2 * np.eye(Z.shape[1])  # L2 正則化矩陣
+    R = l2_penalty * np.eye(Z.shape[1])  # L2 正則化矩陣
     R[-1, -1] = 0  # 截距不做正則化
     for _ in range(iters):  # 牛頓法迭代
         p = 1 / (1 + np.exp(-Z @ coefs))  # 目前係數下的預測機率
@@ -120,10 +120,10 @@ def fit_logistic(X, y, l2=1.0, iters=200):  # 以牛頓法擬合 L2 正則化的
     return lambda Xn: np.column_stack([(Xn - feature_mean) / feature_std, np.ones(len(Xn))]) @ coefs  # 回傳計算 logit 的函式
 
 
-def auc(s, y):  # 以名次計算 AUC
-    o = np.argsort(s)  # 分數由小到大的排序
-    r = np.empty(len(s))  # 名次陣列
-    r[o] = np.arange(1, len(s) + 1)  # 填入各分數的名次（從 1 起）
+def auc(scores, y):  # 以名次計算 AUC
+    o = np.argsort(scores)  # 分數由小到大的排序
+    r = np.empty(len(scores))  # 名次陣列
+    r[o] = np.arange(1, len(scores) + 1)  # 填入各分數的名次（從 1 起）
     n1 = y.sum()  # 正例數
     n0 = len(y) - n1  # 負例數
     return float((r[y > 0].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))  # Mann-Whitney 統計量換算成 AUC

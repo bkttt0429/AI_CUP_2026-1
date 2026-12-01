@@ -19,15 +19,15 @@ from aicup.sgf import to_gtp  # 座標轉成 GTP 表示法
 PROFILES = [f"{n}k" for n in range(12, 0, -1)] + [f"{n}d" for n in range(1, 7)]  # 12k ... 1k 接 1d ... 6d
 
 
-def inverse_rank(s):  # KataGo 的反向等級編碼
+def inverse_rank(rank_name):  # KataGo 的反向等級編碼
     """KataGo's inverse rank: 9d -> 1 ... 1d -> 9, 1k -> 10 ... 20k -> 29."""
-    s = s.lower()  # 不分大小寫
-    n = int(s[:-1])  # 數字部分
-    if s.endswith("d"):  # 段位
+    rank_name = rank_name.lower()  # 不分大小寫
+    n = int(rank_name[:-1])  # 數字部分
+    if rank_name.endswith("d"):  # 段位
         return 10 - n  # 9d 為 1
-    if s.endswith("k"):  # 級位
+    if rank_name.endswith("k"):  # 級位
         return 9 + n  # 1k 為 10
-    raise ValueError(f"unrecognised rank {s!r}")  # 無法辨識的等級
+    raise ValueError(f"unrecognised rank {rank_name!r}")  # 無法辨識的等級
 
 
 def make_profile_meta(black_rank, white_rank=None, preaz=False):  # 建立 rank_<r> 剖面的 metadata
@@ -119,10 +119,10 @@ def stack_inputs(features, states, meta):  # 把多個局面疊成一個批次
             torch.tensor(np.stack(metas), dtype=torch.float32))  # metadata 張量
 
 
-def _masked_policy_logp(model, features, gs, meta):  # 單一局面的 policy 對數機率
+def _masked_policy_logp(model, features, game_state, meta):  # 單一局面的 policy 對數機率
     """FP32 log-softmax over policy channel 0 for the side to move, illegal points at -inf."""
-    board = gs.board  # 目前的盤面
-    bin_in, glob_in = gs.get_input_features(features)  # 輸入特徵
+    board = game_state.board  # 目前的盤面
+    bin_in, glob_in = game_state.get_input_features(features)  # 輸入特徵
     device = next(model.parameters()).device  # 模型所在的裝置
     meta_row = meta.get_metadata_row(nextPlayer=board.pla, boardArea=board.x_size * board.y_size)  # 輪到的一方的 metadata 列
     with torch.no_grad():  # 只做推論

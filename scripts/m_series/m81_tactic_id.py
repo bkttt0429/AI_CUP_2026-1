@@ -158,8 +158,8 @@ class Flat:  # 讀取攤平儲存的 token
         self.ids = np.load(OUT / f"{name}_ids.npy")  # 載入攤平的 token
         self.off = np.load(OUT / f"{name}_off.npy")  # 載入每段的偏移
 
-    def get(self, j):  # 取第 j 段的 token
-        return self.ids[self.off[j]:self.off[j + 1]]  # 依偏移切出
+    def get(self, segment_index):  # 取第 segment_index 段的 token
+        return self.ids[self.off[segment_index]:self.off[segment_index + 1]]  # 依偏移切出
 
 
 def load_rows():  # 讀入全部訓練列（其他腳本共用）
@@ -219,10 +219,10 @@ def eb_precision(counts, p_bg, precision=50.0, iters=200):  # 以 Minka 固定�
     return precision  # 回傳精度 precision
 
 
-def raw_scores(i):  # 第 i 個查詢的六成分原始分數
-    v = G["qviews"][i]  # 這個查詢的視角
+def raw_scores(query_index):  # 第 query_index 個查詢的六成分原始分數
+    v = G["qviews"][query_index]  # 這個查詢的視角
     sc = G["pools"][v[0]].scores([v])  # 用它所屬視角的候選池算五成分分數
-    u, cnt = np.unique(G["qtac"][i], return_counts=True)  # 查詢的 token 值與各自的次數
+    u, cnt = np.unique(G["qtac"][query_index], return_counts=True)  # 查詢的 token 值與各自的次數
     tac = cnt.astype(np.float64) @ G["logpT"][u] if len(u) else np.zeros(G["C"])  # 戰術成分：各候選人的多項式對數似然
     return np.vstack([np.stack([sc[c] for c in COMPS]), tac[None]])  # 形狀 [6, C]：五成分加戰術成分
 

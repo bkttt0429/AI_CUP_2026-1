@@ -26,8 +26,8 @@ G = {}  # 子行程共用的全域資料（fork 後繼承）
 OTHER = {"B": "W", "W": "B"}  # 對手的顏色
 
 
-def raw_scores(i):  # 第 i 個查詢對全部候選人的五成分原始分數
-    v = G["qviews"][i]  # 第 i 個查詢的視角
+def raw_scores(query_index):  # 第 query_index 個查詢對全部候選人的五成分原始分數
+    v = G["qviews"][query_index]  # 第 query_index 個查詢的視角
     sc = G["pools"][v[0]].scores([v])  # 依查詢視角的標記選候選池評分
     return np.stack([sc[c] for c in COMPS])  # [5, C]，每個成分一列
 

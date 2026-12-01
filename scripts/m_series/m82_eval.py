@@ -59,13 +59,13 @@ for name, z in ANCHOR_TABLES.items():  # 逐一融合報告帶的統計
           f"(impostor exact {q['impostor_exact_above_q99']:.3f}); a by band " + " ".join(f"{x:.2f}" for x in cal[0]["a"]))  # 以及各帶的 a
 
 
-def scores_for(z, seeds):  # 一種錨點來源在各折的逐題得分
+def scores_for(anchor_table, seeds):  # 一種錨點來源在各折的逐題得分
     out = []  # 每折一筆
     for v in FOLDS:  # 逐一驗證折
         truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
         base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
-        te, logE, _ = s2.evidence_per_query(z, v)  # 交叉擬合的查詢證據：本折查詢與其對數證據
-        key_row = {k: i for i, k in enumerate(z["key"][te])}  # 棋局鍵對應查詢列
+        te, logE, _ = s2.evidence_per_query(anchor_table, v)  # 交叉擬合的查詢證據：本折查詢與其對數證據
+        key_row = {k: i for i, k in enumerate(anchor_table["key"][te])}  # 棋局鍵對應查詢列
         L = np.zeros_like(base_proba)  # 每題的對數證據，先填 0
         for i, gk in enumerate(questions["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
@@ -77,10 +77,10 @@ def scores_for(z, seeds):  # 一種錨點來源在各折的逐題得分
     return out  # 回傳四折結果
 
 
-def compare(a, b, label):  # 配對比較兩組得分；b 為 None 時與不加證據的基礎集成比較
-    y, n, pid = (np.concatenate([x[k] for x in a]) for k in (2, 3, 4))  # 合併四折的真值、局數與玩家
-    dd = paired_diff(np.concatenate([x[0] for x in a]), np.concatenate([x[0] if b is not None else x[1] for x in (b if b is not None else a)]), y, pid, n, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap
-    pf = [balanced_mean_over_n(x[0], x[2], x[3], sizes=SIZES) - balanced_mean_over_n((w[0] if b is not None else x[1]), x[2], x[3], sizes=SIZES) for x, w in zip(a, b if b is not None else a)]  # 各折的差
+def compare(fold_results, ref_results, label):  # 配對比較兩組得分；ref_results 為 None 時與不加證據的基礎集成比較
+    y, n, pid = (np.concatenate([x[k] for x in fold_results]) for k in (2, 3, 4))  # 合併四折的真值、局數與玩家
+    dd = paired_diff(np.concatenate([x[0] for x in fold_results]), np.concatenate([x[0] if ref_results is not None else x[1] for x in (ref_results if ref_results is not None else fold_results)]), y, pid, n, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap
+    pf = [balanced_mean_over_n(x[0], x[2], x[3], sizes=SIZES) - balanced_mean_over_n((w[0] if ref_results is not None else x[1]), x[2], x[3], sizes=SIZES) for x, w in zip(fold_results, ref_results if ref_results is not None else fold_results)]  # 各折的差
     cond = (dd["ci95"][0] > 0) and (sum(e_ > 0 for e_ in pf) >= 3) and (dd["diff"] >= 0.0025)  # M37 規則
     print(f"  {label:34s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e_:+.4f}" for e_ in pf) + "  by n " + " ".join(f"{m}: {v_:+.4f}" for m, v_ in dd["by_n"].items()) + f"  -> {'PASS' if cond else 'no'}")  # 印出比較結果
     return {**dd, "per_fold": pf, "pass": bool(cond)}  # 回傳結果與判定

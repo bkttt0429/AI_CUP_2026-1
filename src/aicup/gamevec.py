@@ -27,18 +27,18 @@ SEG_DIM = 4 * len(PROFILES) + 3  # 每個階段 75 欄：四種統計量各 18 �
 CSV_TOL = 1e-2  # 每局每剖面「逐手 ll 總和」與 CSV 總和的最大容許差（CSV 的總和是 float32 加總）
 
 
-def _segment_block(ll):  # 一個階段的 75 個欄位
-    """The SEG_DIM fields of one stage from its per-move ll [n >= 1, 18] (float64)."""
-    level = ll.mean(axis=1)  # 每一手對 18 個剖面取平均的水準 l
-    d = ll - level[:, None]  # 去掉水準後的形狀
+def _segment_block(stage_logp):  # 一個階段的 75 個欄位
+    """The SEG_DIM fields of one stage from its per-move stage_logp [n >= 1, 18] (float64)."""
+    level = stage_logp.mean(axis=1)  # 每一手對 18 個剖面取平均的水準 l
+    d = stage_logp - level[:, None]  # 去掉水準後的形狀
     q10, q90 = np.quantile(d, [0.1, 0.9], axis=0, method="linear")  # 各剖面的 10% 與 90% 分位數
-    return np.concatenate([d.mean(axis=0), d.std(axis=0, ddof=0), q10, q90, [len(ll), -level.mean(), 1.0]])  # 四種統計量加上 n_eff、平均驚奇度與 present
+    return np.concatenate([d.mean(axis=0), d.std(axis=0, ddof=0), q10, q90, [len(stage_logp), -level.mean(), 1.0]])  # 四種統計量加上 n_eff、平均驚奇度與 present
 
 
-def game_vector(logp, t, segments=SEGMENTS):  # 一局的分段證據向量
-    """logp [n, 18] and 0-based move index t [n] -> float32 vector of SEG_DIM * len(segments) fields."""
+def game_vector(logp, move_index, segments=SEGMENTS):  # 一局的分段證據向量
+    """logp [n, 18] and 0-based move_index [n] -> float32 vector of SEG_DIM * len(segments) fields."""
     ll = np.asarray(logp, dtype=np.float64)  # 以 float64 計算
-    number = np.asarray(t, dtype=np.int64) + 1  # 轉成從 1 起算的手數
+    number = np.asarray(move_index, dtype=np.int64) + 1  # 轉成從 1 起算的手數
     if ll.ndim != 2 or ll.shape[1] != len(PROFILES) or number.shape != (len(ll),):  # 形狀須為 n 手 x 18 剖面
         raise ValueError(f"logp {ll.shape} and t {number.shape} do not describe n moves x {len(PROFILES)} profiles")  # 拒絕
     out = np.zeros((len(segments), SEG_DIM))  # 沒有手的階段保持全 0

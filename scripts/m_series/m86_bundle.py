@@ -75,14 +75,14 @@ def sources(ids):  # 讀入各識別器在驗證端與測試端的輸出
     return val_out, test_out, dict(zip(base["key"], base["pid"])), used  # 驗證、測試、局鍵→玩家、可用的識別器
 
 
-def evidence(ident_out, v, class_cond, pi0):  # 驗證折 v 的每局對數證據
-    """{game_key: log e [10]} of fold v, calibrated on the other folds: pooled or class-conditional tables, current or corrected weights."""
-    tr = ident_out["fold"] != v  # 校正用的部分：折 v 以外的其餘三折
+def evidence(ident_out, val_fold, class_cond, pi0):  # 驗證折 val_fold 的每局對數證據
+    """{game_key: log e [10]} of fold val_fold, calibrated on the other folds: pooled or class-conditional tables, current or corrected weights."""
+    tr = ident_out["fold"] != val_fold  # 校正用的部分：折 val_fold 以外的其餘三折
     edges, cal, band_all, g_all = s2.fit(ident_out, tr)  # 以其餘三折擬合帶界與校正表
     if pi0:  # pi0 開關
         _, cal, _ = m87.corrected(ident_out, tr)  # 換成 M87 修正後的混合權重
     class_tables = m83.tables(ident_out, tr, cal, band_all, g_all, m83.KAPPA) if class_cond else None  # class_cond 開關時建依等級的證據表
-    fold_queries = np.flatnonzero(ident_out["fold"] == v)  # 取折 v 的查詢
+    fold_queries = np.flatnonzero(ident_out["fold"] == val_fold)  # 取折 val_fold 的查詢
     tb = ident_out["target_black"][fold_queries]  # 這些查詢的本人是否執黑
     band = np.where(tb, np.searchsorted(edges[False], ident_out["opp_m"][fold_queries]), np.searchsorted(edges[True], ident_out["opp_m"][fold_queries]))  # 每個查詢的 margin 帶，帶界依本人顏色選取
     g = s2.group_of(ident_out["hd"][fold_queries], tb)  # 每個查詢的組別（HD 與本人顏色）
@@ -120,12 +120,12 @@ def main():  # 打包檢定與建檔
         gk = list(questions["game_keys"])  # 各題的對局
         nq = len(true_levels)  # 該折的題數
 
-        def qsum(ev):  # 把每局證據加總成每題證據
+        def qsum(game_evidence):  # 把每局證據加總成每題證據
             L = np.zeros((nq, 10))  # 每題 10 級的對數證據
             for i, g in enumerate(gk):  # 逐題
                 for k in g:  # 逐局
-                    if k in ev:  # 該局有證據
-                        L[i] += ev[k]  # 累加
+                    if k in game_evidence:  # 該局有證據
+                        L[i] += game_evidence[k]  # 累加
             return L  # 回傳每題證據
         fold_data[fold] = {"y": np.asarray(true_levels), "n": np.asarray(n_games), "pid": np.asarray(pid), "main": {(a, c, p_): qsum(evidence(val_out[IDS[a]], fold, c, p_)) for a in range(len(IDS)) for c in (0, 1) for p_ in pi0_options}, "enc": {p_: qsum(evidence(val_out["enc"], fold, 0, p_)) for p_ in pi0_options}}  # 主識別器（各 id／cc／pi0）與編碼器的每題證據
         fold_data[fold]["T"] = np.array([TN[int(m)] for m in fold_data[fold]["n"]])[:, None]  # 依題目局數的降溫係數

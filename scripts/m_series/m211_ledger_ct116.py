@@ -57,8 +57,8 @@ def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯�
     pl = led.decisions("upload_probe/probe_4D5D_locked.csv")  # 4D→5D 鎖定題探測檔的答案
     groups = {"A -> B probe (7)": [q for q in pub if pa[q] != c112[q]], "4D -> 5D push, pool disagrees (3)": [q for q in pub if pl[q] != c112[q]]}  # 要剖析的題組：A→B 探測與合併層不同意的 4D→5D 推移
 
-    def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重
-        return ledger_probe_m208.truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在 m208_ledger_probe.py 的 truth_weights（重複函式合併後的共用版本）
+    def profile(question, questions, cand, obs, cnt):  # 一題各候選真值的權重
+        return ledger_probe_m208.truth_weights(question, questions, cand, obs, cnt, prior)  # 本體在 m208_ledger_probe.py 的 truth_weights（重複函式合併後的共用版本）
     rep = {}  # 報告
     for gname, qg in groups.items():  # 每個題組
         print(f"\n== {gname}: truth weights (ledger + probes | + composition); the answer of ct112; the pooled posterior alone")  # 題組標題

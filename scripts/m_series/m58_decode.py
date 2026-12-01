@@ -28,14 +28,14 @@ KNOWN_SCORES = {"submission_rank_ct7.csv": 0.7687835, "submission_rank_ct9.csv":
 PRIOR_SIGNAL_RATE, SIGNAL_PRECISION = 0.05, 0.8  # 2026-11-08 19:00：在任何後續讀數之前，先驗訊號率 PRIOR_SIGNAL_RATE 由 0.1 降為 0.05（M61 + 報告〈測試端新訊號來源〉）；SIGNAL_PRECISION 是訊號精確率
 
 
-def s(d, c):  # 單題的官方得分
-    k = abs(d - c)  # 決策與真值差幾級
+def s(decision, true_level):  # 單題的官方得分
+    k = abs(decision - true_level)  # 決策與真值差幾級
     return 1.0 if k == 0 else E1 if k == 1 else 0.0  # 答對 1、差一級 e^-1、其餘 0
 
 
-def xy(d0, d1, c):  # 單題改答案時對 (X, Y) 的貢獻
-    """(x, y) increments of one question whose decision moves d0 -> d1 when its truth is c: 1 = (1, 1), 1 - e^-1 = (1, 0), e^-1 = (0, 1)."""
-    dd = round(s(d1, c) - s(d0, c), 6)  # 這題得分的變化量
+def xy(old_decision, new_decision, true_level):  # 單題改答案時對 (X, Y) 的貢獻
+    """(x, y) increments of one question whose decision moves old_decision -> new_decision when its truth is true_level: 1 = (1, 1), 1 - e^-1 = (1, 0), e^-1 = (0, 1)."""
+    dd = round(s(new_decision, true_level) - s(old_decision, true_level), 6)  # 這題得分的變化量
     return {1.0: (1, 1), -1.0: (-1, -1), round(1 - E1, 6): (1, 0), round(E1 - 1, 6): (-1, 0), round(E1, 6): (0, 1), round(-E1, 6): (0, -1), 0.0: (0, 0)}[dd]  # 查表換成 (x, y)
 
 
@@ -113,21 +113,21 @@ def solve(questions, cand, obs, prior_P, fix=None, forbid=None, time_limit=None)
     return {q: c for (q, c), v in zip(var, res.x) if v > 0.5}  # 取值為 1 的變數就是各題真值
 
 
-def feasible_sets(qs, cand, obs, prior_P, mapa, only=None, time_limit=None):  # 每題的可行等級集合
+def feasible_sets(questions, cand, obs, prior_P, mapa, only=None, time_limit=None):  # 每題的可行等級集合
     """{q: sorted feasible classes}; a check that hits the time limit counts its class as feasible (conservative)."""
     out = {}  # 結果
-    for q in (only or qs):  # 逐題，或只查指定的題
+    for q in (only or questions):  # 逐題，或只查指定的題
         fs = {mapa[q]}  # MAP 等級本身一定可行
         for c in cand[q]:  # 其他可能的等級
-            if c != mapa[q] and solve(qs, cand, obs, prior_P, fix=(q, c), time_limit=time_limit) is not None:  # 強制取 c 仍有解（逾時也算）
+            if c != mapa[q] and solve(questions, cand, obs, prior_P, fix=(q, c), time_limit=time_limit) is not None:  # 強制取 c 仍有解（逾時也算）
                 fs.add(c)  # 記為可行
         out[q] = sorted(fs)  # 排序後存入
     return out  # 回傳每題的可行集合
 
 
-def determined(qs, cand, obs, prior_P, mapa, only=None, time_limit=None):  # 每題是否被唯一決定
+def determined(questions, cand, obs, prior_P, mapa, only=None, time_limit=None):  # 每題是否被唯一決定
     """{q: True if no feasible assignment gives q a class other than its MAP class} -- one MILP per question."""
-    return {q: solve(qs, cand, obs, prior_P, forbid=(q, mapa[q]), time_limit=time_limit) is None for q in (only or qs)}  # 排除 MAP 等級後無解即為唯一決定
+    return {q: solve(questions, cand, obs, prior_P, forbid=(q, mapa[q]), time_limit=time_limit) is None for q in (only or questions)}  # 排除 MAP 等級後無解即為唯一決定
 
 
 def prior_from_ct9():  # 以 ct9 的測試後驗當先驗
@@ -135,8 +135,8 @@ def prior_from_ct9():  # 以 ct9 的測試後驗當先驗
     return {q: pr.loc[q, [f"p_{lv}" for lv in LEVELS]].to_numpy(float) for q in pr.index}  # 題號對應機率向量
 
 
-def keep_rule(right, wrong, p0):  # 單一推移探測的保留判定
-    lr = (SIGNAL_PRECISION / p0) ** right * ((1 - SIGNAL_PRECISION) / (1 - p0)) ** wrong  # 訊號對虛無的似然比
+def keep_rule(right, wrong, null_precision):  # 單一推移探測的保留判定
+    lr = (SIGNAL_PRECISION / null_precision) ** right * ((1 - SIGNAL_PRECISION) / (1 - null_precision)) ** wrong  # 訊號對虛無的似然比
     post = PRIOR_SIGNAL_RATE * lr / (PRIOR_SIGNAL_RATE * lr + 1 - PRIOR_SIGNAL_RATE)  # 推移是訊號的後驗機率
     return post  # 回傳後驗
 

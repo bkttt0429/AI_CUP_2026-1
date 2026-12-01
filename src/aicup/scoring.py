@@ -242,9 +242,9 @@ def plan_parts(n_items, part_size):  # 把項目切成固定大小的分段
     return [(i, min(n_items, i + part_size)) for i in range(0, n_items, part_size)]  # 每段的起訖索引
 
 
-def part_paths(out_dir, shard, k):  # 分段檔案的路徑
+def part_paths(out_dir, shard, part_index):  # 分段檔案的路徑
     out_dir = Path(out_dir)  # 轉成 Path 物件
-    return out_dir / f"games_s{shard}_p{k:03d}.csv", out_dir / f"moves_s{shard}_p{k:03d}.npz"  # 棋局表與逐手陣列
+    return out_dir / f"games_s{shard}_p{part_index:03d}.csv", out_dir / f"moves_s{shard}_p{part_index:03d}.npz"  # 棋局表與逐手陣列
 
 
 def pending_parts(out_dir, shard, parts):  # 找出還沒完成的分段

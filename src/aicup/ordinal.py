@@ -30,9 +30,9 @@ def _inverse_softplus(x):  # softplus 的反函數，用來設定參數初值
     return np.where(x > 20, x, np.log(np.expm1(x)))  # 大值時 softplus 近似恆等，直接回傳
 
 
-def _class_probs_from_exceed(c):  # 由超越機率轉成類別機率
+def _class_probs_from_exceed(exceed_probs):  # 由超越機率轉成類別機率
     """[N, K] class probabilities from P(y > k) [N, K-1] (monotone decreasing in k), clipped and renormalised."""
-    p = torch.cat([1 - c[:, :1], c[:, :-1] - c[:, 1:], c[:, -1:]], dim=1)  # 第一類 1 - P(y > 0)，中間相鄰相減，最後一類 P(y > K-2)
+    p = torch.cat([1 - exceed_probs[:, :1], exceed_probs[:, :-1] - exceed_probs[:, 1:], exceed_probs[:, -1:]], dim=1)  # 第一類 1 - P(y > 0)，中間相鄰相減，最後一類 P(y > K-2)
     p = p.clamp_min(P_FLOOR)  # 截掉數值誤差造成的非正值
     return p / p.sum(dim=1, keepdim=True)  # 重新正規化
 
@@ -97,11 +97,11 @@ class CoralMLP:  # CORAL 序數模型
 class _Link(torch.nn.Module):  # 累積 logit 連結
     """Cumulative logit link on a scalar: P(y <= k) = sigmoid(theta_k - a s), theta increasing, a > 0."""
 
-    def __init__(self, theta0, deltas, a):  # 以初值建立參數
+    def __init__(self, theta0, deltas, slope):  # 以初值建立參數
         super().__init__()  # 初始化 Module
         self.theta0 = torch.nn.Parameter(torch.tensor(float(theta0), dtype=torch.float64))  # 第一個門檻
         self.d = torch.nn.Parameter(torch.tensor(_inverse_softplus(deltas), dtype=torch.float64))  # 門檻間距的原始參數，經 softplus 後等於初值
-        self.a_raw = torch.nn.Parameter(torch.tensor(float(_inverse_softplus(a)), dtype=torch.float64))  # 斜率 a 的原始參數
+        self.a_raw = torch.nn.Parameter(torch.tensor(float(_inverse_softplus(slope)), dtype=torch.float64))  # 斜率 a 的原始參數
 
     def thresholds(self):  # 遞增的門檻 theta
         return self.theta0 + torch.cat([torch.zeros(1, dtype=torch.float64), torch.cumsum(torch.nn.functional.softplus(self.d), 0)])  # 由 theta0 依序加上正的間距
@@ -109,9 +109,9 @@ class _Link(torch.nn.Module):  # 累積 logit 連結
     def scale(self):  # 正的斜率 a
         return torch.nn.functional.softplus(self.a_raw) + 1e-6  # softplus 再加一點，保證 a > 0
 
-    def class_proba(self, s):  # 由棋力分數得類別機率
-        """[N, K] from scores s [N]: P(y <= k) differences."""
-        cum = torch.sigmoid(self.thresholds()[None, :] - self.scale() * s[:, None])  # [N, K-1]，隨 k 遞增
+    def class_proba(self, scores):  # 由棋力分數得類別機率
+        """[N, K] from scores [N]: P(y <= k) differences."""
+        cum = torch.sigmoid(self.thresholds()[None, :] - self.scale() * scores[:, None])  # [N, K-1]，隨 k 遞增
         return _class_probs_from_exceed(1 - cum)  # 轉成超越機率後相減
 
 
@@ -158,16 +158,16 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
         self.link = self._fit_link(s, torch.tensor(y), sample_weights)  # 在訓練分數上擬合累積 logit 連結
         return self  # 回傳模型本身
 
-    def _fit_link(self, s, yt, sample_weights):  # 擬合分數到類別的連結
-        s_np = s.numpy()  # 分數轉成 numpy
-        q = np.quantile(s_np, [(k + 1) / N_CLASSES for k in range(N_CLASSES - 1)])  # s 的 10%–90% 分位數作為門檻初值
+    def _fit_link(self, scores, label_tensor, sample_weights):  # 擬合分數到類別的連結
+        s_np = scores.numpy()  # 分數轉成 numpy
+        q = np.quantile(s_np, [(k + 1) / N_CLASSES for k in range(N_CLASSES - 1)])  # scores 的 10%–90% 分位數作為門檻初值
         deltas = np.maximum(np.diff(q), 1e-3)  # 門檻間距，至少 1e-3
         link = _Link(q[0], deltas, 1.0)  # 斜率初值為 1
         opt = torch.optim.Adam(link.parameters(), lr=self.lr)  # 只最佳化連結的參數
         for _ in range(self.link_epochs):  # 固定 epoch 數
             opt.zero_grad()  # 清除梯度
-            p = link.class_proba(s)  # 類別機率
-            nll = -torch.log(p[torch.arange(len(yt)), yt])  # 真實類別的負對數機率
+            p = link.class_proba(scores)  # 類別機率
+            nll = -torch.log(p[torch.arange(len(label_tensor)), label_tensor])  # 真實類別的負對數機率
             loss = (nll * sample_weights).sum() / sample_weights.sum()  # 加權 NLL
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數

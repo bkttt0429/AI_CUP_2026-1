@@ -48,12 +48,12 @@ def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八�
     mine = np.flatnonzero(queries["net"] == j)  # 本網路負責的查詢
     tb = lambda a: torch.as_tensor(a, device=dev)  # noqa: E731  陣列轉成 GPU 張量
 
-    def embed(src, rows, subj, k):  # 在第 k 個方位下計算對局向量
+    def embed(src, rows, subj, orientation):  # 在第 orientation 個方位下計算對局向量
         out = np.zeros((len(rows), D_OUT), np.float32)  # 輸出向量
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不記錄梯度、bf16 計算
             for i in range(0, len(rows), 1024):  # 每批 1024 局
                 r = rows[i:i + 1024]  # 這一批的對局列號
-                out[i:i + 1024] = net(tb(src["GL"][r]), tb(SYM[k][src["POS"][r].astype(np.int64)]), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 落點套用對稱 k、主幹向量不變（同訓練時），算出這批向量
+                out[i:i + 1024] = net(tb(src["GL"][r]), tb(SYM[orientation][src["POS"][r].astype(np.int64)]), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 落點套用對稱 orientation、主幹向量不變（同訓練時），算出這批向量
         return out  # 回傳向量
     tr = mine[queries["qtest"][mine] < 0]  # 本網路查詢中的驗證端與留出查詢（非測試局）
     ok = np.array([k in gidx for k in queries["qkey"][tr]])  # 局鍵在已載入對局中找得到的查詢

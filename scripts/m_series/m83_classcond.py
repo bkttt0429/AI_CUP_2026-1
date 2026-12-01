@@ -26,11 +26,11 @@ SM[_i, _i] = 1.0  # 同級得 1
 SM[_i[:-1], _i[:-1] + 1] = SM[_i[:-1] + 1, _i[:-1]] = np.exp(-1.0)  # 差一級得 e^-1（高一級與低一級都是）
 
 
-def tables(z, tr, cal, band, g, kappa):  # 依目標等級條件化的證據比值表
+def tables(query_table, calib_mask, cal, band, query_groups, kappa):  # 依目標等級條件化的證據比值表
     """{group: ratio_table [10 target classes, 10 labels]} = min(K_c(l) / P0_c(l), 30); kappa None = the pooled tables, truncated and renormalised."""
-    truth, lab, out = z["y"], z["opp_lab"], {}  # 真值、配對標籤與輸出
+    truth, lab, out = query_table["y"], query_table["opp_lab"], {}  # 真值、配對標籤與輸出
     for group in (0, 1, 2):  # 三個分組
-        s = tr & (g == group)  # 校準用的查詢中屬於第 group 組者
+        s = calib_mask & (query_groups == group)  # 校準用的查詢中屬於第 group 組者
         low, top = s & (band <= 1), s & (band >= 5)  # 低帶（<= q80）與高帶（>= q98）的查詢
         a_top, K, P0 = cal[group]["a_top"], cal[group]["K"], cal[group]["P0"]  # 本組的高帶權重與共用的 K、P0
         ratio_table = np.zeros((10, 10))  # 本組的比值表（目標等級 x 標籤）
@@ -51,11 +51,11 @@ def tables(z, tr, cal, band, g, kappa):  # 依目標等級條件化的證據比�
     return out  # 回傳各分組的表
 
 
-def evidence(query_table, v, kappa="pooled"):  # 第 v 折每局的對數證據
-    """{game_key: log e [10]} of fold v, calibrated on the other folds. kappa "pooled" = today's evidence."""
-    tr = query_table["fold"] != v  # 其餘三折的查詢當校準
+def evidence(query_table, val_fold, kappa="pooled"):  # 第 val_fold 折每局的對數證據
+    """{game_key: log e [10]} of fold val_fold, calibrated on the other folds. kappa "pooled" = today's evidence."""
+    tr = query_table["fold"] != val_fold  # 其餘三折的查詢當校準
     edges, cal, band_all, g_all = s2.fit(query_table, tr)  # 以其餘三折校準，得到界線、校準表與全部查詢的帶和分組
-    fold_queries = np.flatnonzero(query_table["fold"] == v)  # 本折的查詢
+    fold_queries = np.flatnonzero(query_table["fold"] == val_fold)  # 本折的查詢
     tb = query_table["target_black"][fold_queries]  # 本折查詢的本人執色
     band = np.where(tb, np.searchsorted(edges[False], query_table["opp_m"][fold_queries]), np.searchsorted(edges[True], query_table["opp_m"][fold_queries]))  # 對手查詢的帶（對手執另一色）
     g = s2.group_of(query_table["hd"][fold_queries], tb)  # 分組（依讓子數與本人執色）
@@ -103,9 +103,9 @@ def main():  # 命令列進入點
         truth, n_games, pid = np.concatenate(fold_truths), np.concatenate(fold_n_games), np.concatenate(pids)  # 合併四折的真值、局數與玩家
         res = {}  # 本組種子的結果
 
-        def cmp(a, b, label):  # 配對比較兩個版本
-            dd = paired_diff(np.concatenate(variant_scores[a]), np.concatenate(variant_scores[b]), truth, pid, n_games, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap 的差與信賴區間
-            pf = [balanced_mean_over_n(x, yy, nn, sizes=SIZES) - balanced_mean_over_n(w, yy, nn, sizes=SIZES) for x, w, yy, nn in zip(variant_scores[a], variant_scores[b], fold_truths, fold_n_games)]  # 各折類別平衡分數的差
+        def cmp(variant, ref_variant, label):  # 配對比較兩個版本
+            dd = paired_diff(np.concatenate(variant_scores[variant]), np.concatenate(variant_scores[ref_variant]), truth, pid, n_games, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap 的差與信賴區間
+            pf = [balanced_mean_over_n(x, yy, nn, sizes=SIZES) - balanced_mean_over_n(w, yy, nn, sizes=SIZES) for x, w, yy, nn in zip(variant_scores[variant], variant_scores[ref_variant], fold_truths, fold_n_games)]  # 各折類別平衡分數的差
             ok = (dd["ci95"][0] > 0) and (sum(e > 0 for e in pf) >= 3) and (dd["diff"] >= 0.0025)  # M37 規則
             print(f"  {label:44s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + "  by n " + " ".join(f"{m}: {x:+.4f}" for m, x in dd["by_n"].items()) + f"  -> {'PASS' if ok else 'no'}")  # 印出比較結果
             return {**dd, "per_fold": pf, "pass": bool(ok)}  # 回傳結果與判定

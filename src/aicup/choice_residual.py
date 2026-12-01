@@ -28,14 +28,14 @@ def features(trunk, logits, occupied, played, projection):  # 計算每手 67 �
                       torch.stack([-chosen.clamp(min=-20.), entropy, torch.log1p(rank)], 1)], 1)  # 再接三個 policy 純量（-log p 上限 20）
 
 
-def quantize(x, mu, sd, scale=20.):  # 把特徵量化成 int8
-    if not np.isfinite(x).all() or not np.isfinite(mu).all() or not np.isfinite(sd).all() or (sd <= 0).any():  # 特徵或校正值不合法
+def quantize(x, feat_mean, feat_std, scale=20.):  # 把特徵量化成 int8
+    if not np.isfinite(x).all() or not np.isfinite(feat_mean).all() or not np.isfinite(feat_std).all() or (feat_std <= 0).any():  # 特徵或校正值不合法
         raise ValueError("nonfinite feature or invalid calibration")  # 拒絕量化
-    return np.clip(np.rint((x - mu) / sd * scale), -127, 127).astype(np.int8)  # 標準化後乘 scale（預設 20）、四捨五入並截在 int8 範圍內
+    return np.clip(np.rint((x - feat_mean) / feat_std * scale), -127, 127).astype(np.int8)  # 標準化後乘 scale（預設 20）、四捨五入並截在 int8 範圍內
 
 
-def dequantize(q, mu, sd, scale=20.):  # 把 int8 還原成浮點特徵
-    return q.astype(np.float32) * (sd / scale) + mu  # quantize 的反運算
+def dequantize(quantized, feat_mean, feat_std, scale=20.):  # 把 int8 還原成浮點特徵
+    return quantized.astype(np.float32) * (feat_std / scale) + feat_mean  # quantize 的反運算
 
 
 def check_data(part_data):  # 檢查一個分段的資料是否自洽

@@ -22,21 +22,21 @@ OUT = ROOT / "results/m77"  # M77 的輸入與輸出資料夾
 
 
 class Enc(nn.Module):  # 整局身分編碼器
-    def __init__(self, n_classes, d=256, layers=6, heads=8, drop=0.1):  # 建立各層
+    def __init__(self, n_classes, d_model=256, layers=6, heads=8, drop=0.1):  # 建立各層
         super().__init__()  # 初始化 nn.Module
-        self.pos, self.side, self.col, self.t = nn.Embedding(363, d), nn.Embedding(3, d), nn.Embedding(3, d), nn.Embedding(256, d)  # 落點（含 pass 與 padding）、本方／對方、顏色、手數的嵌入
-        self.o1, self.o2 = nn.Embedding(1370, d), nn.Embedding(1370, d)  # 對上一手、對同方上一手的位移嵌入（37×37 加無效值）
-        self.cls = nn.Parameter(torch.zeros(1, 1, d))  # 可學習的 [CLS] 向量，初值為 0
-        self.ln = nn.LayerNorm(d)  # 輸入端的 LayerNorm
-        layer = nn.TransformerEncoderLayer(d, heads, 4 * d, drop, batch_first=True, norm_first=True, activation="gelu")  # pre-norm 的編碼器層
+        self.pos, self.side, self.col, self.t = nn.Embedding(363, d_model), nn.Embedding(3, d_model), nn.Embedding(3, d_model), nn.Embedding(256, d_model)  # 落點（含 pass 與 padding）、本方／對方、顏色、手數的嵌入
+        self.o1, self.o2 = nn.Embedding(1370, d_model), nn.Embedding(1370, d_model)  # 對上一手、對同方上一手的位移嵌入（37×37 加無效值）
+        self.cls = nn.Parameter(torch.zeros(1, 1, d_model))  # 可學習的 [CLS] 向量，初值為 0
+        self.ln = nn.LayerNorm(d_model)  # 輸入端的 LayerNorm
+        layer = nn.TransformerEncoderLayer(d_model, heads, 4 * d_model, drop, batch_first=True, norm_first=True, activation="gelu")  # pre-norm 的編碼器層
         self.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)  # 疊成 layers 層
-        self.out = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, n_classes))  # [CLS] 輸出對應到訓練玩家類別
+        self.out = nn.Sequential(nn.LayerNorm(d_model), nn.Linear(d_model, n_classes))  # [CLS] 輸出對應到訓練玩家類別
 
     @staticmethod  # 不需要實例的工具函式
-    def offset(pos, k):  # 與 k 手前落點的相對位移編號
-        prev = torch.roll(pos, k, 1)  # k 手前的落點（序列沿手數方向平移 k）
+    def offset(pos, moves_back):  # 與 moves_back 手前落點的相對位移編號
+        prev = torch.roll(pos, moves_back, 1)  # moves_back 手前的落點（序列沿手數方向平移 moves_back）
         ok = (pos < 361) & (prev < 361)  # 兩手都在盤上才有效
-        ok[:, :k] = False  # 最前面 k 手沒有 k 手前的落點，設為無效
+        ok[:, :moves_back] = False  # 最前面 moves_back 手沒有 moves_back 手前的落點，設為無效
         return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18), torch.full_like(pos, 1369))  # (dx, dy) 編成 0..1368，無效為 1369
 
     def forward(self, pos, col, subj):  # 前向計算

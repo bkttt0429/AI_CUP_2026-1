@@ -83,13 +83,13 @@ class SumEncoder(_Encoder):  # Δ 恆為 0 的對照編碼器
         return torch.zeros(X.shape[0], N_CLASSES, dtype=X.dtype, device=X.device) + 0.0 * self.unused  # 乘 0 接上參數，使反向傳播可執行
 
 
-def _masked_mean(h, mask):  # 只對有效步驟取平均
-    m = mask.unsqueeze(-1).to(h.dtype)  # 遮罩擴成 [B, T, 1]
-    return (h * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)  # 有效步驟的總和除以步數（至少 1）
+def _masked_mean(hidden_states, mask):  # 只對有效步驟取平均
+    m = mask.unsqueeze(-1).to(hidden_states.dtype)  # 遮罩擴成 [B, T, 1]
+    return (hidden_states * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)  # 有效步驟的總和除以步數（至少 1）
 
 
-def _masked_max(h, mask):  # 只對有效步驟取最大值
-    return h.masked_fill(~mask.unsqueeze(-1), float("-inf")).max(dim=1).values.masked_fill(~mask.any(dim=1, keepdim=True), 0.0)  # 補齊處設為 -inf；整局沒有步驟時填 0
+def _masked_max(hidden_states, mask):  # 只對有效步驟取最大值
+    return hidden_states.masked_fill(~mask.unsqueeze(-1), float("-inf")).max(dim=1).values.masked_fill(~mask.any(dim=1, keepdim=True), 0.0)  # 補齊處設為 -inf；整局沒有步驟時填 0
 
 
 class ConvEncoder(_Encoder):  # 一維卷積編碼器
@@ -170,13 +170,13 @@ class CTMSeqEncoder(_Encoder):  # 每手一個 tick 的 CTM 編碼器
         return self.out(alpha / beta.sqrt())  # 由同步量 S 讀出 Δ
 
 
-def _step_positions(T, d, like):  # 步驟位置的正弦編碼
-    """[T, d] sinusoidal encodings of the step indices (computed per batch, so a game's encoding does not depend on its padding)."""
-    pos = torch.arange(T, dtype=like.dtype, device=like.device).unsqueeze(-1)  # 步驟索引 [T, 1]
-    freq = torch.exp(torch.arange(0, d, 2, dtype=like.dtype, device=like.device) * (-math.log(10000.0) / d))  # 各維的頻率
-    out = torch.zeros(T, d, dtype=like.dtype, device=like.device)  # 輸出陣列
+def _step_positions(n_steps, width, like):  # 步驟位置的正弦編碼
+    """[n_steps, width] sinusoidal encodings of the step indices (computed per batch, so a game's encoding does not depend on its padding)."""
+    pos = torch.arange(n_steps, dtype=like.dtype, device=like.device).unsqueeze(-1)  # 步驟索引 [n_steps, 1]
+    freq = torch.exp(torch.arange(0, width, 2, dtype=like.dtype, device=like.device) * (-math.log(10000.0) / width))  # 各維的頻率
+    out = torch.zeros(n_steps, width, dtype=like.dtype, device=like.device)  # 輸出陣列
     out[:, 0::2] = torch.sin(pos * freq)  # 偶數維用 sin
-    out[:, 1::2] = torch.cos(pos * freq)[:, :d // 2]  # 奇數維用 cos（d 為奇數時截掉多出的一欄）
+    out[:, 1::2] = torch.cos(pos * freq)[:, :width // 2]  # 奇數維用 cos（width 為奇數時截掉多出的一欄）
     return out  # 回傳位置編碼
 
 
