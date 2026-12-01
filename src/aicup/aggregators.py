@@ -256,7 +256,8 @@ class CTM(nn.Module):  # r5_ctm：Continuous Thought Machine 聚合器
         self.ticks = ticks  # 預設的思考步數
         pairs = torch.triu_indices(d_latent, d_latent).T  # 所有 i <= j 的神經元配對 [d_latent (d_latent + 1) / 2, 2]
         if n_sync_action + n_sync_out > len(pairs):  # 要抽的配對數不能超過總數
-            raise ValueError(f"{n_sync_action} + {n_sync_out} sync pairs exceed the {len(pairs)} pairs of {d_latent} neurons")  # 配對不足時報錯
+            raise ValueError(  # 配對不足時報錯
+                f"{n_sync_action} + {n_sync_out} sync pairs exceed the {len(pairs)} pairs of {d_latent} neurons")  # 訊息：同步配對數超過可用的神經元配對數
         perm = torch.randperm(len(pairs), generator=torch.Generator().manual_seed(pair_seed))  # 以 pair_seed 固定的不放回抽樣
         self.register_buffer("idx_act", pairs[perm[:n_sync_action]].clone())  # 前 n_sync_action 個配對給動作（查詢）
         self.register_buffer("idx_out", pairs[perm[n_sync_action:n_sync_action + n_sync_out]].clone())  # 接著 n_sync_out 個配對給輸出

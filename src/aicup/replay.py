@@ -35,7 +35,8 @@ def check_board_count(n_boards, force=False):  # 檢查一頁的棋盤數
 def evidence_series(logp):  # 逐手累積的等級證據
     """Per target move: posterior-mean profile index and best profile of the cumulative log p."""
     cum = np.cumsum(np.asarray(logp, dtype=float), axis=0)  # 各剖面 log p 的逐手累積
-    return {"pmi": [round(float(v), 3) for v in posterior_mean_index(cum)], "best": [int(i) for i in cum.argmax(axis=1)]}  # 每手的 pmi（取三位小數）與最佳剖面
+    return {"pmi": [round(float(v), 3) for v in posterior_mean_index(cum)],  # 每手的 pmi（取三位小數）與最佳剖面
+        "best": [int(i) for i in cum.argmax(axis=1)]}  # 每手累積後的最佳剖面索引
 
 
 def class_bands(best_profile_counts, low_fraction=0.1, high_fraction=0.9):  # 各類別的最佳剖面區帶
@@ -54,7 +55,8 @@ def select_games(games, per_rank, seed=42, ranks=LEVELS):  # 挑選要重播的�
     for rank in ranks:  # 由弱到強逐等級
         sub = games[games["rank"] == rank]  # 該等級的棋局
         players = sorted(sub["player_id"].unique())  # 該等級的玩家，排序以求可重現
-        for pid in [players[i] for i in sorted(rng.choice(len(players), size=min(per_rank, len(players)), replace=False))]:  # 不重複地抽出至多 per_rank 位玩家
+        for pid in [players[i] for i in sorted(rng.choice(len(players),  # 不重複地抽出至多 per_rank 位玩家
+                        size=min(per_rank, len(players)), replace=False))]:  # 人數不足時全取，不重複抽樣
             keys = sorted(sub.loc[sub["player_id"] == pid, "game_key"])  # 該玩家的棋局鍵
             picked.append({"game_key": keys[rng.randint(len(keys))], "player_id": pid, "rank": rank})  # 隨機選一局
     return pd.DataFrame(picked, columns=["game_key", "player_id", "rank"])  # 選出的棋局表

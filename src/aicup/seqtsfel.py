@@ -87,14 +87,16 @@ def fold_tsfel_table(fold_dir, workers=1):  # 一折的 TSFEL 特徵表
         rows = dict(map(_one, tasks))  # 依序計算
     feats = pd.DataFrame([rows[k] for k in keys])  # 依原棋局順序組成表，缺少的特徵為 NaN
     feats = feats.reindex(sorted(feats.columns), axis=1)  # 欄位依名稱排序
-    out = pd.concat([games[["game_key", "player_id", "rank", "n_moves"]].reset_index(drop=True), feats.reset_index(drop=True)], axis=1)  # 前面接上四個棋局欄位
+    out = pd.concat([games[["game_key", "player_id", "rank", "n_moves"]].reset_index(drop=True),  # 前面接上四個棋局欄位
+            feats.reset_index(drop=True)], axis=1)  # 後面橫向接上重設索引的特徵表
     return out  # 回傳特徵表
 
 
 def save_tsfel_table(path, table):  # 把一折的特徵表存成 npz
     """One fold's table as an npz (keys, player_id, rank, n_moves, cols, X); npz files under results/seq are not committed."""
     cols = feature_columns(table)  # TSFEL 特徵欄
-    np.savez_compressed(path, keys=table["game_key"].to_numpy(dtype=str), player_id=table["player_id"].to_numpy(dtype=str),  # 棋局鍵與玩家
+    np.savez_compressed(path, keys=table["game_key"].to_numpy(dtype=str),  # 棋局鍵與玩家
+        player_id=table["player_id"].to_numpy(dtype=str),  # 玩家代號存成字串陣列
                         rank=table["rank"].to_numpy(dtype=str), n_moves=table["n_moves"].to_numpy(dtype=np.int64),  # 等級與手數
                         cols=np.asarray(cols, dtype=str), X=table[cols].to_numpy(dtype=np.float32))  # 欄名與 float32 特徵矩陣
 
@@ -102,7 +104,8 @@ def save_tsfel_table(path, table):  # 把一折的特徵表存成 npz
 def load_tsfel_table(path):  # 讀回存檔的特徵表
     with np.load(path, allow_pickle=False) as z:  # 開啟 npz
         cols = [str(c) for c in z["cols"]]  # 特徵欄名
-        out = pd.DataFrame({"game_key": z["keys"].astype(str), "player_id": z["player_id"].astype(str), "rank": z["rank"].astype(str), "n_moves": z["n_moves"]})  # 四個棋局欄位
+        out = pd.DataFrame({"game_key": z["keys"].astype(str), "player_id": z["player_id"].astype(str),  # 四個棋局欄位
+                "rank": z["rank"].astype(str), "n_moves": z["n_moves"]})  # 等級轉成字串，手數照原值放入
         feats = pd.DataFrame(z["X"].astype(np.float64), columns=cols)  # 特徵轉回雙精度
     return pd.concat([out, feats], axis=1)  # 合成與 fold_tsfel_table 相同格式的表
 
@@ -146,7 +149,8 @@ def pca_fit(standardised, n_components):  # 在訓練資料上擬合 PCA
     _, s, vt = np.linalg.svd(Zc, full_matrices=False)  # 奇異值分解
     r = int((s > 1e-9 * max(s[0], 1e-300)).sum()) if len(s) else 0  # 數值上的秩
     n_components = max(0, min(int(n_components), r))  # 主成分數不超過秩
-    return {"mean": standardised.mean(axis=0), "components": vt[:n_components].T, "explained": (s[:n_components] ** 2 / max((s ** 2).sum(), 1e-300)).tolist()}  # 平均、主方向與解釋變異比例
+    return {"mean": standardised.mean(axis=0), "components": vt[:n_components].T,  # 平均、主方向與解釋變異比例
+        "explained": (s[:n_components] ** 2 / max((s ** 2).sum(), 1e-300)).tolist()}  # 各主方向的解釋變異比例，分母設下限避免除以零
 
 
 def pca_apply(pca, standardised):  # 套用 PCA 投影

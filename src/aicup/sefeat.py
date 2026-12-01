@@ -13,7 +13,8 @@ import numpy as np  # 數值運算
 from aicup.metric import RANK_TO_IDX  # 等級名稱轉索引
 
 SE_STATS = ("se_mean", "se_std", "se_q10", "se_q50", "se_q90", "se_s1", "se_s2", "se_s3")  # 每局存下的 8 個強度統計量
-SE_FEATURE_NAMES = ["se_mean", "se_between_std", "se_within_std", "se_q10", "se_q50", "se_q90", "se_s1", "se_s2", "se_s3"]  # 題目層的 9 個特徵名稱
+SE_FEATURE_NAMES = ["se_mean", "se_between_std", "se_within_std",  # 題目層的 9 個特徵名稱
+    "se_q10", "se_q50", "se_q90", "se_s1", "se_s2", "se_s3"]  # 三個分位數與 se_s1 至 se_s3
 STAGES = ((0, 40), (40, 100), (100, 10 ** 9))  # 三個階段的手數區間（左閉右開）
 
 
@@ -50,7 +51,8 @@ def build_se_matrix(games, questions):  # 建立所有題目的特徵矩陣
     stats = g[list(SE_STATS)].to_numpy(dtype=float)  # 每局的統計量矩陣
     n = g["n_moves"].to_numpy(dtype=float)  # 每局的手數
     row = {k: i for i, k in enumerate(g.index)}  # 棋局鍵對應列號
-    X = np.stack([se_features(stats[idx], n[idx]) for idx in ([row[k] for k in keys] for keys in questions["game_keys"])])  # 每題取出自己的棋局算特徵
+    X = np.stack([se_features(stats[idx], n[idx])  # 每題取出自己的棋局算特徵
+            for idx in ([row[k] for k in keys] for keys in questions["game_keys"])])  # 把每題的局鍵換成列號
     if "rank" in questions:  # 題目表帶有等級欄位
         y = questions["rank"].map(RANK_TO_IDX).fillna(-1).astype(int).to_numpy()  # 轉成等級索引，未知為 -1
     else:  # 沒有等級欄位時

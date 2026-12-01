@@ -16,9 +16,11 @@ GTP_COLS = "ABCDEFGHJKLMNOPQRST"  # GTP 的欄字母，跳過字母 I
 # （約 80%），HD[1] 是「讓先」（不貼目，約 16%，顏色與紀錄相同），HD[2]-HD[9] 是讓子局（約 3%）：讓子石
 # 沒有記錄（沒有 AB），而且著手的 B/W 標記是「顛倒」的（標成 B 的第一手其實是白方下的，也就是較強的
 # 一方）。標準讓子點（SGF 座標），依子數列出：
-HANDICAP_STONES = {2: ["pd", "dp"], 3: ["pd", "dp", "dd"], 4: ["pd", "dp", "dd", "pp"], 5: ["pd", "dp", "dd", "pp", "jj"],  # 2 到 5 子的讓子點
+HANDICAP_STONES = {2: ["pd", "dp"], 3: ["pd", "dp", "dd"],  # 2 到 5 子的讓子點
+    4: ["pd", "dp", "dd", "pp"], 5: ["pd", "dp", "dd", "pp", "jj"],  # 4、5 子的讓子點
                    6: ["pd", "dp", "dd", "pp", "dj", "pj"], 7: ["pd", "dp", "dd", "pp", "dj", "pj", "jj"],  # 6、7 子的讓子點
-                   8: ["pd", "dp", "dd", "pp", "dj", "pj", "jd", "jp"], 9: ["pd", "dp", "dd", "pp", "dj", "pj", "jd", "jp", "jj"]}  # 8、9 子的讓子點
+                   8: ["pd", "dp", "dd", "pp", "dj", "pj", "jd", "jp"],  # 8、9 子的讓子點
+                   9: ["pd", "dp", "dd", "pp", "dj", "pj", "jd", "jp", "jj"]}  # 9 子的讓子點，比 8 子多一個天元
 
 
 def handicap(sgf):  # 讀取讓子數

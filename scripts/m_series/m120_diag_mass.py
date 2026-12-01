@@ -19,7 +19,8 @@ RV = ROOT / "results/r_variants"  # 識別器檔與輸出的資料夾
 ids = sys.argv[1:] or ["5e", "S2", "SP2", "S2e", "SP2e", "S2y", "SP2y", "S3c", "S4", "SP4"]  # 要診斷的識別器標籤（未指定時用預設十個）
 V, T, key_pid, used = b.sources(ids)  # 讀入驗證端與測試端的識別器輸出
 nominal = np.diff(np.concatenate([[0.0], s2.QS, [1.0]]))  # 各分帶的名目占比
-print(f"{'id':7s} held-out  mass(all)  even   HD1-B  HD1-W   >=q90   >=q98   top bands: same / within one   test: >=q90  >=q98")  # 表頭
+print(f"{'id':7s} held-out  mass(all)  even   HD1-B  HD1-W   >=q90   >=q98   top bands: same / within one   test: "  # 表頭
+    f">=q90  >=q98")  # 表頭結尾：測試端的 q90、q98 欄
 out = {}  # 收集各識別器的結果
 for x in used:  # 逐一識別器
     z = V[x]  # 這個識別器的驗證端輸出
@@ -32,7 +33,8 @@ for x in used:  # 逐一識別器
     top = ok & (band >= 5)  # 有證據且落在最高幾帶（>= q98）的查詢
     d = (z["opp_lab"] - z["y"])[top & (g == 0)]  # 最高幾帶中互先局的標籤差（認出的候選人減目標）
     t = T[x]  # 這個識別器的測試端輸出
-    tb = np.where(~t["target_black"], np.searchsorted(edges[True], t["opp_m"]), np.searchsorted(edges[False], t["opp_m"]))  # 測試端對手查詢的分帶，依目標執色選用對應的帶界
+    tb = np.where(~t["target_black"], np.searchsorted(edges[True], t["opp_m"]),  # 測試端對手查詢的分帶，依目標執色選用對應的帶界
+        np.searchsorted(edges[False], t["opp_m"]))  # 目標方執黑時用 edges[False] 那一組帶界
     tg = s2.group_of(t["hd"], t["target_black"])  # 測試端對手查詢的組別
     tok = tg >= 0  # 測試端同樣只看有證據的組別
     ev = RV / f"m84_{x}_eval.json"  # 該識別器的評估檔路徑
@@ -40,8 +42,11 @@ for x in used:  # 逐一識別器
     if ev.exists():  # 有評估檔時
         e = json.loads(ev.read_text())  # 讀入評估檔
         h = (e.get("heldout", {}).get("fused") or e.get("heldout_fused") or {}).get("top1")  # 留出本人對局的融合 top-1（相容兩種欄位格式）
-    row = {"heldout": h, "mass": float(sum(w[k] * mass[k] for k in (0, 1, 2))), "mass_by_group": mass, "q90": float((band[ok] >= 3).mean()), "q98": float((band[ok] >= 5).mean()), "top_same": float((d == 0).mean()), "top_within1": float((np.abs(d) <= 1).mean()),  # 驗證端：認出量、高分帶占比、最高帶的同級率
+    row = {"heldout": h, "mass": float(sum(w[k] * mass[k] for k in (0, 1, 2))), "mass_by_group": mass,  # 驗證端：認出量、高分帶占比、最高帶的同級率
+        "q90": float((band[ok] >= 3).mean()), "q98": float((band[ok] >= 5).mean()),  # 第 3 帶以上與第 5 帶以上的占比
+        "top_same": float((d == 0).mean()), "top_within1": float((np.abs(d) <= 1).mean()),  # 最高帶中同級與差一級以內的比例
            "test_q90": float((tb[tok] >= 3).mean()), "test_q98": float((tb[tok] >= 5).mean())}  # 測試端落在高分帶的占比
     out[x] = row  # 存入結果
-    print(f"{x:7s} {h if h is None else round(h, 3)!s:8s}  {row['mass']:.4f}     {mass[0]:.4f} {mass[1]:.4f} {mass[2]:.4f}  {row['q90']:.4f}  {row['q98']:.4f}   {row['top_same']:.3f} / {row['top_within1']:.3f}                 {row['test_q90']:.4f}  {row['test_q98']:.4f}")  # 印出一列
+    print(f"{x:7s} {h if h is None else round(h, 3)!s:8s}  {row['mass']:.4f}     {mass[0]:.4f} {mass[1]:.4f} "  # 印出一列
+        f"{mass[2]:.4f}  {row['q90']:.4f}  {row['q98']:.4f}   {row['top_same']:.3f} / {row['top_within1']:.3f}                 {row['test_q90']:.4f}  {row['test_q98']:.4f}")  # 其餘欄：高分帶占比、同級率與測試端占比
 (RV / "m120_diag_mass.json").write_text(json.dumps(out, indent=1))  # 寫出 JSON 結果

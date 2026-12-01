@@ -145,7 +145,8 @@ def restrict_players(players, keys):  # 只保留指定的棋局
     Scoring some games of a fold again (the HD >= 2 games, issue #42): the selection stays the fold's, only the listed
     games are scored, into another directory that patch_fold then merges over the original."""
     want = set(keys)  # 要保留的棋局集合
-    rows = [{"rank": r.rank, "player_id": r.player_id, "game_keys": [k for k in r.game_keys if k in want]} for r in players.itertuples()]  # 每位玩家只留指定棋局
+    rows = [{"rank": r.rank, "player_id": r.player_id, "game_keys": [k for k in r.game_keys if k in want]}  # 每位玩家只留指定棋局
+        for r in players.itertuples()]  # 逐一走過每位玩家
     return pd.DataFrame([r for r in rows if r["game_keys"]], columns=["rank", "player_id", "game_keys"])  # 去掉沒有棋局的玩家
 
 
@@ -154,7 +155,8 @@ def _part_moves(fold_dir):  # 讀出一個評分資料夾的逐手結果
     out = {}  # 棋局鍵對應該局的資料
     for s, k in completed_parts(fold_dir):  # 逐一讀取完成的分段
         csv_path, npz_path = part_paths(fold_dir, s, k)  # 分段的 CSV 與 npz 路徑
-        games = pd.read_csv(csv_path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 讀棋局表，id 維持字串
+        games = pd.read_csv(csv_path,  # 讀棋局表，id 維持字串
+            dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 四個欄位以字串讀入，不把 NA 當缺值
         with np.load(npz_path, allow_pickle=False) as z:  # 讀逐手陣列
             logp, row, t = z["logp"], z["game_row"].astype(np.int64), z["t"]  # 對數機率、所屬列、手數索引
         for g, rec in enumerate(games.to_dict("records")):  # 逐局處理
@@ -179,7 +181,8 @@ def patch_fold(base_dir, patch_dir, out_dir):  # 把重新評分的棋局併回�
     patch = _part_moves(patch_dir)  # 讀入重新評分的棋局
     base_keys = set()  # 基準資料夾的全部棋局鍵
     for shard, part_index in completed_parts(base_dir):  # 逐一讀取基準的完成分段
-        base_keys |= set(pd.read_csv(part_paths(base_dir, shard, part_index)[0], usecols=["game_key"], dtype=str, keep_default_na=False)["game_key"])  # 收集棋局鍵
+        base_keys |= set(pd.read_csv(part_paths(base_dir, shard, part_index)[0],  # 收集棋局鍵
+                usecols=["game_key"], dtype=str, keep_default_na=False)["game_key"])  # 只讀 game_key 欄，以字串讀入
     if not base_keys:  # 基準沒有任何結果
         raise FileNotFoundError(f"no finished parts in {base_dir}")  # 回報錯誤
     missing = sorted(set(patch) - base_keys)  # 不在基準中的替換棋局
@@ -189,7 +192,8 @@ def patch_fold(base_dir, patch_dir, out_dir):  # 把重新評分的棋局併回�
     sum_cols, deltas, before, after, patched = None, [], 0, 0, []  # 摘要用的累計變數
     for shard, part_index in completed_parts(base_dir):  # 逐一處理基準的分段
         csv_path, npz_path = part_paths(base_dir, shard, part_index)  # 分段的檔案路徑
-        games = pd.read_csv(csv_path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 讀棋局表，id 維持字串
+        games = pd.read_csv(csv_path,  # 讀棋局表，id 維持字串
+            dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 四個欄位以字串讀入，不把 NA 當缺值
         with np.load(npz_path, allow_pickle=False) as z:  # 讀逐手陣列
             logp, row, move_indices = z["logp"], z["game_row"].astype(np.int64), z["t"]  # 對數機率、所屬列、手數索引
         cols = [c for c in games.columns if c.startswith("sum_")]  # 各剖面的總和欄位
@@ -201,13 +205,15 @@ def patch_fold(base_dir, patch_dir, out_dir):  # 把重新評分的棋局併回�
             rec, patch_logp, patch_move_indices = patch[key]  # 重新評分的表列與逐手結果
             for column in ("player_id", "rank", "color"):  # 核對身分欄位
                 if str(rec[column]) != str(games.at[game_index, column]):  # 兩邊不一致
-                    raise ValueError(f"game {key}: {column} is {rec[column]!r} in the patch but {games.at[game_index, column]!r} in {base_dir}")  # 拒絕替換
+                    raise ValueError(f"game {key}: {column} is {rec[column]!r} in the patch but "  # 拒絕替換
+                        f"{games.at[game_index, column]!r} in {base_dir}")  # 訊息後半：基底資料夾裡的值
             if set(c for c in rec if c.startswith("sum_")) != set(cols):  # 總和欄位的集合不同
                 raise ValueError(f"game {key}: the patch has other sum columns than {base_dir}")  # 拒絕替換
             old_sums = games.loc[game_index, cols].to_numpy(dtype=float)  # 替換前的總和
             deltas.append(np.array([float(rec[c]) for c in cols]) - old_sums)  # 記錄總和的變化
             before, after = before + int(games.at[game_index, "n_moves"]), after + int(rec["n_moves"])  # 累計替換前後的手數
-            patched.append({"game_key": key, "n_moves_before": int(games.at[game_index, "n_moves"]), "n_moves_after": int(rec["n_moves"])})  # 記下這一局的手數變化
+            patched.append({"game_key": key, "n_moves_before": int(games.at[game_index, "n_moves"]),  # 記下這一局的手數變化
+                    "n_moves_after": int(rec["n_moves"])})  # 替換後的手數
             games.at[game_index, "n_moves"] = int(rec["n_moves"])  # 更新手數
             for column in cols:  # 逐一更新總和欄位
                 games.at[game_index, column] = float(rec[column])  # 換成重新評分的值
@@ -220,7 +226,8 @@ def patch_fold(base_dir, patch_dir, out_dir):  # 把重新評分的棋局併回�
         move_indices = np.concatenate([move_indices[keep], *new_t]) if new_t else move_indices[keep]  # 合併手數索引
         order = np.lexsort((move_indices, row))  # 依列、再依手數排序
         out_csv, out_npz = part_paths(out_dir, shard, part_index)  # 輸出分段沿用原本的編號
-        np.savez_compressed(out_npz, logp=logp[order].astype(np.float32), game_row=row[order].astype(np.int32), t=move_indices[order].astype(np.int16))  # 以評分腳本寫分段時的型別（float32／int32／int16）壓縮寫出逐手陣列
+        np.savez_compressed(out_npz, logp=logp[order].astype(np.float32),  # 以評分腳本寫分段時的型別（float32／int32／int16）壓縮寫出逐手陣列
+            game_row=row[order].astype(np.int32), t=move_indices[order].astype(np.int16))  # 局列號轉 int32、手序轉 int16
         games.to_csv(out_csv, index=False)  # 寫出更新後的棋局表
     for p in base_dir.iterdir():  # 複製基準資料夾的其他檔案
         if p.is_file() and not _PART_RE.fullmatch(p.name) and not p.name.endswith((".tmp.csv", ".tmp.npz")):  # 不是分段檔也不是暫存檔
@@ -229,9 +236,11 @@ def patch_fold(base_dir, patch_dir, out_dir):  # 把重新評分的棋局併回�
     if unused:  # 通過上面「每局都在基準中」的檢查後不可能發生，保留作為防護
         raise ValueError(f"{len(unused)} patched games were not written, e.g. {unused[:3]}")  # 回報未寫入的棋局
     D = np.stack(deltas) if deltas else np.zeros((0, len(sum_cols or [])))  # 各替換棋局的總和變化矩陣
-    summary = {"base": str(base_dir), "patch": str(patch_dir), "out": str(out_dir), "games": len(base_keys), "patched": len(patched),  # 摘要：資料夾與局數
+    summary = {"base": str(base_dir), "patch": str(patch_dir),  # 摘要：資料夾與局數
+        "out": str(out_dir), "games": len(base_keys), "patched": len(patched),  # 輸出資料夾、局數與替換的局數
                "n_moves_before": before, "n_moves_after": after,  # 替換前後的手數
-               "sum_mean_abs_change": {c: float(np.abs(D[:, i]).mean()) if len(D) else 0.0 for i, c in enumerate(sum_cols or [])},  # 每欄的平均絕對變化
+               "sum_mean_abs_change": {c: float(np.abs(D[:, i]).mean())  # 每欄的平均絕對變化
+                   if len(D) else 0.0 for i, c in enumerate(sum_cols or [])},  # 沒有資料時為 0，逐欄計算
                "sum_mean_change": {c: float(D[:, i].mean()) if len(D) else 0.0 for i, c in enumerate(sum_cols or [])},  # 每欄的平均變化
                "patched_games": patched}  # 被替換棋局的清單
     (out_dir / "patch_meta.json").write_text(json.dumps(summary, indent=1) + "\n")  # 寫出摘要檔

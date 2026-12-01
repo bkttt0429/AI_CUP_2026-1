@@ -87,7 +87,8 @@ def select_players(questions, fold, per_rank=20, seed=42):  # 挑選 pilot（前
     """
     import pandas as pd  # 在函式內匯入：重播的部分用不到 pandas
 
-    q = questions[questions["question_id"].str.startswith(f"f{fold}_") & questions["question_id"].str.endswith("_n20_0")]  # 這一折中每位玩家的第一個 20 局題目
+    q = questions[questions["question_id"].str.startswith(f"f{fold}_")  # 這一折中每位玩家的第一個 20 局題目
+        & questions["question_id"].str.endswith("_n20_0")]  # 且題號以 _n20_0 結尾
     rng = np.random.RandomState(seed)  # 固定種子的抽樣器
     rows = []  # 收集選出的玩家
     for rank in sorted(q["rank"].unique(), key=str):  # 依固定順序處理各等級

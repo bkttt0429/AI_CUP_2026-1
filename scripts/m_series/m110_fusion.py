@@ -31,7 +31,8 @@ def rule75u(base_proba, recipe_evidence):  # 套用 ct75u 規則（供其他實�
     d44 = dR["v44"]  # ct44 規則（v44 配方）的邊界區決策
     keep = d44 != base_decision  # ct44 相對基礎決策有改動的題，這些改動要保留
     ct75u_decision = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44))  # ct75s 規則：ct44 沒改的題在 v3、v5（SP 與 SP2e）一致時才改採 v5
-    for votes, ref, mask in ((np.stack([dR[k] for k in FIVE]), d44, keep), (np.stack([dA[k] for k in FIVE]), base_decision, ~region & ~keep)):  # 兩類題：ct44 改過的題、邊界區以外的題
+    for votes, ref, mask in ((np.stack([dR[k] for k in FIVE]), d44, keep),  # 兩類題：ct44 改過的題、邊界區以外的題
+            (np.stack([dA[k] for k in FIVE]), base_decision, ~region & ~keep)):  # 第二類：不受限決策的票、基礎決策、區外且 ct44 未改的題
         alt = ref.copy()  # 除了參考答案以外的多數答案，先設成參考答案
         cnt = np.zeros(len(base_proba), int)  # 該多數答案的票數，從 0 開始
         for c in range(10):  # 逐一答案
@@ -91,7 +92,8 @@ def main():  # 命令列進入點
         base_scores, ct75u_scores = {}, {}  # 基礎層與套用 ct75u 規則後的分數，以 (臂, w) 為鍵 -> 各折的清單
         for fold in FOLDS:  # 逐一驗證折
             labels, n_games, pid, recipe_evidence = fold_data[fold]  # 取出本折的標籤、局數、玩家與各配方證據
-            P = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 基礎集成機率：各結構與本組種子的平均
+            P = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成機率：各結構與本組種子的平均
+                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
             base_decision, ct75u_decision = rule75u(P, recipe_evidence)  # 基礎決策與 ct75u 規則決策
             base_scores.setdefault(("base", 0), []).append(SM[base_decision, labels])  # 不併入探針的基礎層基準分數
             ct75u_scores.setdefault(("base", 0), []).append(SM[ct75u_decision, labels])  # 不併入探針、套用 ct75u 規則後的基準分數
@@ -107,33 +109,42 @@ def main():  # 命令列進入點
         fold_labels = [fold_data[v][0] for v in FOLDS]  # 各折的標籤
         fold_n_games = [fold_data[v][1] for v in FOLDS]  # 各折的每題局數
         labels, n_games, pid = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in (0, 1, 2))  # 各折合併後的標籤、局數與玩家，供成對比較
-        fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES) for s_, yy, nn in zip(S[k], fold_labels, fold_n_games)])  # noqa: E731  算出某組分數在各折的類別平衡分數
+        fold_scores = lambda S, k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES)  # noqa: E731  算出某組分數在各折的類別平衡分數
+                for s_, yy, nn in zip(S[k], fold_labels, fold_n_games)])  # 逐折配對分數、標籤與局數
         if picks is None:  # 只在第一組種子上選權重
             picks = {}  # 每臂每折的權重
             for arm in ARMS:  # 逐一臂
-                best = lambda fl: max(WEIGHT_GRID, key=lambda w: fold_scores(base_scores, (arm, w))[[fold_index[v] for v in fl]].mean())  # noqa: E731  在指定折上基礎層分數最高的權重
+                best = lambda fl: max(WEIGHT_GRID,  # noqa: E731  在指定折上基礎層分數最高的權重
+                    key=lambda w: fold_scores(base_scores, (arm, w))[[fold_index[v] for v in fl]].mean())  # 準則：該權重在這些折的平均分數
                 picks[arm] = {**{v: best(half[1]) for v in half[0]}, **{v: best(half[0]) for v in half[1]}}  # 每折用另一半選出的權重
-            print("weights picked on the other half of the folds (seeds 0-2): " + "  ".join(f"{a}: {[picks[a][v] for v in FOLDS]}" for a in ARMS))  # 印出選到的權重
+            print("weights picked on the other half of the folds (seeds 0-2): "  # 印出選到的權重
+                + "  ".join(f"{a}: {[picks[a][v] for v in FOLDS]}" for a in ARMS))  # 各臂在每一折選到的權重
             for arm in ARMS:  # 逐一臂
-                print(f"    {arm:11s} base-level score by weight: " + "  ".join(f"w={w}: {fold_scores(base_scores, (arm, w)).mean():.4f}" for w in WEIGHT_GRID))  # 各權重的基礎層分數
+                print(f"    {arm:11s} base-level score by weight: "  # 各權重的基礎層分數
+                    + "  ".join(f"w={w}: {fold_scores(base_scores, (arm, w)).mean():.4f}" for w in WEIGHT_GRID))  # 權重格點上各權重的平均分數
         cf = lambda S, arm: [S[(arm, picks[arm][v])][fold_index[v]] for v in FOLDS] if arm != "base" else S[("base", 0)]  # noqa: E731  取交叉擬合權重下各折的逐題分數
-        print(f"\n=== seeds {seeds}: base ensemble {fold_scores(base_scores, ('base', 0)).mean():.4f}; after the ct75u rule {fold_scores(ct75u_scores, ('base', 0)).mean():.4f} ===")  # 基準分數
+        print(f"\n=== seeds {seeds}: base ensemble {fold_scores(base_scores, ('base', 0)).mean():.4f}; after the ct75u "  # 基準分數
+            f"rule {fold_scores(ct75u_scores, ('base', 0)).mean():.4f} ===")  # 訊息後半：套用 ct75u 規則後的分數
 
         def cmp(arm_scores, new, old, tag):  # 比較兩臂的成對差
             A_, B_ = cf(arm_scores, new), cf(arm_scores, old)  # 新舊兩臂在交叉擬合權重下各折的逐題分數
             d = paired_diff(np.concatenate(A_), np.concatenate(B_), labels, pid, n_games, sizes=SIZES, n=3000)  # 合併各折後的成對差與信賴區間
-            pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES)) for a, c, yy, nn in zip(A_, B_, fold_labels, fold_n_games)]  # 各折的類別平衡分數差
-            print(f"  [{tag}] base+{new:10s} vs {('base+' + old) if old != 'base' else 'base':15s} {d['diff']:+.4f} [{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf), flush=True)  # 印出這項比較的差、信賴區間與各折差
+            pf = [float(balanced_mean_over_n(a, yy, nn, sizes=SIZES) - balanced_mean_over_n(c, yy, nn, sizes=SIZES))  # 各折的類別平衡分數差
+                for a, c, yy, nn in zip(A_, B_, fold_labels, fold_n_games)]  # 逐折配對新舊分數、標籤與局數
+            print(f"  [{tag}] base+{new:10s} vs {('base+' + old) if old != 'base' else 'base':15s} {d['diff']:+.4f} "  # 印出這項比較的差、信賴區間與各折差
+                f"[{d['ci95'][0]:+.4f}, {d['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf), flush=True)  # 信賴區間與各折差；立即輸出
             rep[f"{seeds[0]}|{tag}|{new} vs {old}"] = {**d, "per_fold": pf}  # 以（種子組、標籤、比較對象）為鍵記錄到報告
             return d, pf  # 回傳成對差與各折差
         d, pf = cmp(base_scores, "B", "A", "base level")  # 登記的檢定：基礎 + B 對基礎 + A 的基礎層成對差
         pass_flags.append((d["ci95"][0] > 0) and (d["diff"] >= 0.0025) and (sum(e > 0 for e in pf) >= 3))  # M37：CI 下界 > 0、差 >= 0.0025、至少三折為正才算過
-        for new, old in (("B", "base"), ("A", "base"), ("B_big", "A_big"), ("B_big", "base"), ("A_big", "base"), ("B_lambda_3", "A"), ("B_lambda_3", "base")):  # 只報告的基礎層比較
+        for new, old in (("B", "base"), ("A", "base"), ("B_big", "A_big"), ("B_big", "base"),  # 只報告的基礎層比較
+                ("A_big", "base"), ("B_lambda_3", "A"), ("B_lambda_3", "base")):  # 其餘比較：A_big 與 B_lambda_3 對各基準
             cmp(base_scores, new, old, "base level")  # 基礎層的差
         for new, old in (("B", "A"), ("B", "base"), ("B_big", "A_big"), ("B_big", "base"), ("B_lambda_3", "base")):  # 只報告的 ct75u 規則後比較
             cmp(ct75u_scores, new, old, "after ct75u rule")  # 套用錨點規則後的差
     passed = bool(all(pass_flags))  # 兩組種子都過才算通過
-    print(f"\nREGISTERED TEST (base + B vs base + A at the base level, M37 on both seed sets): {'PASS' if passed else 'NO'}")  # 印出登記檢定的結果
+    print(f"\nREGISTERED TEST (base + B vs base + A at the base level, M37 on both seed sets): "  # 印出登記檢定的結果
+        f"{'PASS' if passed else 'NO'}")  # 通過印 PASS，否則印 NO
     rep["passed"] = passed  # 通過與否寫入報告
     rep["picks"] = {a: {str(v): w for v, w in picks[a].items()} for a in ARMS}  # 各臂各折選到的權重寫入報告
     (ROOT / "results/r_variants/m110_fusion.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出報告

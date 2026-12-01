@@ -55,7 +55,9 @@ def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八�
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不記錄梯度、bf16 計算
             for i in range(0, len(rows), 1024):  # 每批 1024 局
                 r = rows[i:i + 1024]  # 這一批的對局列號
-                out[i:i + 1024] = net(tb(src["GL"][r]), tb(SYM[orientation][src["POS"][r].astype(np.int64)]), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 落點套用對稱 orientation、主幹向量不變（同訓練時），算出這批向量
+                out[i:i + 1024] = net(tb(src["GL"][r]), tb(SYM[orientation][src["POS"][r].astype(np.int64)]),  # 落點套用對稱 orientation、主幹向量不變（同訓練時），算出這批向量
+                    tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)),  # 顏色序列與各局手數
+                    tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 這批的主角方；結果搬回 CPU 轉成陣列
         return out  # 回傳向量
     tr = mine[queries["qtest"][mine] < 0]  # 本網路查詢中的驗證端與留出查詢（非測試局）
     ok = np.array([k in gidx for k in queries["qkey"][tr]])  # 局鍵在已載入對局中找得到的查詢
@@ -63,7 +65,8 @@ def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八�
     subj = np.where(queries["side"][tr][ok] == 1, 1 - games["SUBJ"][rows], games["SUBJ"][rows])  # 主角顏色；對手側查詢換成另一方
     test_queries = mine[queries["qtest"][mine] >= 0]  # 本網路的測試端查詢
     rows_t = queries["qtest"][test_queries].astype(np.int64)  # 測試端查詢對應的測試對局列號
-    subj_t = np.where(queries["side"][test_queries] == 1, 1 - test_games["SUBJ"][rows_t], test_games["SUBJ"][rows_t]) if len(test_queries) else np.zeros(0, np.int64)  # 測試端的主角顏色（對手側換另一方）；沒有查詢時給空陣列
+    subj_t = np.where(queries["side"][test_queries] == 1, 1 - test_games["SUBJ"][rows_t],  # 測試端的主角顏色（對手側換另一方）；沒有查詢時給空陣列
+        test_games["SUBJ"][rows_t]) if len(test_queries) else np.zeros(0, np.int64)  # 目標側沿用原主角；沒有查詢時為空陣列
     loc = {g_: i for i, g_ in enumerate(mine)}  # 查詢編號對應輸出陣列的位置
     pos_tr = np.array([loc[g_] for g_ in tr[ok]], dtype=np.int64)  # 驗證端與留出查詢在輸出陣列中的位置
     pos_te = np.array([loc[g_] for g_ in test_queries], dtype=np.int64)  # 測試端查詢在輸出陣列中的位置
@@ -86,7 +89,8 @@ def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八�
     z = np.load(OUT / f"out_{tag}.npz")  # 讀入 M120 存下的此網路輸出
     assert np.array_equal(z["qidx"], mine)  # 查詢編號必須與 M120 存下的一致
     dmax = float(np.abs(z["qvec"] - first).max())  # 恆等方位與 M120 查詢向量的最大絕對差（應重現）
-    rep = {"queries": int(len(mine)), "identity_vs_stored_max_abs_diff": dmax, "cos_between_orientations": cos, "mean_cos": float(np.mean(cos))}  # 本網路的報告
+    rep = {"queries": int(len(mine)), "identity_vs_stored_max_abs_diff": dmax,  # 本網路的報告
+        "cos_between_orientations": cos, "mean_cos": float(np.mean(cos))}  # 各方位間的餘弦與其平均
     held = (mine >= 2 * n_val_queries) & (mine < 2 * n_val_queries + n_heldout)  # 查詢檔中留出本人對局那一段
     if held.any():  # 本網路查詢中的留出本人對局（網路 -1 擁有全部）
         truth = queries["held_truth"][mine[held] - 2 * n_val_queries]  # 留出局的正確玩家
@@ -99,7 +103,10 @@ def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八�
     TMP.mkdir(parents=True, exist_ok=True)  # 建立中間檔資料夾
     np.savez(TMP / f"tta_{tag}.npz", qidx=mine, qvec=averaged_vecs)  # 寫出中間檔：查詢編號與平均後的查詢向量
     (TMP / f"tta_{tag}.json").write_text(json.dumps(rep, indent=1))  # 寫出本網路的報告
-    log(f"net {tag}: {len(mine)} queries; identity orientation vs stored vectors max |diff| {dmax:.4f}; mean cosine between orientations {rep['mean_cos']:.4f}" + (f"; held-out top-1 plain {rep['heldout_top1_plain']:.3f} -> averaged {rep['heldout_top1_averaged']:.3f}" if held.any() else ""))  # 回報核對結果與成績變化
+    log(f"net {tag}: {len(mine)} queries; identity orientation vs stored vectors max |diff| {dmax:.4f}; mean cosine "  # 回報核對結果與成績變化
+        f"between orientations {rep['mean_cos']:.4f}"  # 訊息續：各方位間的平均餘弦
+        + (f"; held-out top-1 plain {rep['heldout_top1_plain']:.3f} -> averaged {rep['heldout_top1_averaged']:.3f}"  # 留出 top-1 在平均前後的變化
+            if held.any() else ""))  # 有留出局時才附上
 
 
 def main():  # 命令列進入點
@@ -132,7 +139,8 @@ def main():  # 命令列進入點
                     try:  # 處理此網路
                         os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu)  # 匯入 torch 前先指定只用這張 GPU
                         t1 = time.time()  # 此網路的起始時間
-                        one(net_name, seed, games, test_games, lambda m: print(f"{m} ({time.time() - t1:.0f} s)", flush=True))  # 計算八個方位的平均查詢向量
+                        one(net_name, seed, games, test_games,  # 計算八個方位的平均查詢向量
+                            lambda m: print(f"{m} ({time.time() - t1:.0f} s)", flush=True))  # 記錄函式：訊息後附經過秒數
                     except BaseException:  # noqa: BLE001  任何例外都記錄後以失敗結束
                         import traceback  # 印出錯誤堆疊用
                         traceback.print_exc()  # 印出錯誤堆疊
@@ -166,7 +174,9 @@ def main():  # 命令列進入點
     (base.CACHE / f"var_{args.name}.json").write_text(json.dumps(rep, indent=1))  # 寫出各網路報告的 JSON
     log(f"var_{args.name} written ({len(seeds)} seed(s))")  # 回報完成
     for tag, r in rep.items():  # 彙總每個網路
-        print(f"  net {tag}: mean cosine between orientations {r['mean_cos']:.4f}" + (f"; held-out top-1 {r['heldout_top1_plain']:.3f} -> {r['heldout_top1_averaged']:.3f}, top-20 {r['heldout_top20_plain']:.3f} -> {r['heldout_top20_averaged']:.3f}" if "heldout_top1_plain" in r else ""))  # 方位間餘弦與留出成績的變化
+        print(f"  net {tag}: mean cosine between orientations {r['mean_cos']:.4f}" + (f"; held-out top-1 "  # 方位間餘弦與留出成績的變化
+                f"{r['heldout_top1_plain']:.3f} -> {r['heldout_top1_averaged']:.3f}, top-20 {r['heldout_top20_plain']:.3f} -> {r['heldout_top20_averaged']:.3f}"  # 留出 top-1 與 top-20 在平均前後的變化
+                if "heldout_top1_plain" in r else ""))  # 報告中有留出成績時才附上
 
 
 if __name__ == "__main__":  # 直接執行時

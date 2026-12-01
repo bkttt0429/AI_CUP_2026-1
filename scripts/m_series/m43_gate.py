@@ -45,7 +45,8 @@ def features(proba, n_games, r_features):  # 組出閘門與修正模型的輸�
     lp = np.log(np.clip(proba, 1e-9, 1))  # 對數機率，先截到 1e-9 以上避免 log 0
     ent = -(proba * lp).sum(1, keepdims=True)  # 機率分布的熵
     s = np.sort(proba, 1)  # 每題的機率由小到大排序，供算前兩名的差
-    return np.hstack([lp, ent, (s[:, -1] - s[:, -2])[:, None], n_games[:, None].astype(float), r_features]).astype(np.float32)  # 共 77 欄：10＋熵＋前兩名差＋局數＋64
+    return np.hstack(  # 共 77 欄：10＋熵＋前兩名差＋局數＋64
+        [lp, ent, (s[:, -1] - s[:, -2])[:, None], n_games[:, None].astype(float), r_features]).astype(np.float32)  # 對數機率、熵、前兩名差、局數與 64 維特徵
 
 
 def train_mlp(X, y, n_out, groups, seed, hidden=32, epochs=80, learn_rate=1e-3, decay=1e-4, batch=512, patience=6):  # 訓練 MLP 並回傳預測函式
@@ -58,8 +59,10 @@ def train_mlp(X, y, n_out, groups, seed, hidden=32, epochs=80, learn_rate=1e-3, 
     x_train, x_held = torch.as_tensor((X[~h] - feat_mean) / feat_std), torch.as_tensor((X[h] - feat_mean) / feat_std)  # 標準化後轉成張量
     y_train, y_held = torch.as_tensor(y[~h]).long(), torch.as_tensor(y[h]).long()  # 訓練與留出部分的標籤
     cnt = np.bincount(y[~h], minlength=n_out).astype(float)  # 訓練部分各類別的題數
-    class_weights = torch.as_tensor(np.where(cnt > 0, cnt.sum() / (n_out * np.maximum(cnt, 1)), 0.0), dtype=torch.float32)  # 類別平衡權重，沒出現的類別給 0
-    net = torch.nn.Sequential(torch.nn.Linear(X.shape[1], hidden), torch.nn.ReLU(), torch.nn.Dropout(0.1), torch.nn.Linear(hidden, n_out))  # 單一隱藏層的 MLP
+    class_weights = torch.as_tensor(np.where(cnt > 0, cnt.sum() / (n_out * np.maximum(cnt, 1)), 0.0),  # 類別平衡權重，沒出現的類別給 0
+        dtype=torch.float32)  # 張量型別用 float32
+    net = torch.nn.Sequential(torch.nn.Linear(X.shape[1], hidden),  # 單一隱藏層的 MLP
+        torch.nn.ReLU(), torch.nn.Dropout(0.1), torch.nn.Linear(hidden, n_out))  # ReLU、dropout 0.1 與輸出層
     opt = torch.optim.Adam(net.parameters(), lr=learn_rate, weight_decay=decay)  # Adam 最佳化器
     best, best_state, since = float("inf"), None, 0  # 提早停止的狀態
     for ep in range(epochs):  # 逐 epoch 訓練
@@ -101,16 +104,20 @@ def main():  # 命令列進入點
     fold_data = {}  # 各折的資料
     for val_fold in FOLDS:  # 逐一驗證折
         truth, n_games, pid, q = load_fold(val_fold)  # 真值、局數、玩家 ID 與題目表
-        P = np.mean([np.load(ES / f"val{val_fold}/{t}_s{s}.npz")["proba"].astype(np.float64) for t in ("C-pc-f0-x40-oh", "T-pc-f0-x40-oh") for s in args.seeds], axis=0)  # C、T 兩臂各種子的折外機率平均
+        P = np.mean([np.load(ES / f"val{val_fold}/{t}_s{s}.npz")["proba"].astype(np.float64)  # C、T 兩臂各種子的折外機率平均
+                for t in ("C-pc-f0-x40-oh", "T-pc-f0-x40-oh") for s in args.seeds], axis=0)  # 走遍 C、T 兩臂與指定種子後取平均
         R = np.load(ROOT / f"results/trunk_seq/r_val{val_fold}_f0_x40.npz")["X_va"].astype(np.float32)  # 64 個 R 欄，與驗證題同序
         assert len(R) == len(truth), f"fold {val_fold}: R rows {len(R)} != {len(truth)} questions"  # 確認 R 與題目對齊
         decision = decide(P)  # 主模型的期望分決策
-        fold_data[val_fold] = {"y": truth, "n": n_games, "pid": pid, "P": P, "X": features(P, n_games, R), "d": decision}  # 存下本折所需的資料
+        fold_data[val_fold] = {"y": truth, "n": n_games, "pid": pid,  # 存下本折所需的資料
+            "P": P, "X": features(P, n_games, R), "d": decision}  # 機率、閘門特徵與主模型決策
     yall = np.concatenate([fold_data[v]["y"] for v in FOLDS])  # 四折合併的真值
     dall = np.concatenate([fold_data[v]["d"] for v in FOLDS])  # 四折合併的主模型決策
     k = np.abs(dall - yall)  # 決策與真值的差距（差幾級）
-    rep = {"seeds": args.seeds, "main": {"exact": float((k == 0).mean()), "adjacent": float((k == 1).mean()), "two_plus": float((k >= 2).mean())}, "folds": {}}  # 主模型猜中、差一級、差兩級以上的比例
-    print(f"seeds {args.seeds}: main decision exact {rep['main']['exact']:.3f}, adjacent {rep['main']['adjacent']:.3f}, two or more off {rep['main']['two_plus']:.3f}", flush=True)  # 印出主模型的命中分布
+    rep = {"seeds": args.seeds, "main": {"exact": float((k == 0).mean()),  # 主模型猜中、差一級、差兩級以上的比例
+            "adjacent": float((k == 1).mean()), "two_plus": float((k >= 2).mean())}, "folds": {}}  # 差一級、差兩級以上的比例與各折的空表
+    print(f"seeds {args.seeds}: main decision exact {rep['main']['exact']:.3f}, adjacent "  # 印出主模型的命中分布
+        f"{rep['main']['adjacent']:.3f}, two or more off {rep['main']['two_plus']:.3f}", flush=True)  # 差一級與差兩級以上的比例，立即送出
     method_scores = {"main": {}, "bayes": {}, "stack": {}}  # 各做法在每折的逐題得分
     gates, wrongs = [], []  # 收集閘門輸出與實際對錯
     for val_fold in FOLDS:  # 交叉擬合：輪流留出第 val_fold 折
@@ -135,20 +142,30 @@ def main():  # 命令列進入點
         method_scores["stack"][val_fold] = qscore(decide(stack(Xv)), val_truth)  # 對照組疊加器決策的逐題得分
         gates.append(gate_prob)  # 留下閘門輸出給 AUC 計算
         wrongs.append((val_decision != val_truth).astype(int))  # 留下主模型實際對錯，當 AUC 的標籤
-        print(f"fold {val_fold}: gate mean {gate_prob.mean():.3f} vs wrong rate {(val_decision != val_truth).mean():.3f}; bayes changes {(decide(Pb) != val_decision).mean():.3f} of the decisions", flush=True)  # 閘門平均、實際錯誤率與改動比例
+        print(f"fold {val_fold}: gate mean {gate_prob.mean():.3f} vs wrong rate "  # 閘門平均、實際錯誤率與改動比例
+            f"{(val_decision != val_truth).mean():.3f}; bayes changes {(decide(Pb) != val_decision).mean():.3f} of the decisions",  # 實際錯誤率與 bayes 改動決策的比例
+            flush=True)  # 立即送出輸出
     g_all, w_all = np.concatenate(gates), np.concatenate(wrongs)  # 合併四折的閘門輸出與對錯
     pmax = np.concatenate([fold_data[v]["P"].max(1) for v in FOLDS])  # 主模型自己的最大機率
-    rep["gate"] = {"auc": auc(g_all, w_all), "auc_of_1_minus_pmax": auc(1 - pmax, w_all), "mean_g": float(g_all.mean()), "wrong_rate": float(w_all.mean())}  # 閘門 AUC 與主模型信心的對照
-    print(f"gate AUC {rep['gate']['auc']:.4f} (the main model's own 1 - max p: {rep['gate']['auc_of_1_minus_pmax']:.4f})", flush=True)  # 印出兩個 AUC
+    rep["gate"] = {"auc": auc(g_all, w_all), "auc_of_1_minus_pmax": auc(1 - pmax, w_all),  # 閘門 AUC 與主模型信心的對照
+        "mean_g": float(g_all.mean()), "wrong_rate": float(w_all.mean())}  # 閘門平均值與實際錯誤率
+    print(  # 印出兩個 AUC
+        f"gate AUC {rep['gate']['auc']:.4f} (the main model's own 1 - max p: {rep['gate']['auc_of_1_minus_pmax']:.4f})",  # 閘門 AUC 與主模型 1 減最大機率的 AUC
+        flush=True)  # 立即送出輸出
     truth, n_games, pid = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in ("y", "n", "pid"))  # 四折合併的真值、局數與玩家
     for arm in ("bayes", "stack"):  # 逐一比較兩種做法
-        s_new, s_old = np.concatenate([method_scores[arm][v] for v in FOLDS]), np.concatenate([method_scores["main"][v] for v in FOLDS])  # 新做法與主模型決策（種子 0 1 2 時即 ct9）的逐題得分
+        s_new, s_old = (np.concatenate([method_scores[arm][v] for v in FOLDS]),  # 新做法與主模型決策（種子 0 1 2 時即 ct9）的逐題得分
+            np.concatenate([method_scores["main"][v] for v in FOLDS]))  # 主模型決策在各折的逐題得分
         dd = paired_diff(s_new, s_old, truth, pid, n_games, n=5000)  # 玩家層配對 bootstrap
-        pf = [balanced_mean_over_n(method_scores[arm][v], fold_data[v]["y"], fold_data[v]["n"]) - balanced_mean_over_n(method_scores["main"][v], fold_data[v]["y"], fold_data[v]["n"]) for v in FOLDS]  # 各折的類別平衡分數差
+        pf = [balanced_mean_over_n(method_scores[arm][v], fold_data[v]["y"], fold_data[v]["n"])  # 各折的類別平衡分數差
+            - balanced_mean_over_n(method_scores["main"][v], fold_data[v]["y"], fold_data[v]["n"]) for v in FOLDS]  # 減去主模型決策的分數，走遍各折
         ok = dd["ci95"][0] > 0 and sum(e > 0 for e in pf) >= 3 and dd["diff"] >= 0.0025  # 新規則：CI 下界 > 0、至少 3 折為正、差 >= 0.0025
-        rep["folds"][arm] = {**dd, "per_fold_diff": pf, "plain_diff": float((s_new - s_old).mean()), "pass_new_rule": bool(ok)}  # 記錄比較結果
-        print(f"{arm} vs ct9 decision: {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 印出差值、信賴區間與各折
-              + f"  plain {rep['folds'][arm]['plain_diff']:+.4f}" + ("  -> PASS (new rule)" if ok else "  -> no"), flush=True)  # 再印直接平均與判定
+        rep["folds"][arm] = {**dd, "per_fold_diff": pf,  # 記錄比較結果
+            "plain_diff": float((s_new - s_old).mean()), "pass_new_rule": bool(ok)}  # 直接平均的差與是否通過新規則
+        print(f"{arm} vs ct9 decision: {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds "  # 印出差值、信賴區間與各折
+            + " ".join(f"{e:+.4f}" for e in pf)  # 各折的差
+              + f"  plain {rep['folds'][arm]['plain_diff']:+.4f}" + ("  -> PASS (new rule)" if ok else "  -> no"),  # 再印直接平均與判定
+              flush=True)  # 立即送出輸出
     Path(args.out).write_text(json.dumps(rep, indent=1, default=float))  # 寫出 JSON 報告
     print("written", args.out)  # 印出報告的路徑
 

@@ -32,7 +32,8 @@ def read_moves(fold_dir):  # 讀取一折的逐手結果
         raise FileNotFoundError(f"no finished parts in {fold_dir}")  # 回報錯誤
     for shard, k in parts:  # 逐一處理分段
         csv, npz = part_paths(fold_dir, shard, k)  # 分段的兩個檔案
-        games = pd.read_csv(csv, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 讀棋局表，id 維持字串
+        games = pd.read_csv(csv, dtype={"game_key": str, "player_id": str, "rank": str, "color": str},  # 讀棋局表，id 維持字串
+            keep_default_na=False)  # 不把 NA 等字串當成缺值
         with np.load(npz, allow_pickle=False) as z:  # 讀逐手陣列
             logp, row, t = z["logp"].astype(np.float32), z["game_row"].astype(np.int64), z["t"].astype(np.int64)  # 統一型別
         if not np.isfinite(logp).all():  # 出現非有限值
@@ -74,9 +75,11 @@ def fold_sequences(hsl_dir, l1b_dir, opp_dir, fold):  # 組出一折各局的步
             raise ValueError(f"fold {fold}: game {key}: Human SL and L1b arrays describe different moves")  # 拒絕合併
         base[game_idx] = ll.astype(np.float64).sum(axis=0)  # 以雙精度加總目標玩家的 L1b 對數機率
         if not np.all(np.abs(base[game_idx] - csv_sums[game_idx]) <= SUM_TOL):  # 與 csv 的總和差太多
-            raise ValueError(f"fold {fold}: game {key}: per-move L1b sums differ from the csv sums by up to {np.abs(base[game_idx] - csv_sums[game_idx]).max():.4f}")  # 回報最大差距
+            raise ValueError(f"fold {fold}: game {key}: per-move L1b sums differ from the csv sums by up to "  # 回報最大差距
+                f"{np.abs(base[game_idx] - csv_sums[game_idx]).max():.4f}")  # 訊息後半：最大的絕對差
         tgt = np.zeros((len(l1b_move_idx), STEP_DIM), dtype=np.float32)  # 目標玩家的步驟
-        tgt[:, :N_HSL], tgt[:, N_HSL:N_HSL + N_L1B], tgt[:, COL_TARGET], tgt[:, COL_T] = lh, ll, 1.0, l1b_move_idx / T_SCALE  # 填入 hsl、l1b、目標旗標與縮放後的手數索引 t / T_SCALE
+        tgt[:, :N_HSL], tgt[:, N_HSL:N_HSL + N_L1B], tgt[:,  # 填入 hsl、l1b、目標旗標與縮放後的手數索引 t / T_SCALE
+            COL_TARGET], tgt[:, COL_T] = lh, ll, 1.0, l1b_move_idx / T_SCALE  # 目標旗標欄與手數欄；等號右邊是四組值
         if opp is not None:  # 有對手的手
             to, lo = opp[key]  # 對手的手數索引與 L1b 對數機率
             op = np.zeros((len(to), STEP_DIM), dtype=np.float32)  # 對手的步驟（hsl 欄為 0）
@@ -90,14 +93,16 @@ def fold_sequences(hsl_dir, l1b_dir, opp_dir, fold):  # 組出一折各局的步
     offsets = np.concatenate([[0], np.cumsum(n_steps)])  # 每一局在 X 中的起點
     X = np.concatenate(blocks) if blocks else np.zeros((0, STEP_DIM), dtype=np.float32)  # 所有步驟接成一個陣列
     return {"game_key": np.asarray(keys, dtype=str), "player_id": l1b_games["player_id"].to_numpy(dtype=str),  # 棋局鍵與玩家
-            "rank": l1b_games["rank"].to_numpy(dtype=str), "rank_idx": l1b_games["rank"].map(RANK_TO_IDX).to_numpy(dtype=np.int64),  # 等級字串與索引
+            "rank": l1b_games["rank"].to_numpy(dtype=str),  # 等級字串與索引
+            "rank_idx": l1b_games["rank"].map(RANK_TO_IDX).to_numpy(dtype=np.int64),  # 等級對應的整數索引
             "color": l1b_games["color"].to_numpy(dtype=str), "n_moves": l1b_games["n_moves"].to_numpy(dtype=np.int64),  # 顏色與目標玩家的手數
             "n_steps": n_steps, "offsets": offsets, "X": X, "base": base, "games": l1b_games}  # 序列資料與棋局表
 
 
 def concat_sequences(parts):  # 合併多折的序列
     """Several fold_sequences results as one (offsets re-based)."""
-    out = {k: np.concatenate([p[k] for p in parts]) for k in ("game_key", "player_id", "rank", "rank_idx", "color", "n_moves", "n_steps", "X", "base")}  # 逐欄串接
+    out = {k: np.concatenate([p[k] for p in parts])  # 逐欄串接
+        for k in ("game_key", "player_id", "rank", "rank_idx", "color", "n_moves", "n_steps", "X", "base")}  # 要串接的各個欄位名稱
     out["offsets"] = np.concatenate([[0], np.cumsum(out["n_steps"])])  # 依合併後的步數重算起點
     out["games"] = pd.concat([p["games"] for p in parts], ignore_index=True)  # 合併棋局表
     return out  # 回傳合併結果

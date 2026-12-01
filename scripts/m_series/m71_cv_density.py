@@ -34,11 +34,13 @@ def gain(z_cal, z_eval, scale, seeds):  # 給定密度與權重倍數下的 CV �
     S_new, S_old, fold_diffs, fold_truths, fold_n_games, pids = [], [], [], [], [], []  # 收集各折結果
     for v in FOLDS:  # 逐一驗證折
         truth, n_games, pid, questions = load_fold(v)  # 本折的真值、局數、玩家與題目表
-        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+        base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的折外機率平均
+                for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
         edges, cal, _, _ = s2.fit(z_cal, z_cal["fold"] != v)  # 只用其餘三折校準
         fold_queries = np.flatnonzero(z_eval["fold"] == v)  # 本折的查詢
         tb = z_eval["target_black"][fold_queries]  # 這些查詢中本人是否執黑
-        band = np.where(tb, np.searchsorted(edges[False], z_eval["opp_m"][fold_queries]), np.searchsorted(edges[True], z_eval["opp_m"][fold_queries]))  # 對手查詢的帶（對手執另一色）
+        band = np.where(tb, np.searchsorted(edges[False], z_eval["opp_m"][fold_queries]),  # 對手查詢的帶（對手執另一色）
+            np.searchsorted(edges[True], z_eval["opp_m"][fold_queries]))  # 目標執白時對手執黑，改用黑方的帶界
         g = s2.group_of(z_eval["hd"][fold_queries], tb)  # 依讓子數與本人執色分組
         lab = z_eval["opp_lab"][fold_queries]  # 對手查詢配對到的標籤
         logE = np.zeros((len(fold_queries), 10))  # 每個查詢對十個等級的對數證據，先填 0
@@ -61,7 +63,8 @@ def gain(z_cal, z_eval, scale, seeds):  # 給定密度與權重倍數下的 CV �
         fold_truths.append(truth)  # 收集本折的真值
         fold_n_games.append(n_games)  # 收集本折的題目局數
         pids.append(pid)  # 收集本折的玩家
-        fold_diffs.append(balanced_mean_over_n(sn, truth, n_games, sizes=SIZES) - balanced_mean_over_n(so, truth, n_games, sizes=SIZES))  # 本折類別平衡分數的差
+        fold_diffs.append(balanced_mean_over_n(sn, truth, n_games, sizes=SIZES)  # 本折類別平衡分數的差
+            - balanced_mean_over_n(so, truth, n_games, sizes=SIZES))  # 減去比較基準的類別平衡分數
     truth, n_games, pid = np.concatenate(fold_truths), np.concatenate(fold_n_games), np.concatenate(pids)  # 合併四折
     d = paired_diff(np.concatenate(S_new), np.concatenate(S_old), truth, pid, n_games, sizes=SIZES, n=3000)  # 玩家層配對 bootstrap
     return d, fold_diffs  # 回傳整體差與各折差
@@ -70,9 +73,12 @@ def gain(z_cal, z_eval, scale, seeds):  # 給定密度與權重倍數下的 CV �
 def main():  # 命令列進入點
     z = dict(np.load(ROOT / "results/r_variants/m71_val_regime.npz"))  # 讀入測試制度的驗證查詢表
     rep = {}  # 各情境的報告
-    for rho, scale, seeds, name in ((1.0, 1.0, (0, 1, 2), "full density, a x1.00 (CV as measured)"), (1.0, 0.74, (0, 1, 2), "full density, a x0.74 (under-weighted)"),  # 情境：滿密度（實測 CV）、權重偏低
-                                    (0.74, 0.74, (0, 1, 2), "TEST-LIKE density 0.74, a x0.74, seeds 0-2"), (0.74, 0.74, (6, 7, 8), "TEST-LIKE density 0.74, a x0.74, seeds 6-8"),  # 像測試的密度 0.74，兩組種子
-                                    (0.74, 1.0, (0, 1, 2), "density 0.74, a x1.00 (over-weighted)"), (0.5, 0.74, (0, 1, 2), "density 0.50, a x0.74 (if the density were lower still)")):  # 權重偏高、密度更低
+    for rho, scale, seeds, name in ((1.0, 1.0, (0, 1, 2), "full density, a x1.00 (CV as measured)"),  # 情境：滿密度（實測 CV）、權重偏低
+            (1.0, 0.74, (0, 1, 2), "full density, a x0.74 (under-weighted)"),  # 第二個情境：滿密度、權重乘 0.74
+                                    (0.74, 0.74, (0, 1, 2), "TEST-LIKE density 0.74, a x0.74, seeds 0-2"),  # 像測試的密度 0.74，兩組種子
+                                    (0.74, 0.74, (6, 7, 8), "TEST-LIKE density 0.74, a x0.74, seeds 6-8"),  # 同樣設定改用種子 6-8
+                                    (0.74, 1.0, (0, 1, 2), "density 0.74, a x1.00 (over-weighted)"),  # 權重偏高、密度更低
+                                    (0.5, 0.74, (0, 1, 2), "density 0.50, a x0.74 (if the density were lower still)")):  # 密度 0.50、權重乘 0.74 的情境
         ds = []  # 各次抽樣的結果
         for seed in (1, 2, 3) if rho < 1 else (1,):  # 稀疏時抽三次取平均
             d, pf = gain(z, thin(z, rho, seed) if rho < 1 else z, scale, seeds)  # 以完整表校準、稀疏表評估，得到這次抽樣的增益
@@ -83,7 +89,8 @@ def main():  # 命令列進入點
         pf = np.mean([p for _, p in ds], axis=0)  # 各折的差取各次抽樣的平均
         by_n = {m: float(np.mean([d["by_n"][m] for d, _ in ds])) for m in ds[0][0]["by_n"]}  # 依題目局數的差
         rep[name] = {"diff": diff, "ci95": [lo, hi], "per_fold": pf.tolist(), "by_n": by_n}  # 記錄此情境
-        print(f"{name:52s} {diff:+.4f} [{lo:+.4f}, {hi:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + "  by n " + " ".join(f"{m}: {val:+.4f}" for m, val in by_n.items()))  # 印出此情境的結果
+        print(f"{name:52s} {diff:+.4f} [{lo:+.4f}, {hi:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf)  # 印出此情境的結果
+            + "  by n " + " ".join(f"{m}: {val:+.4f}" for m, val in by_n.items()))  # 各題目局數的差
     Path(ROOT / "results/r_variants/m71_cv_density.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出 JSON 報告
     print("written")  # 回報已寫出
 

@@ -18,7 +18,8 @@ from aicup.metric import LEVELS, RANK_TO_IDX  # 10 個等級與其索引
 from aicup.scoring import completed_parts, part_paths  # 評分分段檔的列舉與路徑
 
 # §2.4.1(a)：每個等級的似然曲線達到峰值的 Human SL 剖面（KGS 尺度被壓縮）
-PILOT_PEAK = {"D": "6k", "C": "5k", "B": "4k", "A": "3k", "1D": "2k", "2D": "2k", "3D": "2k", "4D": "1k", "5D": "1d", "6D": "2d"}  # 等級 -> 峰值剖面
+PILOT_PEAK = {"D": "6k", "C": "5k", "B": "4k", "A": "3k", "1D": "2k",  # 等級 -> 峰值剖面
+    "2D": "2k", "3D": "2k", "4D": "1k", "5D": "1d", "6D": "2d"}  # 2D 至 6D 的峰值剖面
 # §2.4.1(d)，n = 20 題，凍結的 Human SL pilot 的相鄰等級 AUC（第 0 折，每級 20 位玩家）
 PILOT_AUC_REFERENCE = {"D|C": 0.87, "C|B": 0.77, "B|A": 0.79, "A|1D": 0.88, "1D|2D": 0.62, "2D|3D": 0.73, "3D|4D": 0.65,  # 相鄰等級對 -> 參考 AUC
                        "4D|5D": 0.86, "5D|6D": 0.89}  # 最後兩對
@@ -34,7 +35,8 @@ def read_moves(fold_dir):  # 讀入一折的逐手分數
     frames, logps, rows, move_index_parts, offset = [], [], [], [], 0  # 收集清單與局列號位移
     for s, k in parts:  # 逐段讀入
         csv_path, npz_path = part_paths(fold_dir, s, k)  # 兩個檔的路徑
-        games = pd.read_csv(csv_path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 局鍵、玩家、等級與顏色欄以字串讀入，且不把 "NA" 等字串當成缺值
+        games = pd.read_csv(csv_path,  # 局鍵、玩家、等級與顏色欄以字串讀入，且不把 "NA" 等字串當成缺值
+            dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 四個欄位以字串讀入，不把 NA 當缺值
         with np.load(npz_path, allow_pickle=False) as z:  # 安全讀取逐手陣列
             logps.append(z["logp"].astype(np.float32))  # 逐手 log p
             rows.append(z["game_row"].astype(np.int64) + offset)  # 轉成全域的局列號
@@ -56,10 +58,12 @@ def align_moves(l1b_dir, hsl_dir, fold):  # 逐手對齊兩套評分的同一折
     games_b, lp_b, row_b, t_b = read_moves(f"{hsl_dir}/fold{fold}")  # Human SL 的評分
     keys_a, keys_b = set(games["game_key"]), set(games_b["game_key"])  # 兩邊的局鍵集合
     if keys_a != keys_b:  # 涵蓋的局不同
-        raise ValueError(f"fold {fold}: the two scorings cover different games ({len(keys_a - keys_b)} only in {l1b_dir}, "  # 直接拒絕，不默默取交集
+        raise ValueError(  # 直接拒絕，不默默取交集
+            f"fold {fold}: the two scorings cover different games ({len(keys_a - keys_b)} only in {l1b_dir}, "  # 訊息開頭：只在第一份評分出現的局數
                          f"{len(keys_b - keys_a)} only in {hsl_dir}; e.g. {sorted(keys_a ^ keys_b)[:3]})")  # 錯誤訊息的後半
     if lp_a.shape[1] != len(LEVELS) or lp_b.shape[1] != len(PROFILES):  # 欄數須分別為 10 與 18
-        raise ValueError(f"fold {fold}: expected {len(LEVELS)} L1b heads and {len(PROFILES)} Human SL profiles, got {lp_a.shape[1]} and {lp_b.shape[1]}")  # 拒絕
+        raise ValueError(f"fold {fold}: expected {len(LEVELS)} L1b heads and {len(PROFILES)} Human SL profiles, got "  # 拒絕
+            f"{lp_a.shape[1]} and {lp_b.shape[1]}")  # 訊息後半：實際的頭數與剖面數
     # 把 Human SL 的列對應到 L1b 的局順序
     pos_b = {k: i for i, k in enumerate(games_b["game_key"])}  # Human SL 的局鍵 -> 列號
     remap = np.array([pos_b[k] for k in games["game_key"]], dtype=np.int64)  # L1b 列 -> HSL 列
@@ -67,7 +71,8 @@ def align_moves(l1b_dir, hsl_dir, fold):  # 逐手對齊兩套評分的同一折
     n_b = np.bincount(row_b, minlength=len(games_b))[remap]  # HSL 每局的手數（依 L1b 的局順序）
     if not np.array_equal(n_a, n_b):  # 評分的手數不同
         bad = games["game_key"][np.flatnonzero(n_a != n_b)[:3]].tolist()  # 舉出最多三局
-        raise ValueError(f"fold {fold}: {int((n_a != n_b).sum())} games have different numbers of scored moves, e.g. {bad}")  # 拒絕
+        raise ValueError(  # 拒絕
+            f"fold {fold}: {int((n_a != n_b).sum())} games have different numbers of scored moves, e.g. {bad}")  # 訊息：評分手數不同的局數與範例
     inv = np.empty(len(games_b), dtype=np.int64)  # 反向對照表
     inv[remap] = np.arange(len(games))  # HSL 列 -> L1b 列
     row_b_in_a = inv[row_b]  # HSL 每一手所屬的局換成 L1b 的列號
@@ -169,7 +174,8 @@ def early_signal(l1b_dir, hsl_dir, folds):  # 彙整多折的早期訊號報告
     rank_moves = np.concatenate(ranks)  # 全部手的等級
     nll = per_rank_nll(np.concatenate(lp_a), np.concatenate(lp_b), rank_moves)  # 每級的 NLL
     qr, gr = np.concatenate(q_ranks), np.concatenate(g_ranks)  # 題目與單局的等級
-    return {"folds": [int(f) for f in folds], "l1b_dir": str(l1b_dir), "hsl_dir": str(hsl_dir), "n_moves": int(len(rank_moves)),  # 來源與總手數
+    return {"folds": [int(f) for f in folds], "l1b_dir": str(l1b_dir),  # 來源與總手數
+        "hsl_dir": str(hsl_dir), "n_moves": int(len(rank_moves)),  # Human SL 目錄與總手數
             "nll": nll, "n_players_by_rank": players_by_rank,  # 每級的 NLL 與玩家數
             "auc_question20": {src: adjacent_auc(np.concatenate(q_sums[src]), qr) for src in ("l1b", "hsl")},  # 20 局題的相鄰等級 AUC
             "auc_game": {src: adjacent_auc(np.concatenate(g_sums[src]), gr) for src in ("l1b", "hsl")},  # 單局的相鄰等級 AUC
@@ -178,21 +184,25 @@ def early_signal(l1b_dir, hsl_dir, folds):  # 彙整多折的早期訊號報告
 
 def format_report(res):  # 把報告排成文字表格
     """The two tables as text."""
-    lines = ["per-move NLL by true rank (L1b: own head; Human SL: the rank's best of 18 profiles, and the pilot-peak profile)",  # 第一張表的標題
+    lines = ["per-move NLL by true rank (L1b: own head; Human SL: the rank's best of 18 profiles, and the pilot-peak "  # 第一張表的標題
+        "profile)",  # 標題的結尾字樣
              f"{'rank':>4s} {'moves':>8s} {'l1b':>8s} {'hsl_best':>9s} {'profile':>7s} {'peak':>8s} {'l1b-best':>9s}"]  # 第一張表的欄名列
     nll = res["nll"]  # 每級的 NLL
     for k, lv in enumerate(LEVELS):  # 每級一列
         if nll["l1b"][k] is None:  # 這一級沒有手
             lines.append(f"{lv:>4s} {0:>8d} {'-':>8s}")  # 只印出手數 0
             continue  # 處理下一級
-        lines.append(f"{lv:>4s} {nll['n_moves'][k]:>8d} {nll['l1b'][k]:>8.4f} {nll['hsl_best'][k]:>9.4f} {nll['hsl_best_profile'][k]:>7s} "  # 手數、兩種 NLL 與最佳剖面
+        lines.append(f"{lv:>4s} {nll['n_moves'][k]:>8d} {nll['l1b'][k]:>8.4f} {nll['hsl_best'][k]:>9.4f} "  # 手數、兩種 NLL 與最佳剖面
+            f"{nll['hsl_best_profile'][k]:>7s} "  # 列的接續：Human SL 最佳剖面的名稱
                      f"{nll['hsl_pilot_peak'][k]:>8.4f} {nll['l1b'][k] - nll['hsl_best'][k]:>+9.4f}")  # 峰值剖面的 NLL 與差值
-    lines += ["", "adjacent-rank AUC of the posterior-mean index (20-game questions; single games in brackets); pilot n=20 reference",  # 空一行後接第二張表的標題
+    lines += ["", "adjacent-rank AUC of the posterior-mean index (20-game questions; single games in brackets); pilot "  # 空一行後接第二張表的標題
+        "n=20 reference",  # 標題結尾：先導實驗 n=20 的參考值
               f"{'pair':>6s} {'l1b':>7s} {'hsl':>7s} {'l1b-hsl':>8s} {'pilot':>6s} {'(l1b':>7s} {'hsl)':>7s}"]  # 第二張表的欄名列
     for pair in ADJACENT_PAIRS:  # 每對相鄰等級一列
         a, b = res["auc_question20"]["l1b"][pair], res["auc_question20"]["hsl"][pair]  # 20 局題的兩個 AUC
         ga, gb = res["auc_game"]["l1b"][pair], res["auc_game"]["hsl"][pair]  # 單局的兩個 AUC
         f = lambda v: "-" if v is None else f"{v:.3f}"  # noqa: E731  沒有值時印成 "-"
         d = "-" if a is None or b is None else f"{a - b:+.3f}"  # L1b 減 HSL 的差
-        lines.append(f"{pair:>6s} {f(a):>7s} {f(b):>7s} {d:>8s} {res['pilot_reference'].get(pair, float('nan')):>6.2f} {f(ga):>7s} {f(gb):>7s}")  # 一列結果
+        lines.append(f"{pair:>6s} {f(a):>7s} {f(b):>7s} {d:>8s} {res['pilot_reference'].get(pair, float('nan')):>6.2f} "  # 一列結果
+            f"{f(ga):>7s} {f(gb):>7s}")  # 列的後半：兩邊的單局 AUC
     return "\n".join(lines)  # 合成一段文字

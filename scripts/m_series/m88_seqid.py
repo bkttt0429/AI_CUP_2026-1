@@ -38,7 +38,8 @@ def read_part(csv_path):  # 把一個主幹向量分段檔讀成補齊的陣列
     csv_path = Path(csv_path)  # 路徑統一轉成 Path
     tab = pd.read_csv(csv_path, dtype=str, keep_default_na=False)  # 讀入分段檔的對局表
     with np.load(csv_path.with_name(csv_path.name.replace("games_", "moves_").replace(".csv", ".npz"))) as z:  # 對應的逐手向量檔
-        g, l, pos, mover, target, row, ply_index = z["g"], z["l"], z["pos"], z["mover"], z["target"], z["game_row"], z["t"]  # 盤面／落點向量、落點、執子方、是否本人、所屬局、手數
+        g, l, pos, mover, target, row, ply_index = (z["g"], z["l"],  # 盤面／落點向量、落點、執子方、是否本人、所屬局、手數
+            z["pos"], z["mover"], z["target"], z["game_row"], z["t"])  # 落點、執子方、是否本人、所屬局與手數
     n_games = len(tab)  # 這個分段檔的局數
     trunk_vecs = np.zeros((n_games, T_MAX, 128), np.float16)  # 主幹向量的補齊陣列（盤面與落點各 64 維）
     POS = np.full((n_games, T_MAX), 362, np.int16)  # 落點陣列，以 362 填充
@@ -51,7 +52,9 @@ def read_part(csv_path):  # 把一個主幹向量分段檔讀成補齊的陣列
     MOV[row[m], ply_index[m]] = mover[m]  # 填入每手的執子方
     SUBJ[row[target]] = mover[target]  # SUBJ＝目標玩家的顏色，取自本人落子那幾手的執子方
     train = "player_id" in tab.columns  # 有 player_id 欄的是訓練分段檔
-    return (tab["game_key"].to_numpy().astype(str) if train else tab["task"].to_numpy().astype(int)), (tab["player_id"].to_numpy().astype(str) if train else tab["question_id"].to_numpy().astype(str)), trunk_vecs, POS, MOV, np.minimum(np.bincount(row, minlength=n_games), T_MAX).astype(np.int16), SUBJ  # 局鍵／棋局編號、玩家／題號、各陣列與截斷後的局長
+    return ((tab["game_key"].to_numpy().astype(str) if train else tab["task"].to_numpy().astype(int)),  # 局鍵／棋局編號、玩家／題號、各陣列與截斷後的局長
+        (tab["player_id"].to_numpy().astype(str) if train else tab["question_id"].to_numpy().astype(str)),  # 玩家（訓練）或題號（測試）
+        trunk_vecs, POS, MOV, np.minimum(np.bincount(row, minlength=n_games), T_MAX).astype(np.int16), SUBJ)  # 向量、落點、執子方、截斷到 T_MAX 的局長與 SUBJ
 
 
 FULL = False  # --full（M90）：再加入 m90_ply_extract.py 補算的 595k 局；輸出到 results/m90，變體名 S2，60,000 步
@@ -91,9 +94,12 @@ def load_games_v1(smoke, log):  # 第一版載入程式（保留給 m90_loader_c
         res = pool.map(read_part, files, chunksize=2)  # 平行讀入訓練分段檔
         test_parts = pool.map(read_part, tf, chunksize=2)  # 平行讀入測試分段檔
     cat = lambda r, j: np.concatenate([x[j] for x in r])  # noqa: E731  串接各分段檔的第 j 個欄位
-    train_games = dict(key=cat(res, 0), pid=cat(res, 1), GL=cat(res, 2), POS=cat(res, 3), MOV=cat(res, 4), LEN=cat(res, 5), SUBJ=cat(res, 6), fold=np.concatenate([np.full(len(x[0]), f, np.int8) for x, f in zip(res, folds)]))  # 訓練對局的全部欄位
+    train_games = dict(key=cat(res, 0), pid=cat(res, 1), GL=cat(res, 2), POS=cat(res, 3), MOV=cat(res, 4),  # 訓練對局的全部欄位
+        LEN=cat(res, 5), SUBJ=cat(res, 6), fold=np.concatenate(  # 局長與主體顏色；折別另行串接
+            [np.full(len(x[0]), f, np.int8) for x, f in zip(res, folds)]))  # 每個分段檔的局都填上該檔的折號；結束 dict
     if FULL:  # --full：再加入補算的對局
-        files2 = [f for k in (0, 1, 2) for f in sorted((ROOT / f"results/m90_ply{k}").glob("ply_*.npz")) if not f.name.endswith(".tmp.npz")]  # m90_ply0–2 三個資料夾的補算分段檔，略過未寫完的暫存檔
+        files2 = [f for k in (0, 1, 2) for f in sorted((ROOT / f"results/m90_ply{k}").glob("ply_*.npz"))  # m90_ply0–2 三個資料夾的補算分段檔，略過未寫完的暫存檔
+            if not f.name.endswith(".tmp.npz")]  # 檔名以 .tmp.npz 結尾的不取
         files2 = files2[:20] if smoke else files2  # 冒煙測試只取前 20 個
         with mp.get_context("fork").Pool(12) as pool:  # 第二個行程池（此時主行程已持有大量記憶體，見 load_games 的說明）
             extra_parts = pool.map(read_m90, files2, chunksize=2)  # 讀入補算的分段檔
@@ -106,14 +112,21 @@ def load_games_v1(smoke, log):  # 第一版載入程式（保留給 m90_loader_c
         p2 = np.array([own[k] for k in k2])  # 補算對局的玩家，由局鍵查出
         f2 = np.array([int(tab.get(p, -9)) for p in p2], np.int8)  # 補算對局的折（不在分折表者記 -9）
         n_old = len(train_games["key"])  # 既有對局的局數，供紀錄加入前的數量
-        train_games = dict(key=np.concatenate([train_games["key"], k2]), pid=np.concatenate([train_games["pid"], p2]), GL=np.concatenate([train_games["GL"]] + [x[1] for x in extra_parts]), POS=np.concatenate([train_games["POS"]] + [x[2] for x in extra_parts]), MOV=np.concatenate([train_games["MOV"]] + [x[3] for x in extra_parts]),  # 把補算的對局接在既有對局之後
-                 LEN=np.concatenate([train_games["LEN"], cat(extra_parts, 4)]), SUBJ=np.concatenate([train_games["SUBJ"], cat(extra_parts, 5)]), fold=np.concatenate([train_games["fold"], f2]))  # 其餘欄位
+        train_games = dict(key=np.concatenate([train_games["key"], k2]), pid=np.concatenate([train_games["pid"], p2]),  # 把補算的對局接在既有對局之後
+            GL=np.concatenate([train_games["GL"]] + [x[1] for x in extra_parts]),  # 主幹向量 GL：既有的接上各補算分段
+            POS=np.concatenate([train_games["POS"]] + [x[2] for x in extra_parts]),  # 落點 POS：既有的接上各補算分段
+            MOV=np.concatenate([train_games["MOV"]] + [x[3] for x in extra_parts]),  # 執子方 MOV：既有的接上各補算分段
+                 LEN=np.concatenate([train_games["LEN"], cat(extra_parts, 4)]),  # 其餘欄位
+                 SUBJ=np.concatenate([train_games["SUBJ"], cat(extra_parts, 5)]),  # 主體顏色 SUBJ 接上補算的部分
+                 fold=np.concatenate([train_games["fold"], f2]))  # 折別接上補算局的 f2；結束 dict
         del extra_parts  # 釋放補算結果的暫存
         log(f"added {len(k2)} extracted games to the {n_old} stored ones")  # 記錄加入的局數
     o = np.argsort(cat(test_parts, 0))  # 測試對局依棋局編號的排序順序
-    Tt = dict(task=cat(test_parts, 0)[o], GL=cat(test_parts, 2)[o], POS=cat(test_parts, 3)[o], MOV=cat(test_parts, 4)[o], LEN=cat(test_parts, 5)[o], SUBJ=cat(test_parts, 6)[o])  # 測試對局的各欄位，依棋局編號排好
+    Tt = dict(task=cat(test_parts, 0)[o], GL=cat(test_parts, 2)[o], POS=cat(test_parts, 3)[o],  # 測試對局的各欄位，依棋局編號排好
+        MOV=cat(test_parts, 4)[o], LEN=cat(test_parts, 5)[o], SUBJ=cat(test_parts, 6)[o])  # 執子方、局長與主體顏色，同樣依 o 排序
     assert np.array_equal(Tt["task"], np.arange(len(o)))  # 確認棋局編號從 0 起連號
-    log(f"games loaded: {len(train_games['key'])} training games ({train_games['GL'].nbytes / 1e9:.1f} GB), {len(o)} test games; mean plies {float(train_games['LEN'].mean()):.0f}, truncated at {T_MAX}: {float((train_games['LEN'] >= T_MAX).mean()):.3f}")  # 記錄局數、記憶體用量與手數
+    log(f"games loaded: {len(train_games['key'])} training games ({train_games['GL'].nbytes / 1e9:.1f} GB), {len(o)} "  # 記錄局數、記憶體用量與手數
+        f"test games; mean plies {float(train_games['LEN'].mean()):.0f}, truncated at {T_MAX}: {float((train_games['LEN'] >= T_MAX).mean()):.3f}")  # 訊息後半：測試局數、平均手數與截斷比例
     return train_games, Tt  # 訓練與測試對局
 
 
@@ -142,7 +155,8 @@ def load_games(smoke, log):  # 載入全部對局（只開一個行程池的新�
     test_files = sorted(TEST.glob("games_s*_p*.csv"))  # 測試分段檔
     files2 = []  # 補算分段檔的清單，沒有 --full 時維持空的
     if FULL:  # --full：加入補算的對局
-        files2 = [f for k in (0, 1, 2) for f in sorted((ROOT / f"results/m90_ply{k}").glob("ply_*.npz")) if not f.name.endswith(".tmp.npz")]  # m90_ply0–2 三個資料夾的補算分段檔，略過未寫完的暫存檔
+        files2 = [f for k in (0, 1, 2) for f in sorted((ROOT / f"results/m90_ply{k}").glob("ply_*.npz"))  # m90_ply0–2 三個資料夾的補算分段檔，略過未寫完的暫存檔
+            if not f.name.endswith(".tmp.npz")]  # 檔名以 .tmp.npz 結尾的不取
         files2 = files2[:20] if smoke else files2  # 冒煙測試只取前 20 個
         if EXT:  # 有外部玩家時
             fx = sorted(f for f in Path(EXT[0]).glob("ply_x_*.npz") if not f.name.endswith(".tmp.npz"))  # 外部玩家的分段檔，冒煙測試也全部讀入（一個帳號的 20 局分散各檔）
@@ -201,9 +215,11 @@ def load_games(smoke, log):  # 載入全部對局（只開一個行程池的新�
         log(f"added {len(k2)} extracted games to the {n_old} stored ones")  # 記錄加入的局數
     G = dict(key=key, pid=pid, GL=trunk_vecs, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ, fold=fold)  # 訓練對局的全部欄位
     o = np.argsort(cat(test_parts, 0))  # 測試對局依棋局編號的排序順序
-    Tt = dict(task=cat(test_parts, 0)[o], GL=cat(test_parts, 2)[o], POS=cat(test_parts, 3)[o], MOV=cat(test_parts, 4)[o], LEN=cat(test_parts, 5)[o], SUBJ=cat(test_parts, 6)[o])  # 測試對局的各欄位，依棋局編號排好
+    Tt = dict(task=cat(test_parts, 0)[o], GL=cat(test_parts, 2)[o], POS=cat(test_parts, 3)[o],  # 測試對局的各欄位，依棋局編號排好
+        MOV=cat(test_parts, 4)[o], LEN=cat(test_parts, 5)[o], SUBJ=cat(test_parts, 6)[o])  # 執子方、局長與主體顏色，同樣依 o 排序
     assert np.array_equal(Tt["task"], np.arange(len(o)))  # 確認棋局編號從 0 起連號
-    log(f"games loaded: {len(G['key'])} training games ({G['GL'].nbytes / 1e9:.1f} GB), {len(o)} test games; mean plies {float(G['LEN'].mean()):.0f}, truncated at {T_MAX}: {float((G['LEN'] >= T_MAX).mean()):.3f}")  # 記錄局數、記憶體用量與手數
+    log(f"games loaded: {len(G['key'])} training games ({G['GL'].nbytes / 1e9:.1f} GB), {len(o)} test games; mean "  # 記錄局數、記憶體用量與手數
+        f"plies {float(G['LEN'].mean()):.0f}, truncated at {T_MAX}: {float((G['LEN'] >= T_MAX).mean()):.3f}")  # 訊息後半：平均手數與達 T_MAX 被截斷的比例
     return G, Tt  # 訓練與測試對局
 
 
@@ -223,7 +239,8 @@ def build_model():  # 建立序列辨識網路
             self.down = nn.Embedding(NONE + 1, D)  # 相對同方上一手（兩手前）的位移嵌入
             self.cls = nn.Parameter(torch.zeros(1, 1, D))  # [CLS] 向量，可學參數
             self.norm = nn.LayerNorm(D)  # 每手輸入相加後的正規化
-            self.enc = nn.TransformerEncoder(nn.TransformerEncoderLayer(D, HEADS, FFN, DROP, activation="gelu", batch_first=True, norm_first=True), LAYERS, enable_nested_tensor=False)  # 8 層 pre-norm 的 Transformer 編碼器
+            self.enc = nn.TransformerEncoder(nn.TransformerEncoderLayer(D, HEADS, FFN, DROP,  # 8 層 pre-norm 的 Transformer 編碼器
+                    activation="gelu", batch_first=True, norm_first=True), LAYERS, enable_nested_tensor=False)  # GELU、batch 在前、pre-norm；層數與關閉巢狀張量
             self.head = nn.Sequential(nn.LayerNorm(D), nn.Linear(D, D_OUT))  # 輸出頭：正規化後線性投影到輸出維度
             self.log_scale = nn.Parameter(torch.tensor(math.log(10.0)))  # 可學的相似度尺度，以 log 儲存，初值 10
             self.register_buffer("mu", torch.zeros(128))  # 主幹向量標準化用的平均，初值 0
@@ -236,12 +253,16 @@ def build_model():  # 建立序列辨識網路
             prev = torch.full_like(pos, 362)  # n_back 手前的落點，先全部填成填充值 362
             prev[:, n_back:] = pos[:, :-n_back]  # 把落點往後移 n_back 手，得到 n_back 手前的落點
             ok = (pos < 361) & (prev < 361)  # 兩手都在盤上才有位移
-            return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18), torch.full_like(pos, NONE))  # 位移索引，否則為 NONE
+            return torch.where(ok, (pos % 19 - prev % 19 + 18) * 37 + (pos // 19 - prev // 19 + 18),  # 位移索引，否則為 NONE
+                torch.full_like(pos, NONE))  # 無效位置一律填 NONE
 
         def forward(self, trunk_vecs, pos, mov, length, subj):  # 前向：回傳每局 SUBJECT 方的單位向量
             import torch  # 前向內另行匯入
             B, T = pos.shape  # 批次大小與每局的手數長度
-            x = self.gl((trunk_vecs.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov) + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2))  # 每手的輸入：主幹向量投影與各項嵌入相加
+            x = (self.gl((trunk_vecs.float() - self.mu) / self.sd) + self.pos(pos)  # 每手的輸入：主幹向量投影與各項嵌入相加
+                + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 本方／對方與執子顏色的嵌入
+                + self.tpos(torch.arange(T, device=pos.device))[None]  # 手數位置嵌入（對 batch 廣播）
+                + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 與前一手、前兩手的相對位移嵌入
             x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 正規化後在最前面接上 [CLS]，位置 0 是 [CLS]
             pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 填充遮罩：超過局長的位置不參與注意力
             h = self.enc(x, src_key_padding_mask=pad)[:, 0]  # 取 [CLS] 的輸出
@@ -257,7 +278,9 @@ def embed_games(src, rows, subj, net, to_tensor, D_OUT):  # 分批計算對局�
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不需梯度，以 bf16 計算
         for i in range(0, len(rows), 1024):  # 每批 1,024 局
             r = rows[i:i + 1024]  # 這一批（最多 1,024 局）的對局列
-            out[i:i + 1024] = net(to_tensor(src["GL"][r]), to_tensor(src["POS"][r].astype(np.int64)), to_tensor(src["MOV"][r].astype(np.int64)), to_tensor(src["LEN"][r].astype(np.int64)), to_tensor(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 前向算出單位向量後存回 CPU
+            out[i:i + 1024] = net(to_tensor(src["GL"][r]), to_tensor(src["POS"][r].astype(np.int64)),  # 前向算出單位向量後存回 CPU
+                to_tensor(src["MOV"][r].astype(np.int64)), to_tensor(src["LEN"][r].astype(np.int64)),  # 執子方與局長，轉成 int64 張量
+                to_tensor(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 主體顏色；結果轉 float 搬回 CPU
     net.train()  # 切回訓練模式
     return out  # 回傳各局的單位向量
 
@@ -274,8 +297,11 @@ def evaluate_held(step, n_candidates, D_OUT, train_games, embed, h_truth, held_r
     res = {"step": step}  # 評估結果，先記下步數
     for name, s in (("seen", seen), ("unseen", ~seen)):  # 看過與沒看過的玩家分開統計
         if s.any():  # 有該類留出局才計算
-            res[name] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 局數與 top-1／5／20
-    log(f"  step {step}: held-out own games " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if k != "step"))  # 記錄評估結果
+            res[name] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()),  # 局數與 top-1／5／20
+                "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # top-5 與 top-20 的比例
+    log(f"  step {step}: held-out own games " + "; ".join(  # 記錄評估結果
+            f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}"  # 每組的局數與三項命中率
+            for k, x in res.items() if k != "step"))  # 走訪各組結果，略過 step 欄
     return res, prototypes  # 評估結果與原型
 
 
@@ -288,7 +314,8 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
     tag = f"{net_id}{'_smoke' if smoke else ''}{f'_s{SEED}' if SEED else ''}"  # 輸出標記含網路、冒煙與種子
     steps = 300 if smoke else STEPS  # 冒煙測試把訓練步數縮短為 300
     eval_every = 100 if smoke else EVAL_EVERY  # 冒煙測試每 100 步評估一次
-    log(f"net {net_id}: GPU {torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 1e9:.0f} GB")  # 記錄 GPU 型號與記憶體
+    log(f"net {net_id}: GPU {torch.cuda.get_device_name(0)}, "  # 記錄 GPU 型號與記憶體
+        f"{torch.cuda.get_device_properties(0).total_memory / 1e9:.0f} GB")  # 該 GPU 的總記憶體（GB）
     train_games, test_games = load_games(smoke, log)  # 載入訓練與測試對局
     queries = np.load(CACHE / "queries.npz")  # 載入查詢表快取
     players = queries["players"]  # 候選人（競賽玩家）清單
@@ -308,7 +335,8 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
     tp_ext, tp_own = train_players[train_players >= n_candidates], train_players[train_players < n_candidates]  # 參與訓練的玩家分成外部玩家與競賽玩家
     n_ext = 0 if EXT_SHARE is None or not len(tp_ext) else min(int(round(P_EP * EXT_SHARE)), len(tp_ext))  # 每回合的外部玩家數（沒設配額或沒有外部玩家時為 0）
     if len(ext_p):  # 有外部玩家時
-        log(f"external players: {len(tp_ext)} with {int((use & (owner >= n_candidates)).sum())} games" + ("" if EXT_SHARE is None else f", {n_ext} of the {P_EP} players of every episode"))  # 記錄外部玩家數、局數與配額
+        log(f"external players: {len(tp_ext)} with {int((use & (owner >= n_candidates)).sum())} games"  # 記錄外部玩家數、局數與配額
+            + ("" if EXT_SHARE is None else f", {n_ext} of the {P_EP} players of every episode"))  # 有外部配額時附每回合的外部玩家數
     idx = np.flatnonzero(use)  # 可用於訓練的對局列
     o = owner[idx]  # 這些對局的主人
     order = np.argsort(o, kind="stable")  # 依主人穩定排序的順序
@@ -319,14 +347,16 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
     rng = np.random.default_rng(880 + net_id + 1000 * SEED)  # 依網路與種子固定 numpy 亂數（抽玩家與對局用）
     torch.manual_seed(880 + net_id + 1000 * SEED)  # 依網路與種子固定 torch 亂數
     net = build_model().to(dev)  # 建立網路並放上 GPU
-    sample = train_games["GL"][rng.choice(np.flatnonzero(use), min(4000, int(use.sum())), replace=False)].astype(np.float32)  # 抽 4,000 局估計標準化參數
+    sample = train_games["GL"][  # 抽 4,000 局估計標準化參數
+        rng.choice(np.flatnonzero(use), min(4000, int(use.sum())), replace=False)].astype(np.float32)  # 從可用的局不重複抽至多 4000 局，轉 float32
     flat = sample.reshape(-1, 128)  # 抽樣的主幹向量攤平成每手一列
     flat = flat[np.abs(flat).sum(1) > 0]  # 去掉全為 0 的填充手
     net.mu.copy_(torch.as_tensor(flat.mean(0)))  # 平均寫進網路的標準化參數
     net.sd.copy_(torch.as_tensor(flat.std(0) + 1e-6))  # 標準差（加上極小值）寫進網路的標準化參數
     del sample, flat  # 釋放抽樣用的暫存陣列
     opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=WD)  # AdamW 最佳化器，帶權重衰減
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 學習率排程：線性暖身後 cosine 衰減
+    sched = torch.optim.lr_scheduler.LambdaLR(opt,  # 學習率排程：線性暖身後 cosine 衰減
+        lambda s: min(1.0, (s + 1) / WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 係數：暖身比例乘上 cosine 衰減值
     ckpt_path = OUT / f"ckpt_{tag}.pt"  # 檢查點路徑
     start = 0  # 起始步數，沒有檢查點時從 0 開始
     best = {"top1": -1.0, "step": -1}  # 目前最佳的留出 top-1 與其步數
@@ -340,18 +370,21 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
         best = st["best"]  # 還原最佳的留出 top-1 紀錄
         best_state = st["best_state"]  # 還原最佳狀態的網路參數
         log(f"resumed at step {start}, best so far {best}")  # 記錄續跑的步數與目前最佳
-    to_tensor = lambda a, dt=None: torch.as_tensor(a, device=dev) if dt is None else torch.as_tensor(a, device=dev, dtype=dt)  # noqa: E731  轉成 GPU 張量
+    to_tensor = lambda a, dt=None: torch.as_tensor(a,  # noqa: E731  轉成 GPU 張量
+        device=dev) if dt is None else torch.as_tensor(a, device=dev, dtype=dt)  # 沒指定型別時沿用原型別，否則轉成 dt
 
     def embed(src, rows, subj):  # 分批計算對局的單位向量
         """Unit vectors of games `rows` of `src` (train_games or the test dict) with subject colours `subj`."""
         return embed_games(src, rows, subj, net, to_tensor, D_OUT)  # 本體在本檔的 embed_games（重複函式合併後的共用版本）
 
-    held_rows = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2 * int(queries["Q"]) + int(queries["H"])] if k in gidx])  # 留出本人局的對局列（只取載入對局中找得到的）
+    held_rows = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2  # 留出本人局的對局列（只取載入對局中找得到的）
+                * int(queries["Q"]) + int(queries["H"])] if k in gidx])  # 留出段的終點；只留 gidx 裡有的鍵
     h_truth = owner[held_rows]  # 留出局的正解玩家
     seen = train_games["fold"][held_rows] != net_id  # 「看過的玩家」標記：玩家不在折 net_id，這個網路訓練時看過
 
     def evaluate(step):  # 在留出本人局上量 top-1／5／20
-        return evaluate_held(step, n_candidates, D_OUT, train_games, embed, h_truth, held_rows, is_held, log, owner, seen)  # 本體在本檔的 evaluate_held（重複函式合併後的共用版本）
+        return evaluate_held(step, n_candidates, D_OUT, train_games,  # 本體在本檔的 evaluate_held（重複函式合併後的共用版本）
+            embed, h_truth, held_rows, is_held, log, owner, seen)  # 嵌入函式、留出真值與列、紀錄函式等其餘引數
     hist = []  # 評估紀錄
     net.train()  # 切到訓練模式
     episode_ids = np.arange(P_EP)  # 回合內 256 位玩家的編號，用來組交叉熵的目標
@@ -359,12 +392,16 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
     hit_sum = 0.0  # 回合內命中的累計
     t_last = time.time()  # 計時起點，用來算每步秒數
     for step in range(start, steps):  # 訓練迴圈（可由檢查點續跑）
-        pl = rng.choice(train_players, P_EP, replace=False) if not n_ext else np.concatenate([rng.choice(tp_ext, n_ext, replace=False), rng.choice(tp_own, P_EP - n_ext, replace=False)])  # 抽 256 位玩家（有外部配額時外部與競賽玩家分開抽）
+        pl = rng.choice(train_players, P_EP, replace=False) if not n_ext else np.concatenate(  # 抽 256 位玩家（有外部配額時外部與競賽玩家分開抽）
+            [rng.choice(tp_ext, n_ext, replace=False), rng.choice(tp_own, P_EP - n_ext, replace=False)])  # 外部玩家抽 n_ext 位，其餘名額抽競賽玩家
         u = rng.random((P_EP, table_width))  # 每位玩家每個局位置一個隨機數，用來隨機挑局
         u[np.arange(table_width)[None] >= cnt[pl][:, None]] = 2.0  # 超出該玩家局數的空位設成 2，排序時排到最後
         rows = tab[pl[:, None], np.argsort(u, axis=1)[:, :M_EP]].reshape(-1)  # 每人取隨機數最小的 8 局，得到 2,048 個對局列
         with torch.autocast("cuda", dtype=torch.bfloat16):  # 以 bf16 前向
-            z = net(to_tensor(train_games["GL"][rows]), to_tensor(train_games["POS"][rows].astype(np.int64)), to_tensor(train_games["MOV"][rows].astype(np.int64)), to_tensor(train_games["LEN"][rows].astype(np.int64)), to_tensor(train_games["SUBJ"][rows].astype(np.int64)))  # 2,048 局的單位向量
+            z = net(to_tensor(train_games["GL"][rows]), to_tensor(train_games["POS"][rows].astype(np.int64)),  # 2,048 局的單位向量
+                to_tensor(train_games["MOV"][rows].astype(np.int64)),  # 執子方序列
+                to_tensor(train_games["LEN"][rows].astype(np.int64)),  # 各局的局長
+                to_tensor(train_games["SUBJ"][rows].astype(np.int64)))  # 主體顏色；結束呼叫
         z = z.float().reshape(P_EP, M_EP, D_OUT)  # 單位向量排成 [玩家, 局, 維度]
         tot = z.sum(1)  # 各玩家 8 局的向量和（原型的來源）
         sim_scale = net.log_scale.exp()  # 可學的相似度尺度
@@ -382,17 +419,20 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
         hit_sum += float((logits.argmax(1) == tgt).float().mean())  # 累計回合內命中（top-1）
         if (step + 1) % (50 if smoke else 500) == 0:  # 每 500 步（冒煙測試 50 步）記錄一次
             k_ = 50 if smoke else 500  # 這次記錄涵蓋的步數（冒煙測試 50，否則 500）
-            log(f"  step {step + 1}/{steps}: loss {loss_sum / k_:.4f}, episode top-1 {hit_sum / k_:.3f} of {P_EP}, scale {float(sim_scale):.1f}, {(time.time() - t_last) / k_:.2f} s/step")  # 記錄平均損失、命中、尺度與每步秒數
+            log(f"  step {step + 1}/{steps}: loss {loss_sum / k_:.4f}, episode top-1 {hit_sum / k_:.3f} of {P_EP}, "  # 記錄平均損失、命中、尺度與每步秒數
+                f"scale {float(sim_scale):.1f}, {(time.time() - t_last) / k_:.2f} s/step")  # 訊息後半：相似度尺度與每步秒數
             loss_sum = hit_sum = 0.0  # 損失與命中的累計歸零
             t_last = time.time()  # 重設每步秒數的計時起點
         if (step + 1) % eval_every == 0 or step + 1 == steps:  # 每 5,000 步（冒煙測試 100 步）與最後一步評估
-            res, _ = evaluate(step + 1) if len(held_rows) else ({"step": step + 1, "seen": {"n": 0, "top1": float(step + 1), "top5": 0.0, "top20": 0.0}}, None)  # 在留出局上評估；沒有留出局時以步數當假分數
+            res, _ = (evaluate(step + 1) if len(held_rows)  # 在留出局上評估；沒有留出局時以步數當假分數
+                else ({"step": step + 1, "seen": {"n": 0, "top1": float(step + 1), "top5": 0.0, "top20": 0.0}}, None))  # 沒有留出局時的替代結果（top-1 填步數）
             hist.append(res)  # 評估結果加入紀錄
             key_ = "seen" if "seen" in res else "unseen"  # 以看過的玩家為準，沒有時才用沒看過的
             if res[key_]["top1"] > best["top1"]:  # 留出 top-1 創新高
                 best = {"top1": res[key_]["top1"], "step": step + 1}  # 記下最佳的留出 top-1 與步數
                 best_state = {k: x.detach().cpu().clone() for k, x in net.state_dict().items()}  # 最佳狀態的網路參數複製到 CPU
-            torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "step": step + 1, "best": best, "best_state": best_state}, ckpt_path)  # 存檢查點（網路、最佳化器、排程、步數、最佳狀態）以便續跑
+            torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),  # 存檢查點（網路、最佳化器、排程、步數、最佳狀態）以便續跑
+                    "step": step + 1, "best": best, "best_state": best_state}, ckpt_path)  # 目前步數、最佳紀錄與最佳權重，寫到 ckpt_path
             t_last = time.time()  # 重設計時起點，評估與存檔的時間不算進每步秒數
     net.load_state_dict(best_state)  # 換回留出局最佳的狀態
     log(f"net {net_id}: best held-out top-1 {best['top1']:.3f} at step {best['step']}")  # 記錄最佳的留出 top-1 與其步數
@@ -417,7 +457,10 @@ def stage_train(net_id, smoke):  # 訓練一個交叉擬合網路
         subj = np.where(queries["side"][te] == 1, 1 - test_games["SUBJ"][rows], test_games["SUBJ"][rows])  # 測試查詢的主體顏色：對手側時取另一個顏色
         query_vecs[[loc[g_] for g_ in te]] = embed(test_games, rows, subj)  # 測試對局的查詢向量，填進對應的輸出列
     np.savez(OUT / f"out_{tag}.npz", protos=prototypes.astype(np.float32), qidx=mine, qvec=query_vecs)  # 寫出原型、負責的查詢編號與查詢向量
-    (OUT / f"train_{tag}.json").write_text(json.dumps({"best": best, "history": hist, "final": res, "queries": int(len(mine)), "queries_without_game": int((~has_game).sum()), "players_trained": int(len(train_players)), "games": int(use.sum())}, indent=1))  # 寫出訓練紀錄（最佳、歷程、最後評估與各項計數）
+    (OUT / f"train_{tag}.json").write_text(json.dumps(  # 寫出訓練紀錄（最佳、歷程、最後評估與各項計數）
+            {"best": best, "history": hist, "final": res, "queries": int(len(mine)),  # 最佳、歷程、最後評估與查詢數
+                "queries_without_game": int((~has_game).sum()),  # 找不到對局的查詢數
+                "players_trained": int(len(train_players)), "games": int(use.sum())}, indent=1))  # 訓練玩家數與使用局數；結束寫檔
     log(f"net {net_id}: outputs written ({len(mine)} queries, {int((~has_game).sum())} without a game)")  # 記錄查詢數與找不到對局的查詢數
 
 
@@ -437,7 +480,8 @@ def stage_merge(seeds):  # 把各網路的輸出合成 m84_variant.py 的快取�
             rep[t_] = json.loads((OUT / f"train_{t_}.json").read_text())["best"]  # 記下最佳的 top-1 與步數
     np.savez(CACHE / f"var_{var}.npz", protos=protos, qvec=qvec)  # 寫出 var 檔（原型與查詢向量）
     (CACHE / f"var_{var}.json").write_text(json.dumps(rep, indent=1))  # 寫出各網路最佳紀錄的 JSON 摘要
-    print(f"var_{var} written ({len(seeds)} seed(s)); best held-out top-1 per net: " + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 列出各網路最佳的留出 top-1 與步數
+    print(f"var_{var} written ({len(seeds)} seed(s)); best held-out top-1 per net: "  # 列出各網路最佳的留出 top-1 與步數
+        + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 各網路的最佳 top-1 與所在步數，立即輸出
 
 
 if __name__ == "__main__":  # 直接執行時
@@ -451,8 +495,10 @@ if __name__ == "__main__":  # 直接執行時
     parser.add_argument("--ext-ply", default=None)  # --ext-ply：外部玩家逐手分段檔的資料夾（M101）
     parser.add_argument("--ext-select", default=None)  # --ext-select：外部對局 game_key 到帳號的對照表
     parser.add_argument("--ext-share", type=float, default=None)  # --ext-share：每回合玩家中外部玩家所占的比例
-    parser.add_argument("--out", default=None, help="output folder under results/ and variant name, as folder:VAR (M101: m101:S3)")  # --out：輸出資料夾與變體名，格式為「資料夾:變體名」
-    parser.add_argument("--steps", type=int, default=None, help="training steps = end of the cosine schedule (default 40,000; 60,000 with --full)")  # --steps：訓練步數，即 cosine 排程的終點
+    parser.add_argument("--out", default=None,  # --out：輸出資料夾與變體名，格式為「資料夾:變體名」
+        help="output folder under results/ and variant name, as folder:VAR (M101: m101:S3)")  # 說明文字：資料夾:變體名的格式與範例
+    parser.add_argument("--steps", type=int, default=None,  # --steps：訓練步數，即 cosine 排程的終點
+        help="training steps = end of the cosine schedule (default 40,000; 60,000 with --full)")  # 說明文字：預設 40,000 步，--full 時 60,000
     args = parser.parse_args()  # 解析命令列參數
     SEED = args.seed  # --seed 設定全域種子 SEED
     if args.full:  # M90：使用全部對局

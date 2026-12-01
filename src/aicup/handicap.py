@@ -25,8 +25,10 @@ def hd_table(train_dir):  # 由訓練 CSV 建立每局的讓子表
     CSVs in `train_dir` (reads the sgf_content column once; a few CPU minutes over a million rows)."""
     frames = []  # 每個 CSV 一張表
     for p in sorted(Path(train_dir).glob("train_*.csv")):  # 逐一讀取訓練 CSV
-        df = pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str, keep_default_na=False)  # 只讀需要的欄位
-        frames.append(pd.DataFrame({"game_key": df["rank"] + ":" + df["game_id"], "player_id": df["player_id"], "rank": df["rank"], "color": df["color"],  # 局鍵為「等級:局號」
+        df = pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"],  # 只讀需要的欄位
+            dtype=str, keep_default_na=False)  # 全部以字串讀入，不轉成缺值
+        frames.append(pd.DataFrame({"game_key": df["rank"] + ":" + df["game_id"],  # 局鍵為「等級:局號」
+                    "player_id": df["player_id"], "rank": df["rank"], "color": df["color"],  # 玩家、等級與顏色欄
                                     "hd": df["sgf_content"].map(handicap).astype(float)}))  # 解析每局的 HD
     if not frames:  # 沒有任何訓練 CSV
         raise FileNotFoundError(f"no train_*.csv in {train_dir}")  # 停止並說明
@@ -35,7 +37,8 @@ def hd_table(train_dir):  # 由訓練 CSV 建立每局的讓子表
 
 def read_hd_table(path):  # 讀回 hd_table
     """An hd_table written with to_csv (hd NaN when absent)."""
-    t = pd.read_csv(path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False, na_values={"hd": [""]})  # 只有 hd 欄的空值視為 NaN
+    t = pd.read_csv(path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str},  # 只有 hd 欄的空值視為 NaN
+        keep_default_na=False, na_values={"hd": [""]})  # 只把 hd 欄的空字串當成缺值
     t["hd"] = pd.to_numeric(t["hd"], errors="coerce").astype(float)  # hd 轉成浮點
     return t  # 回傳表格
 
@@ -53,7 +56,8 @@ def game_hd_features(hd_values, color):  # 每局的 5 個讓子特徵
     h = np.asarray(hd_values, dtype=float)  # HD 陣列
     known = np.isfinite(h)  # 有 HD 的局
     gap = signed_gap(h, color)  # 有號差距
-    return np.column_stack([(known & (h == 0)).astype(float), (known & (h == 1)).astype(float), (known & (h >= 2)).astype(float),  # 互先、讓先、讓子三個指示欄
+    return np.column_stack([(known & (h == 0)).astype(float),  # 互先、讓先、讓子三個指示欄
+            (known & (h == 1)).astype(float), (known & (h >= 2)).astype(float),  # 讓先與讓子兩個指示欄
                             np.maximum(gap, 0.0), np.maximum(-gap, 0.0)])  # 上手與下手時的差距
 
 

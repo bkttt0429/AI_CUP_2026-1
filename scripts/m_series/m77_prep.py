@@ -35,12 +35,14 @@ def arr(sgf):  # 一局棋譜轉成落點與顏色陣列
 def pack(sgfs):  # 平行轉換多局並堆疊
     with mp.get_context("fork").Pool(12) as pool:  # 12 個工作行程
         res = pool.map(arr, sgfs, chunksize=1024)  # 逐局轉換
-    return np.stack([r[0] for r in res]), np.stack([r[1] for r in res]), np.array([r[2] for r in res], np.int16), np.array([r[3] for r in res], np.int8)  # 回傳 POS、COL、LEN、HD 四個陣列
+    return np.stack([r[0] for r in res]), np.stack([r[1] for r in res]), np.array([r[2] for r in res],  # 回傳 POS、COL、LEN、HD 四個陣列
+        np.int16), np.array([r[3] for r in res], np.int8)  # LEN 用 int16，HD 轉成 int8 陣列
 
 
 def main():  # 主流程
     start_time = time.time()  # 開始時間
-    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 讀入全部訓練列
+    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str)  # 讀入全部訓練列
+            for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 依檔名順序走訪 train_*.csv，索引重編
     players = np.array(sorted(rows.player_id.unique()))  # 排序後的玩家清單
     pidx = {p: i for i, p in enumerate(players)}  # 玩家代號對應到索引
     plab = rows.drop_duplicates("player_id").set_index("player_id")["rank"].reindex(players).map(RANK).to_numpy()  # 每位玩家的等級標籤
@@ -56,10 +58,14 @@ def main():  # 主流程
                 if s and c in ("B", "W"):  # 只收有效的局
                     recs.append((d["question_id"], s, c))  # 加入一筆
     TPOS, TCOL, TLEN, THD = pack([r[1] for r in recs])  # 轉換全部測試局
-    np.savez(ROOT / "results/m77/data.npz", POS=POS, COL=COL, LEN=LEN, hd=HD, subj=(rows.color.to_numpy() == "W").astype(np.uint8), player=rows.player_id.map(pidx).to_numpy(np.int32),  # 寫出訓練局陣列、本人顏色與玩家
-             fold=rows.player_id.map(folds).to_numpy(np.int8), key=(rows["rank"] + ":" + rows["game_id"]).to_numpy(str), players=players, plab=plab,  # 折、棋局鍵、玩家清單與標籤
-             TPOS=TPOS, TCOL=TCOL, TLEN=TLEN, thd=THD, tsubj=np.array([r[2] == "W" for r in recs], np.uint8), tqid=np.array([r[0] for r in recs]))  # 測試局的陣列、本人顏色與題號
-    print(f"written: {len(rows)} training games ({int((HD >= 2).sum())} with HD >= 2, median length {int(np.median(LEN))}), {len(recs)} test games ({time.time() - start_time:.0f} s)")  # 印出摘要
+    np.savez(ROOT / "results/m77/data.npz", POS=POS, COL=COL, LEN=LEN, hd=HD,  # 寫出訓練局陣列、本人顏色與玩家
+        subj=(rows.color.to_numpy() == "W").astype(np.uint8), player=rows.player_id.map(pidx).to_numpy(np.int32),  # 本人是否執白（subj）與玩家索引
+             fold=rows.player_id.map(folds).to_numpy(np.int8),  # 折、棋局鍵、玩家清單與標籤
+             key=(rows["rank"] + ":" + rows["game_id"]).to_numpy(str), players=players, plab=plab,  # 棋局鍵（等級:局號）、玩家清單與玩家標籤
+             TPOS=TPOS, TCOL=TCOL, TLEN=TLEN, thd=THD,  # 測試局的陣列、本人顏色與題號
+             tsubj=np.array([r[2] == "W" for r in recs], np.uint8), tqid=np.array([r[0] for r in recs]))  # 測試局本人是否執白與題號
+    print(f"written: {len(rows)} training games ({int((HD >= 2).sum())} with HD >= 2, median length "  # 印出摘要
+        f"{int(np.median(LEN))}), {len(recs)} test games ({time.time() - start_time:.0f} s)")  # 訊息後半：長度中位數、測試局數與秒數
 
 
 if __name__ == "__main__":  # 直接執行時

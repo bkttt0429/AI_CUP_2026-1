@@ -54,7 +54,8 @@ CHOSEN_FROM = ROOT / "results" / "ladder" / "cv_summary.json"  # 選定梯級所
 VECTORS = ROOT / "results" / "ladder" / "vectors"  # 各折每局向量的資料夾
 RANK_MODEL = ROOT / "results" / "models" / "rank_model.json"  # 當時的提交模型（production model），當作對照
 PCOLS = [f"p{k}" for k in range(N_CLASSES)]  # 機率欄名 p0..p9
-PRODUCTION_NOTE = (f"The production model (rank_model.json) was trained with 8 questions per player and this retrain with "  # 寫進結果的說明：對當時提交模型的差混有訓練題數的效應
+PRODUCTION_NOTE = (  # 寫進結果的說明：對當時提交模型的差混有訓練題數的效應
+    f"The production model (rank_model.json) was trained with 8 questions per player and this retrain with "  # 說明開頭：當時提交模型每人 8 題
                    f"per_player of them, so vs_production mixes the rung with the training size; the training size "  # 說明續行
                    f"alone is the CV comparison '{BASE_RUNG}@pp8 vs {BASE_RUNG}' of chosen_from "  # 訓練題數單獨的效應見 CV 比較
                    f"(cv_pp8_vs_base, when present).")  # 說明結束
@@ -197,7 +198,8 @@ def evaluate_fold0(rung, vec, players, production, seeds=(0, 1, 2), per_player=D
         raise KeyError(f"unknown rung {rung!r}; known: {list(RUNGS)}")  # 拒絕
     is_set = rung in SET_RUNGS  # 是否為集合梯級
     check_production(production)  # 確認當時的提交模型合格
-    train_q, val_q = training_questions(players, EVAL_FOLD, CV_FOLDS, per_player), validation_questions(players, EVAL_FOLD)  # 第 1–4 折訓練題與第 0 折驗證題
+    train_q, val_q = training_questions(players, EVAL_FOLD, CV_FOLDS,  # 第 1–4 折訓練題與第 0 折驗證題
+        per_player), validation_questions(players, EVAL_FOLD)  # 每人題數；以及第 0 折的驗證題
     if is_set:  # 集合梯級：每個種子訓練一次
         seeds = [int(s) for s in seeds]  # 種子轉成整數
         if not seeds or len(set(seeds)) != len(seeds):  # 沒有種子或有重複
@@ -243,7 +245,8 @@ def evaluate_fold0(rung, vec, players, production, seeds=(0, 1, 2), per_player=D
                    "n_train_questions": len(train_q), "n_questions": len(val_q),  # 題數
                    "n_players": int(val_q["player_id"].nunique()),  # 評估的玩家數
                    "headline": head, "base": {**base_m, "definition": base_def}, "production": prod_m,  # 標題分數、基準與當時提交模型的指標
-                   "vs_base": vs_base, "vs_production": vs_prod, "note_production": PRODUCTION_NOTE, "diagnostics": diag})  # 成對比較、說明與診斷
+                   "vs_base": vs_base, "vs_production": vs_prod,  # 成對比較、說明與診斷
+                   "note_production": PRODUCTION_NOTE, "diagnostics": diag})  # 對提交模型的說明與診斷
 
 
 # ---------------------------------------------------------------- 輸出
@@ -273,9 +276,11 @@ def run(rung, out=OUT, chosen_from=CHOSEN_FROM, vectors_dir=VECTORS, rank_model=
     device_name; chosen_from with its sha256; the production model's path and sha256) and write_once
     to `out`. players: {fold: fold_players frame} of folds 0-4, loaded when None. Returns the written result."""
     chosen = check_request(rung, out, chosen_from, per_player, counts, seeds)  # 先檢查是否允許，之後才讀資料
-    missing = [str(p) for p in [*(Path(vectors_dir) / f"fold{f}.npz" for f in ALL_FOLDS), Path(rank_model)] if not p.exists()]  # 缺少的輸入檔
+    missing = [str(p) for p in [*(Path(vectors_dir) / f"fold{f}.npz" for f in ALL_FOLDS), Path(rank_model)]  # 缺少的輸入檔
+        if not p.exists()]  # 只留下不存在的路徑
     if missing:  # 有缺檔
-        raise FileNotFoundError(f"inputs not found: {', '.join(missing)} (vectors: experiments/ladder_build_vectors.py)")  # 提示產生向量的腳本
+        raise FileNotFoundError(  # 提示產生向量的腳本
+            f"inputs not found: {', '.join(missing)} (vectors: experiments/ladder_build_vectors.py)")  # 訊息：缺少的檔與產生向量的腳本
     env = environment(device if rung in SET_RUNGS else "cpu")  # 執行中的程式，在數小時的訓練之前先讀取
     raw = Path(rank_model).read_bytes()  # 當時提交模型的原始內容（也用來算 sha256）
     production = json.loads(raw)  # 解析模型的 JSON 內容

@@ -55,8 +55,10 @@ def locate_folds(l1b_dirs, folds):  # 找出每一折的 L1b 評分在哪個資�
                 where.setdefault(f, d)  # 記下第一個找到的資料夾
     missing = [f for f in folds if f not in where]  # 沒有任何資料夾涵蓋的折
     if dups or missing:  # 有重複或缺少
-        raise ValueError(" ".join(filter(None, [f"fold {sorted(set(dups))} in more than one --l1b directory;" if dups else "",  # 錯誤訊息：重複的折
-                                                 f"no L1b scores for folds {missing} in {list(l1b_dirs)}" if missing else ""])))  # 錯誤訊息：缺少的折
+        raise ValueError(" ".join(filter(None, [f"fold {sorted(set(dups))} in more than one --l1b directory;"  # 錯誤訊息：重複的折
+                        if dups else "",  # 沒有重複的折時此段為空
+                                                 f"no L1b scores for folds {missing} in {list(l1b_dirs)}"  # 錯誤訊息：缺少的折
+                                                 if missing else ""])))  # 沒有缺少的折時此段為空
     return where  # 回傳每折的來源資料夾
 
 
@@ -84,12 +86,14 @@ def run_cv(hsl_dir, where, folds, folds_df, per_player, log=print):  # 留一折
         hsl, l1b = load_fold(hsl_dir, where[f], f)  # 這一折的兩種評分
         players = players_from_scores(hsl, folds_df)  # 由評分表還原玩家與選局順序
         data[f] = {"hsl": hsl, "l1b": l1b, "players": players, "val": pilot_questions(players)}  # 驗證題用 pilot 的切法
-        log(f"fold {f}: {len(players)} players, {len(hsl)} games, {len(data[f]['val'])} validation questions", flush=True)  # 回報這一折的規模
+        log(f"fold {f}: {len(players)} players, {len(hsl)} games, {len(data[f]['val'])} validation questions",  # 回報這一折的規模
+            flush=True)  # 立即輸出
     rows, per_fold = [], {name: [] for name in FEATURE_SETS}  # 逐題結果與各特徵集的逐折分數
     nll = {name: [] for name in FEATURE_SETS}  # 各特徵集的逐折 NLL
     for val_fold in folds:  # 每一折輪流當驗證折
         rng = np.random.RandomState(TRAIN_SEED + val_fold)  # 每個驗證折固定的抽題亂數
-        train_q = pd.concat([sample_questions(data[f]["players"], per_player, rng) for f in sorted(folds) if f != val_fold], ignore_index=True)  # 依折號遞增從其他折抽訓練題
+        train_q = pd.concat([sample_questions(data[f]["players"], per_player, rng)  # 依折號遞增從其他折抽訓練題
+                for f in sorted(folds) if f != val_fold], ignore_index=True)  # 排除驗證折並重新編號列索引
         train_hsl = pd.concat([data[f]["hsl"] for f in folds if f != val_fold], ignore_index=True)  # 訓練折的 Human SL 評分
         train_l1b = pd.concat([data[f]["l1b"] for f in folds if f != val_fold], ignore_index=True)  # 訓練折的 L1b 評分
         X_tr, y_tr, _ = feature_sets(train_hsl, train_l1b, train_q)  # 訓練題的特徵
@@ -102,8 +106,10 @@ def run_cv(hsl_dir, where, folds, folds_df, per_player, log=print):  # 留一折
             per_fold[name].append(res["balanced_mean_over_n"])  # 記錄這一折的平衡分數
             nll[name].append(res["nll_balanced"])  # 記錄這一折的 NLL
             scores[name] = s  # 逐題分數供合併比較
-        log(f"CV held-out fold {val_fold} ({len(train_q)} training questions): " + "  ".join(f"{n_} {per_fold[n_][-1]:.4f}" for n_ in FEATURE_SETS), flush=True)  # 印出這一折的結果
-        rows.append(pd.DataFrame({"fold": val_fold, "player_id": val["player_id"].to_numpy(dtype=str), "y": y_va, "n_games": n_va,  # 這一折的逐題表
+        log(f"CV held-out fold {val_fold} ({len(train_q)} training questions): "  # 印出這一折的結果
+            + "  ".join(f"{n_} {per_fold[n_][-1]:.4f}" for n_ in FEATURE_SETS), flush=True)  # 各特徵集在本折的分數；立即輸出
+        rows.append(pd.DataFrame({"fold": val_fold,  # 這一折的逐題表
+                    "player_id": val["player_id"].to_numpy(dtype=str), "y": y_va, "n_games": n_va,  # 玩家 id、標籤與題目大小
                                   **{f"s_{name}": scores[name] for name in FEATURE_SETS}}))  # 各特徵集的逐題分數欄
     return pd.concat(rows, ignore_index=True), per_fold, nll  # 回傳合併的逐題表與逐折指標
 
@@ -114,14 +120,18 @@ def summarise(table, per_fold, nll, folds, n_boot, n_features):  # 整理分數�
     for name in FEATURE_SETS:  # 每個特徵集的分數摘要
         s = table[f"s_{name}"].to_numpy()  # 這個特徵集的逐題分數
         out["feature_sets"][name] = {"balanced_mean_over_n": balanced_mean_over_n(s, labels, n_games),  # 各驗證折合併後的平衡分數
-                                     "balanced_by_n": {str(m): balanced_mean_over_n(s, labels, n_games, sizes=(m,)) for m in SIZES},  # 各題目大小的分數
-                                     "per_fold": [float(x) for x in per_fold[name]], "nll_balanced": float(np.mean(nll[name])),  # 逐折分數與平均 NLL
-                                     "nll_balanced_per_fold": [float(x) for x in nll[name]], "n_features": n_features[name]}  # 逐折 NLL 與特徵數
+                                     "balanced_by_n": {str(m): balanced_mean_over_n(s, labels, n_games, sizes=(m,))  # 各題目大小的分數
+                                         for m in SIZES},  # 走過 SIZES 的每種題目大小
+                                     "per_fold": [float(x) for x in per_fold[name]],  # 逐折分數與平均 NLL
+                                     "nll_balanced": float(np.mean(nll[name])),  # 各折 NLL 的平均
+                                     "nll_balanced_per_fold": [float(x) for x in nll[name]],  # 逐折 NLL 與特徵數
+                                     "n_features": n_features[name]}  # 該特徵集的特徵數
     need = max(1, len(folds) - 1)  # 條件 (3) 需要為正的折數
     for a, b in COMPARISONS:  # 逐一做預先指定的比較
         d = paired_diff(table[f"s_{a}"].to_numpy(), table[f"s_{b}"].to_numpy(), labels, pid, n_games, n=n_boot)  # 成對差異與玩家 bootstrap CI
         per_fold_diff = [float(x - z) for x, z in zip(per_fold[a], per_fold[b])]  # 逐折的點差異
-        cond = {"1": bool(d["ci95"][0] > 0), "2": "n/a", "3": bool(sum(x > 0 for x in per_fold_diff) >= need), "4": bool(d["diff"] >= MIN_DIFF)}  # 四個條件（(2) 不適用）
+        cond = {"1": bool(d["ci95"][0] > 0), "2": "n/a",  # 四個條件（(2) 不適用）
+            "3": bool(sum(x > 0 for x in per_fold_diff) >= need), "4": bool(d["diff"] >= MIN_DIFF)}  # 條件 3 夠多折為正、條件 4 差異達 MIN_DIFF
         out["comparisons"][f"{a}_vs_{b}"] = {**d, "per_fold_diff": per_fold_diff, "conditions": cond,  # 記錄比較結果
                                              "pass": bool(cond["1"] and cond["3"] and cond["4"])}  # 條件 1、3、4 都成立才通過
     return out  # 回傳摘要
@@ -129,7 +139,8 @@ def summarise(table, per_fold, nll, folds, n_boot, n_features):  # 整理分數�
 
 def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
-    parser.add_argument("--l1b", nargs="+", required=True, help="l1b_score.py output directories (each fold in exactly one)")  # L1b 評分資料夾
+    parser.add_argument("--l1b", nargs="+", required=True,  # L1b 評分資料夾
+        help="l1b_score.py output directories (each fold in exactly one)")  # 說明：l1b_score.py 的輸出，每折恰一個
     parser.add_argument("--hsl", default=str(ROOT / "results" / "scores"))  # Human SL 評分資料夾
     parser.add_argument("--folds", type=int, nargs="+", default=[1, 2, 3, 4])  # 參與交叉驗證的折
     parser.add_argument("--per-player", type=int, default=32)  # 每位玩家抽的訓練題數
@@ -147,19 +158,25 @@ def main(argv=None):  # 命令列進入點
     except (FileNotFoundError, ValueError, KeyError) as e:  # 缺檔或資料不一致
         print(e, file=sys.stderr)  # 印出錯誤訊息
         return 2  # 結束碼 2 表示輸入有誤
-    n_features = {"hsl": len(feature_names(PROFILES)), "l1b": len(feature_names(LEVELS)), "fused": len(feature_names(PROFILES)) + len(feature_names(LEVELS))}  # 各特徵集的維度
-    summary = {"folds": folds, "per_player": args.per_player, "n_boot": args.n_boot, "questions": int(len(table)), "hsl_dir": args.hsl,  # 執行設定
-               "l1b_dirs": {str(f): str(d) for f, d in where.items()}, **summarise(table, per_fold, nll, folds, args.n_boot, n_features),  # 資料來源與結果摘要
+    n_features = {"hsl": len(feature_names(PROFILES)), "l1b": len(feature_names(LEVELS)),  # 各特徵集的維度
+        "fused": len(feature_names(PROFILES)) + len(feature_names(LEVELS))}  # fused 的維度為兩者相加
+    summary = {"folds": folds, "per_player": args.per_player,  # 執行設定
+        "n_boot": args.n_boot, "questions": int(len(table)), "hsl_dir": args.hsl,  # bootstrap 次數、題數與 hsl 資料夾
+               "l1b_dirs": {str(f): str(d) for f, d in where.items()},  # 資料來源與結果摘要
+               **summarise(table, per_fold, nll, folds, args.n_boot, n_features),  # 展開 summarise 算出的分數與比較
                "min_diff": MIN_DIFF, **environment("cpu")}  # 門檻與執行環境
     for name in FEATURE_SETS:  # 印出各特徵集的分數
         fs = summary["feature_sets"][name]  # 這個特徵集的摘要
-        print(f"{name:6s} {fs['balanced_mean_over_n']:.4f}  by n " + " ".join(f"{m}: {fs['balanced_by_n'][str(m)]:.4f}" for m in SIZES)  # 總分與各題目大小的分數
+        print(f"{name:6s} {fs['balanced_mean_over_n']:.4f}  by n "  # 總分與各題目大小的分數
+            + " ".join(f"{m}: {fs['balanced_by_n'][str(m)]:.4f}" for m in SIZES)  # 各題目大小的分數
               + f"  NLL {fs['nll_balanced']:.4f}  folds " + " ".join(f"{x:.4f}" for x in fs["per_fold"]))  # NLL 與逐折分數
     for a_, b_ in COMPARISONS:  # 印出每個比較
         c = summary["comparisons"][f"{a_}_vs_{b_}"]  # 這個比較的結果
         lo, hi = c["ci95"]  # 95% 信賴區間
-        print(f"{a_} vs {b_}: {c['diff']:+.4f} [{lo:+.4f}, {hi:+.4f}]  folds " + " ".join(f"{x:+.4f}" for x in c["per_fold_diff"])  # 差異、區間與逐折差異
-              + f"  conditions 1 {'✓' if c['conditions']['1'] else '✗'} 2 n/a 3 {'✓' if c['conditions']['3'] else '✗'} 4 {'✓' if c['conditions']['4'] else '✗'}"  # 各條件是否成立
+        print(f"{a_} vs {b_}: {c['diff']:+.4f} [{lo:+.4f}, {hi:+.4f}]  folds "  # 差異、區間與逐折差異
+            + " ".join(f"{x:+.4f}" for x in c["per_fold_diff"])  # 逐折差異以帶正負號的四位小數列出
+              + f"  conditions 1 {'✓' if c['conditions']['1'] else '✗'} 2 n/a 3 {'✓' if c['conditions']['3'] else '✗'} "  # 各條件是否成立
+              f"4 {'✓' if c['conditions']['4'] else '✗'}"  # 條件 4 的勾或叉
               + f"  -> {'PASS' if c['pass'] else 'no'}")  # 是否通過
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
     Path(args.out).write_text(to_json(summary, indent=1) + "\n")  # 寫出摘要 JSON

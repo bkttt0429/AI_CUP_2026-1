@@ -60,7 +60,8 @@ def main():  # 主流程
     t0 = time.time()  # 記下開始時間，供計算經過秒數
     log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
     rng = np.random.default_rng(20261110)  # 固定種子抽留出局
-    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 讀入全部訓練列
+    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str)  # 讀入全部訓練列
+            for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 依檔名順序讀各 train_*.csv 並重編列索引
     rows["game_key"] = rows["rank"] + ":" + rows["game_id"]  # 棋局鍵＝等級:棋局 ID
     players = np.array(sorted(rows.player_id.unique()))  # 候選人（訓練玩家）清單，依玩家 ID 排序
     pidx = {p: i for i, p in enumerate(players)}  # 玩家 ID→候選人索引
@@ -103,7 +104,8 @@ def main():  # 主流程
     include = np.ones(len(rows), bool)  # 進候選池的列，先全部納入
     include[held] = False  # 留出局不進候選池
     # 測試集
-    questions = ident_pool_mod.read_tests([ROOT / "data/tests/rank_prediction_test_public.csv", ROOT / "data/tests/rank_prediction_test_private.csv"])  # 讀入 Public 與 Private 測試題
+    questions = ident_pool_mod.read_tests([ROOT / "data/tests/rank_prediction_test_public.csv",  # 讀入 Public 與 Private 測試題
+            ROOT / "data/tests/rank_prediction_test_private.csv"])  # Private 測試檔的路徑
     test_games = [(q["question_id"], g) for q in questions for g in q["games"]]  # 每局一筆（題號, (棋譜, 執色)）
     with ctx.Pool(12) as pool:  # 平行建測試局視角
         t_tgt = list(pool.imap(ident_pool_mod.game_view, [g for _, g in test_games], chunksize=256))  # 測試局以本人為主體的視角（本人側）
@@ -127,30 +129,42 @@ def main():  # 主流程
     rep = {"weights": dict(zip(COMPS, map(float, fusion_weights))), "held_queries": int(len(held))}  # 報告先記下權重與留出查詢數
     rank = lambda F: (F > F[np.arange(len(truth)), truth][:, None]).sum(1)  # noqa: E731  真正玩家的名次（0 = 第一名）
     acc = {}  # 各成分與融合的認人準度
-    for name, F in [(c, z_scores[j]) for j, c in enumerate(COMPS)] + [("fused", np.einsum("j,jqc->qc", fusion_weights, np.stack(z_scores)))]:  # 五個成分各自與融合後
+    for name, F in ([(c, z_scores[j]) for j, c in enumerate(COMPS)]  # 五個成分各自與融合後
+            + [("fused", np.einsum("j,jqc->qc", fusion_weights, np.stack(z_scores)))]):  # 最後加上以融合權重加總的分數
         r = rank(F)  # 真正玩家在這組分數中的名次
-        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()), "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-1／5／20 與名次中位數
+        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()),  # top-1／5／20 與名次中位數
+            "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-20 與名次中位數（從 1 起算）
     rep["heldout_accuracy"] = acc  # 存入報告
-    log("weights " + " ".join(f"{c} {x:.2f}" for c, x in zip(COMPS, fusion_weights)) + " | held-out own games, top-1 / top-5 / top-20: " + "; ".join(f"{k} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k, v in acc.items()))  # 記錄權重與準度
+    log("weights " + " ".join(f"{c} {x:.2f}" for c, x in zip(COMPS, fusion_weights))  # 記錄權重與準度
+        + " | held-out own games, top-1 / top-5 / top-20: "  # 準度段的標題
+        + "; ".join(f"{k} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k, v in acc.items()))  # 各成分與融合的 top-1／5／20
     del full, held_scores, z_scores  # 釋放記憶體
     G["w"] = fusion_weights  # 融合權重給子行程使用
     with ctx.Pool(12) as pool:  # 平行評分其餘查詢
-        res = [x for part in pool.map(score_chunk, np.array_split(np.concatenate([np.arange(held_start), np.arange(held_start + len(held), len(qviews))]), 480)) for x in part]  # 驗證與測試查詢，跳過留出局
+        res = [x for part in pool.map(score_chunk,  # 驗證與測試查詢，跳過留出局
+                np.array_split(np.concatenate([np.arange(held_start), np.arange(held_start + len(held), len(qviews))]),  # 留出局之前與之後的查詢編號
+                    480)) for x in part]  # 切成 480 份平行計分後攤平
     res = {i: r for i, *r in res}  # 查詢索引對應（融合 top-1、margin、開局 top-1、margin）
     log("all queries scored")  # 記錄全部查詢已評分
     Q = len(qrow)  # 驗證查詢數（每側）
     get = lambda rng_, j: np.array([res[i][j] for i in rng_])  # noqa: E731  取出一段查詢的某個欄位
     o, t_ = range(0, Q), range(Q, 2 * Q)  # 驗證對手側與本人側的查詢範圍
-    base = dict(key=np.array([keys[r] for r in qrow]), pid=np.array(qpid), fold=np.array(qfold), y=np.array(query_truth), hd=handicaps[qrow], target_black=np.array([col[r] for r in qrow]) == "B")  # 驗證查詢的基本欄位：局鍵、玩家、折、真值、讓子數、目標是否執黑
+    base = dict(key=np.array([keys[r] for r in qrow]), pid=np.array(qpid), fold=np.array(qfold),  # 驗證查詢的基本欄位：局鍵、玩家、折、真值、讓子數、目標是否執黑
+        y=np.array(query_truth), hd=handicaps[qrow], target_black=np.array([col[r] for r in qrow]) == "B")  # 真值、讓子數與目標是否執黑
     np.savez_compressed(ROOT / "results/r_variants/m73_val.npz", **base,  # 寫出驗證查詢的結果
-                        f_opp_lab=plab[get(o, 0)], f_opp_m=get(o, 1), f_opp_best=players[get(o, 0)], f_imp_lab=plab[get(t_, 0)], f_imp_m=get(t_, 1),  # f_ = 融合：對手側與冒充者
-                        o_opp_lab=plab[get(o, 2)], o_opp_m=get(o, 3), o_opp_best=players[get(o, 2)], o_imp_lab=plab[get(t_, 2)], o_imp_m=get(t_, 3))  # o_ = 只用開局成分
+                        f_opp_lab=plab[get(o, 0)], f_opp_m=get(o, 1), f_opp_best=players[get(o, 0)],  # f_ = 融合：對手側與冒充者
+                        f_imp_lab=plab[get(t_, 0)], f_imp_m=get(t_, 1),  # 冒充者（本人側第一名）的等級與統計量
+                        o_opp_lab=plab[get(o, 2)], o_opp_m=get(o, 3), o_opp_best=players[get(o, 2)],  # o_ = 只用開局成分
+                        o_imp_lab=plab[get(t_, 2)], o_imp_m=get(t_, 3))  # 只用開局時冒充者的等級與統計量
     s0 = held_start + len(held)  # 測試查詢的起點：排在留出查詢之後
     to, tt = range(s0, s0 + len(test_games)), range(s0 + len(test_games), s0 + 2 * len(test_games))  # 測試對手側與本人側的範圍
     thd = np.array([int(m.group(1)) if (m := re.search(r"HD\[(\d+)\]", g[0])) else 0 for _, g in test_games])  # 測試局的讓子數
-    np.savez_compressed(ROOT / "results/r_variants/m73_test.npz", qid=np.array([q for q, _ in test_games]), hd=thd, target_black=np.array([g[1] for _, g in test_games]) == "B",  # 寫出測試查詢的結果
-                        f_opp_lab=plab[get(to, 0)], f_opp_m=get(to, 1), f_opp_best=players[get(to, 0)], f_tgt_lab=plab[get(tt, 0)], f_tgt_m=get(tt, 1), f_tgt_best=players[get(tt, 0)],  # 融合：對手側與本人側
-                        o_opp_lab=plab[get(to, 2)], o_opp_m=get(to, 3), o_opp_best=players[get(to, 2)], o_tgt_lab=plab[get(tt, 2)], o_tgt_m=get(tt, 3))  # 只用開局：對手側與本人側
+    np.savez_compressed(ROOT / "results/r_variants/m73_test.npz", qid=np.array([q for q, _ in test_games]),  # 寫出測試查詢的結果
+        hd=thd, target_black=np.array([g[1] for _, g in test_games]) == "B",  # 讓子數與目標是否執黑
+                        f_opp_lab=plab[get(to, 0)], f_opp_m=get(to, 1), f_opp_best=players[get(to, 0)],  # 融合：對手側與本人側
+                        f_tgt_lab=plab[get(tt, 0)], f_tgt_m=get(tt, 1), f_tgt_best=players[get(tt, 0)],  # 本人側第一名的等級、統計量與玩家
+                        o_opp_lab=plab[get(to, 2)], o_opp_m=get(to, 3), o_opp_best=players[get(to, 2)],  # 只用開局：對手側與本人側
+                        o_tgt_lab=plab[get(tt, 2)], o_tgt_m=get(tt, 3))  # 只用開局時本人側第一名的等級與統計量
     Path(ROOT / "results/r_variants/m73_fused_id.json").write_text(json.dumps(rep, indent=1))  # 寫出權重與準度報告
     log("written")  # 記錄報告已寫出
 

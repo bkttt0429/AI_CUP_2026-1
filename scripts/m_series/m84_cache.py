@@ -108,8 +108,10 @@ def main(shard, n_shards):  # 計算第 shard 個分片
         side[held_start + n_held:held_start + n_held + n_test] = 1  # 測試查詢的對手側標為 1
         qkey = np.array([keys[r] for r in qrow] * 2 + list(held_keys) + [""] * (2 * n_test))  # 查詢的棋局鍵，測試查詢留空字串
         qtest = np.full(n_queries, -1, np.int32)  # 對應的測試局索引，預設 -1 表示不是測試查詢
-        qtest[held_start + n_held:held_start + n_held + n_test] = qtest[held_start + n_held + n_test:] = np.arange(n_test)  # 測試查詢兩側各填入對應的測試局索引
-        np.savez_compressed(CACHE / "queries.npz", qkey=qkey, qtest=qtest, side=side, net=net, excl=excl, players=players, plab=plab, Q=n_val, H=n_held, T=n_test, held_truth=row_player[held], w5=sub_weights)  # 寫出查詢表
+        qtest[held_start + n_held:held_start + n_held  # 測試查詢兩側各填入對應的測試局索引
+            + n_test] = qtest[held_start + n_held + n_test:] = np.arange(n_test)  # 另一側的區段同樣填 0 到 n_test-1
+        np.savez_compressed(CACHE / "queries.npz", qkey=qkey, qtest=qtest, side=side, net=net, excl=excl,  # 寫出查詢表
+            players=players, plab=plab, Q=n_val, H=n_held, T=n_test, held_truth=row_player[held], w5=sub_weights)  # 玩家清單、標籤、各段查詢數、留出真值與子權重
         log(f"held-out block and the query table written ({n_queries} queries)")  # 記錄完成
     rest = np.concatenate([np.arange(held_start), np.arange(held_start + n_held, n_queries)])  # 留出局以外的查詢
     mine = np.array_split(rest, n_shards)[shard]  # 分成 n_shards 份後取本分片

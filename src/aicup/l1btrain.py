@@ -87,9 +87,12 @@ def caches_meta(cache_dirs, exclude_folds=()):  # 合併並核對多個快取的
     folds = sorted(seen - set(exclude))  # 實際用於訓練的折
     if not folds:  # 全部的折都被排除
         raise ValueError("every fold of the caches is excluded")  # 拒絕
-    return {"folds": folds, "max_games": metas[0].get("max_games"), "min_games": metas[0].get("min_games"), "side": cache_side(metas[0]),  # 合併後的 meta
+    return {"folds": folds, "max_games": metas[0].get("max_games"),  # 合併後的 meta
+        "min_games": metas[0].get("min_games"), "side": cache_side(metas[0]),  # 最少局數與快取屬於哪一側
             "excluded_folds": exclude, "cache_dirs": [str(d) for d in dirs],  # 排除的折與快取來源
-            "caches": [{"dir": str(d), **{k: m.get(k) for k in ("folds", "players", "games", "positions", "games_sha256", "model_input_config", "side")}}  # 每個快取的摘要
+            "caches": [{"dir": str(d), **{k: m.get(k)  # 每個快取的摘要
+                        for k in ("folds", "players", "games", "positions",  # 要保留的欄位：折、玩家、局數、局面數
+                            "games_sha256", "model_input_config", "side")}}  # 棋局雜湊、模型輸入設定與哪一側
                        for d, m in zip(dirs, metas)]}  # 逐一快取
 
 
@@ -145,7 +148,8 @@ def trunk_parameters(model, device):  # 找出會影響主幹輸出的參數
     model.zero_grad(set_to_none=True)  # 清掉舊的梯度
     bins = torch.zeros(1, 22, 19, 19, device=device)  # 一個空棋盤
     bins[:, 0] = 1.0  # 平面 0：所有點都在盤上
-    trunk, _, _, _ = trunk_features(model, bins, torch.zeros(1, 19, device=device), torch.zeros(1, dtype=torch.long, device=device),  # 探測用的前向計算
+    trunk, _, _, _ = trunk_features(model, bins, torch.zeros(1, 19, device=device),  # 探測用的前向計算
+        torch.zeros(1, dtype=torch.long, device=device),  # 落子顏色的索引，全為 0（黑）
                                     neutral_rows())  # 使用中性的 metadata
     trunk.sum().backward()  # 反向傳播到所有相關的參數
     names = {n for n, p in model.named_parameters() if p.grad is not None}  # 收到梯度者即為主幹參數
@@ -204,7 +208,8 @@ def _to_tensors(arrays, sel, device):  # 把選中的局面解壓成張量
 
 def _head_logps(model, heads, bins, globs, legal, target, color, rows, autocast, grad_trunk=False):  # 實際落子在各頭下的 log p
     """log p of each position's move under every head: [B, n_ranks]. grad_trunk: keep the trunk's graph (stage 2)."""
-    with torch.set_grad_enabled(grad_trunk and torch.is_grad_enabled()), torch.autocast("cuda", dtype=torch.bfloat16, enabled=autocast):  # 主幹只在第二階段保留梯度，CUDA 上用 bf16
+    with torch.set_grad_enabled(grad_trunk and torch.is_grad_enabled()), torch.autocast("cuda",  # 主幹只在第二階段保留梯度，CUDA 上用 bf16
+            dtype=torch.bfloat16, enabled=autocast):  # 型別為 bf16，依 autocast 決定是否啟用
         trunk, mask, mask_sum_hw, mask_sum = trunk_features(model, bins, globs, color, rows)  # 主幹特徵
     logits = heads(trunk.float(), mask.float(), mask_sum_hw.float(), mask_sum.float())  # 等級頭以 fp32 計算
     logp = masked_logp(logits, legal)  # 遮罩非法點
@@ -237,7 +242,8 @@ def evaluate_nll(model, heads, arrays, idx, cfg):  # 內層評估
     heads.eval()  # 切成評估模式
     me, world = _dist()  # 本行程的編號與總行程數
     with torch.no_grad():  # 只做推論
-        for bins, globs, legal, target, rank, color in batches(arrays, np.asarray(idx)[me::world], cfg.batch, None, device):  # 每個行程評估自己分到的局面
+        for bins, globs, legal, target, rank, color in batches(arrays,  # 每個行程評估自己分到的局面
+                np.asarray(idx)[me::world], cfg.batch, None, device):  # 本行程分到的索引、批次大小與裝置
             lp = _head_logps(model, heads, bins, globs, legal, target, color, rows, autocast).double()  # 以 float64 累加
             gen, disc, _ = position_losses(lp, rank, 0.0)  # NLL 與 CE
             r = rank.cpu().numpy()  # 每個局面的等級
@@ -245,7 +251,8 @@ def evaluate_nll(model, heads, arrays, idx, cfg):  # 內層評估
             np.add.at(dsums, r, disc.cpu().numpy())  # 依等級累加 CE
             np.add.at(counts, r, 1)  # 依等級計數
     if world > 1:  # 多個行程時合併結果
-        t = _all_reduce_(torch.as_tensor(np.concatenate([sums, dsums, counts.astype(np.float64)]), dtype=torch.float64, device=device))  # 三組數字一起加總
+        t = _all_reduce_(torch.as_tensor(np.concatenate([sums, dsums, counts.astype(np.float64)]),  # 三組數字一起加總
+                dtype=torch.float64, device=device))  # 以 float64 放到裝置上
         t = t.cpu().numpy()  # 搬回 CPU
         sums, dsums, counts = t[:N_RANKS], t[N_RANKS:2 * N_RANKS], np.rint(t[2 * N_RANKS:]).astype(np.int64)  # 拆回三組
     heads.train(was_training)  # 恢復原本的模式
@@ -283,7 +290,8 @@ def _cfg_key(cfg):  # 判斷檢查點是否屬於同一設定的鍵
     return {k: v for k, v in asdict(cfg).items() if k not in ("epochs", "patience", "device")}  # 可以延長或更換的欄位不列入比對
 
 
-def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_meta=None, init_heads=None, exclude_folds=(),  # 訓練等級頭的主函式
+def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True,  # 訓練等級頭的主函式
+        extra_meta=None, init_heads=None, exclude_folds=(),  # 附加 meta、起始等級頭與排除的折
                 folds_csv=FOLDS_CSV):  # 分折表路徑
     """Train RankHeads (and, with cfg.trunk_lr > 0, the trunk) on the cache; returns (heads with the best inner NLL,
     sidecar meta). init_heads: a RankHeads state_dict to start from (default: copies of model.policy_head). cache_dir may
@@ -299,7 +307,8 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
     drop = excluded_players(exclude_folds, folds_csv)  # 要排除的玩家
     games, arrays = read_caches(dirs, drop)  # 讀入所有局面
     if exclude_folds:  # 有排除折時記下實際的資料量
-        log(f"caches {[str(d) for d in dirs]}: folds {cache_meta['folds']} after leaving out {sorted(set(map(int, exclude_folds)))} "  # 快取、使用的折與排除的折
+        log(f"caches {[str(d) for d in dirs]}: folds {cache_meta['folds']} after leaving out "  # 快取、使用的折與排除的折
+            f"{sorted(set(map(int, exclude_folds)))} "  # 訊息接續：排除的折
             f"({len(drop)} players): {len(games)} games, {len(arrays['target'])} positions", flush=True)  # 排除的玩家數、局數與局面數
     train_rows, inner_rows = inner_split(games, cfg.inner_frac)  # 依玩家切出內層
     train_idx = positions_of(arrays, train_rows)  # 訓練局面
@@ -350,8 +359,10 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
     resumed_from = 0  # 從第幾步續跑
     if resume and ckpt_path.exists():  # 有檢查點就續跑
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)  # 讀入檢查點（含一般的 Python 物件）
-        if ck["cfg_key"] != _cfg_key(cfg) or ck["steps_per_epoch"] != steps_per_epoch or ck.get("train_folds", cache_meta["folds"]) != cache_meta["folds"]:  # 設定、每 epoch 步數或訓練折不同
-            raise ValueError(f"{ckpt_path}: checkpoint of another run (batch, lr, trunk_lr, seed, world size, inner split, cache or "  # 拒絕其他執行的檢查點
+        if ck["cfg_key"] != _cfg_key(cfg) or ck["steps_per_epoch"] != steps_per_epoch or ck.get("train_folds",  # 設定、每 epoch 步數或訓練折不同
+                cache_meta["folds"]) != cache_meta["folds"]:  # 舊檢查點沒記訓練折時視為相同
+            raise ValueError(  # 拒絕其他執行的檢查點
+                f"{ckpt_path}: checkpoint of another run (batch, lr, trunk_lr, seed, world size, inner split, cache or "  # 訊息開頭：可能不同的設定項目
                              "folds differ); delete it or pass --overwrite")  # 提示處理方式
         heads.load_state_dict(ck["heads"])  # 還原等級頭
         if train_trunk:  # 第二階段
@@ -376,9 +387,11 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         epoch = step / steps_per_epoch  # 目前的 epoch（可為小數）
         state["history"].append((epoch, res["objective"]))  # 記錄目標值
         state.setdefault("history_detail", []).append((epoch, res["nll"], res["disc"]))  # 記錄 NLL 與 CE 的細節
-        improved = state["best"] is None or (np.isfinite(res["objective"]) and res["objective"] < state["best"]["objective"])  # 是否比目前最佳更好
+        improved = state["best"] is None or (np.isfinite(res["objective"])  # 是否比目前最佳更好
+            and res["objective"] < state["best"]["objective"])  # 目標值有限且低於目前最佳
         if improved:  # 有改善
-            state["best"] = {"nll": res["nll"], "disc": res["disc"], "objective": res["objective"], "step": step, **snapshot(),  # 保存最佳的權重與分數
+            state["best"] = {"nll": res["nll"], "disc": res["disc"],  # 保存最佳的權重與分數
+                "objective": res["objective"], "step": step, **snapshot(),  # 目標值、步數與權重快照
                              "by_rank": res["nll_by_rank"], "ranks_present": res["ranks_present"]}  # 每級的 NLL 與有局面的等級
             state["since_improvement"] = 0  # 重設計數
         else:  # 沒有改善
@@ -403,7 +416,8 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
             if len(sel):  # 這個行程有局面
                 bins, globs, legal, target, rank, color = _to_tensors(arrays, sel, device)  # 解壓成張量
                 w = torch.from_numpy(weight_of[sel]).to(device)  # 這批局面的權重
-                lp = _head_logps(model, heads, bins, globs, legal, target, color, rows, autocast, grad_trunk=train_trunk)  # 各頭的 log p
+                lp = _head_logps(model, heads, bins, globs, legal, target,  # 各頭的 log p
+                    color, rows, autocast, grad_trunk=train_trunk)  # 顏色、列索引、autocast 與主幹是否保留梯度
                 _, _, per = position_losses(lp, rank, cfg.disc_weight)  # 逐局面的總損失
                 w_sum = _all_reduce_(w.sum().detach().clone())  # 全域的權重總和
                 loss = (per * w).sum() / w_sum  # 以全域權重總和正規化
@@ -447,15 +461,18 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         obj_init, obj_best = state["history"][0][1], best.get("objective", best["nll"])  # 起點與最佳的目標值
         by_rank, present = best["by_rank"], best["ranks_present"]  # 最佳時的每級 NLL
     else:  # 沒有內層：保留最後的權重
-        best_epoch, nll_init, nll_best, by_rank, present = state["step"] / steps_per_epoch, None, None, [None] * N_RANKS, []  # 沒有內層分數
+        best_epoch, nll_init, nll_best, by_rank, present = (state["step"] / steps_per_epoch,  # 沒有內層分數
+            None, None, [None] * N_RANKS, [])  # 其餘皆為 None 或空清單
         disc_init = disc_best = obj_init = obj_best = None  # 其餘欄位也留空
     heads.eval()  # 切成推論模式
     per_rank = np.bincount(arrays["rank_idx"][train_idx], minlength=N_RANKS)  # 每級的訓練局面數
-    meta = {"train_cfg": asdict(cfg), "train_folds": cache_meta["folds"], "max_games": cache_meta.get("max_games"), "side": cache_side(cache_meta),  # 設定與資料來源
+    meta = {"train_cfg": asdict(cfg), "train_folds": cache_meta["folds"],  # 設定與資料來源
+        "max_games": cache_meta.get("max_games"), "side": cache_side(cache_meta),  # 每人局數上限與快取屬於哪一側
             "n_train_positions": int(len(train_idx)), "n_inner_positions": int(len(inner_idx)),  # 訓練與內層的局面數
             "per_rank_positions": {lv: int(per_rank[k]) for k, lv in enumerate(LEVELS)},  # 每級的局面數
             "inner_nll_init": nll_init, "inner_nll_best": nll_best, "inner_nll_best_by_rank": by_rank,  # 內層 NLL 的起點與最佳
-            "inner_disc_init": disc_init, "inner_disc_best": disc_best, "inner_objective_init": obj_init, "inner_objective_best": obj_best,  # CE 與目標值的起點與最佳
+            "inner_disc_init": disc_init, "inner_disc_best": disc_best,  # CE 與目標值的起點與最佳
+            "inner_objective_init": obj_init, "inner_objective_best": obj_best,  # 目標值的起點與最佳
             "best_epoch": best_epoch, "stopped_early": bool(state["stopped_early"]),  # 最佳 epoch 與是否提早停止
             "inner_ranks_present": present, "history": [(float(e), float(v)) for e, v in state["history"]],  # 內層出現的等級與評估歷史
             "steps_per_epoch": steps_per_epoch, "steps_run": int(state["step"]), "resumed_from_step": int(resumed_from),  # 步數資訊
@@ -463,8 +480,10 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
             "selection": "inner NLL" if cfg.disc_weight <= 0 else f"inner NLL + {cfg.disc_weight:g} x rank CE",  # 選模的依據
             "history_detail": [(float(e), float(n), float(d)) for e, n, d in state.get("history_detail", [])],  # 評估歷史的細節
             "n_trunk_params": int(sum(p.numel() for p in trunk_params)),  # 微調的主幹參數量
-            "wall_seconds": time.time() - t_start, "cache_dir": str(dirs[0]) if len(dirs) == 1 else [str(d) for d in dirs],  # 耗時與快取來源
-            "cache_dirs": [str(d) for d in dirs], "excluded_folds": sorted({int(f) for f in exclude_folds}), "cache_meta": cache_meta,  # 快取清單、排除的折與合併後的 meta
+            "wall_seconds": time.time() - t_start,  # 耗時與快取來源
+            "cache_dir": str(dirs[0]) if len(dirs) == 1 else [str(d) for d in dirs],  # 單一快取給字串，多個給清單
+            "cache_dirs": [str(d) for d in dirs],  # 快取清單、排除的折與合併後的 meta
+            "excluded_folds": sorted({int(f) for f in exclude_folds}), "cache_meta": cache_meta,  # 排除的折與合併後的 meta
             "n_games": int(len(games)), "n_players": int(games["player_id"].nunique()),  # 局數與玩家數
             "head_init": "humanv0_policy_head", **(extra_meta or {})}  # 等級頭起點的標記與呼叫端附加的資訊
     if process_index == 0:  # 只有 rank 0 寫檔
@@ -478,7 +497,8 @@ def _cache_meta(cache_dir):  # 讀取快取的 meta.json
     out-of-fold check of l1b_score.py, depend on it -- run l1b_build_cache.py --merge-meta after a sharded build)."""
     p = Path(cache_dir) / "meta.json"  # meta 檔的路徑
     if not p.exists():  # 沒有 meta.json（分片建立的快取要先以 --merge-meta 合併）
-        raise ValueError(f"{p} is missing: a sharded cache needs `l1b_build_cache.py --out {cache_dir} --merge-meta` first")  # 提示先合併 meta
+        raise ValueError(  # 提示先合併 meta
+            f"{p} is missing: a sharded cache needs `l1b_build_cache.py --out {cache_dir} --merge-meta` first")  # 訊息：分片快取要先執行 --merge-meta
     meta = json.loads(p.read_text())  # 讀入 meta
     if not meta.get("folds"):  # 沒有記錄折
         raise ValueError(f"{p} has no folds; the heads' train_folds would be unknown")  # 拒絕
@@ -487,4 +507,5 @@ def _cache_meta(cache_dir):  # 讀取快取的 meta.json
 
 def cache_summary(games):  # 快取的規模摘要
     """Players, games, positions of a cache's games table (for logs)."""
-    return {"players": int(games["player_id"].nunique()), "games": int(len(games)), "positions": int(pd.to_numeric(games["n_moves"]).sum())}  # 玩家數、局數與局面數
+    return {"players": int(games["player_id"].nunique()), "games": int(len(games)),  # 玩家數、局數與局面數
+        "positions": int(pd.to_numeric(games["n_moves"]).sum())}  # 各局手數加總為局面數

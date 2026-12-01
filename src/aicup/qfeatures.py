@@ -17,7 +17,8 @@ def sum_cols(profiles):  # 評分表的總和欄名
 
 def feature_names(profiles):  # 題目特徵的欄名
     """question_features' layout for `profiles`: rel_<p> per profile, then the six curve and evidence features."""
-    return [f"rel_{p}" for p in profiles] + ["best_logp", "pmi_sum", "peak_interp", "log_moves", "log_games", "game_argmax_std"]  # 每個剖面一欄，再加六欄
+    return [f"rel_{p}" for p in profiles] + ["best_logp", "pmi_sum",  # 每個剖面一欄，再加六欄
+        "peak_interp", "log_moves", "log_games", "game_argmax_std"]  # 峰值內插、手數與局數的對數、各局最佳剖面的標準差
 
 
 SUM_COLS = sum_cols(PROFILES)  # 18 個 Human SL 剖面的總和欄
@@ -61,7 +62,8 @@ def build_matrix(games, questions, profiles=PROFILES):  # 整批題目的特徵�
     sums = g[sum_cols(profiles)].to_numpy(dtype=float)  # 每局各剖面（或等級頭）的總和
     n = g["n_moves"].to_numpy(dtype=float)  # 每局手數
     row = {k: i for i, k in enumerate(g.index)}  # 棋局鍵轉列號
-    X = np.stack([question_features(sums[idx], n[idx]) for idx in ([row[k] for k in keys] for keys in questions["game_keys"])])  # 逐題計算特徵
+    X = np.stack([question_features(sums[idx], n[idx])  # 逐題計算特徵
+            for idx in ([row[k] for k in keys] for keys in questions["game_keys"])])  # 把每題的局鍵換成列號
     if "rank" in questions:  # 有等級欄的題目（訓練或驗證）
         y = questions["rank"].map(RANK_TO_IDX).fillna(-1).astype(int).to_numpy()  # 等級轉索引，未知為 -1
     else:  # 測試題沒有等級欄

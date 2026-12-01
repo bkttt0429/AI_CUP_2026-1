@@ -21,12 +21,17 @@ def main():  # 產生第 21–40 局的鍵清單與報告
     ap.add_argument("--out", required=True)  # 鍵清單 CSV 的輸出路徑
     ap.add_argument("--report", required=True)  # 報告 JSON 的輸出路徑
     ap.add_argument("--max-games", type=int, default=40)  # 每位玩家取到排列的第幾局（預設 40）
-    ap.add_argument("--base-games", type=int, default=20, help="the games already scored (positions 1..base of the permutation); the extra keys are base+1..max")  # 已評分的局數（預設為排列的前 20 局）
+    ap.add_argument("--base-games", type=int, default=20,  # 已評分的局數（預設為排列的前 20 局）
+        help="the games already scored (positions 1..base of the permutation); the extra keys are base+1..max")  # 說明文字：新增的鍵是第 base+1 到 max 局
     args = ap.parse_args()  # 解析參數
     games, folds = player_games(), pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 全部訓練對局與玩家分折表
     counts = games.groupby("player_id").size()  # 每位玩家的局數
-    rep = {"players": int(len(counts)), "games": int(len(games)), "games_per_player_quantiles": {str(q): float(counts.quantile(q)) for q in (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99)},  # 報告：玩家數、局數、每人局數的分位數
-           "players_with_le_base_games": int((counts <= args.base_games).sum()), "players_with_ge_max_games": int((counts >= args.max_games).sum()), "base_games": args.base_games, "max_games": args.max_games, "folds": {}}  # 局數不超過 20／至少 40 的玩家數與設定
+    rep = {"players": int(len(counts)), "games": int(len(games)),  # 報告：玩家數、局數、每人局數的分位數
+        "games_per_player_quantiles": {str(q): float(counts.quantile(q))  # 每人局數的各分位數
+            for q in (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99)},  # 走訪 1% 到 99% 共八個分位點
+           "players_with_le_base_games": int((counts <= args.base_games).sum()),  # 局數不超過 20／至少 40 的玩家數與設定
+           "players_with_ge_max_games": int((counts >= args.max_games).sum()),  # 局數達 max_games 以上的玩家數
+           "base_games": args.base_games, "max_games": args.max_games, "folds": {}}  # 兩個設定值與待填的各折欄位
     rows = []  # 鍵清單的各列
     for fold in (0, 1, 2, 3, 4):  # 折 0–4
         base = fold_players(games, folds, fold, max_games=args.base_games)  # 已評分的 20 局抽樣

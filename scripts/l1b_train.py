@@ -63,9 +63,11 @@ def load_trunk(ckpt, model_config, device):  # 載入主幹模型
 
 def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
-    parser.add_argument("--cache", required=True, nargs="+", help="one or more featcache directories, read as one cache")  # 局面快取資料夾（可多個）
+    parser.add_argument("--cache", required=True, nargs="+",  # 局面快取資料夾（可多個）
+        help="one or more featcache directories, read as one cache")  # 說明：多個資料夾視為同一個快取
     parser.add_argument("--exclude-folds", type=int, nargs="*", default=[],  # 交叉擬合時排除的折
-                    help="leave out the games of these folds' players (cross-fit, issue #16); train_folds = the caches' folds minus these")  # 側檔的訓練折 = 快取的折減去這些折
+                    help="leave out the games of these folds' players (cross-fit, issue #16); train_folds = the "  # 側檔的訓練折 = 快取的折減去這些折
+                    "caches' folds minus these")  # 說明後半：快取的折扣掉這些折
     parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
     parser.add_argument("--out", required=True, help="heads .pt (the .json sidecar goes next to it)")  # 等級頭的輸出檔
     parser.add_argument("--ckpt", default=str(CKPT))  # 主幹的檢查點
@@ -79,13 +81,17 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--inner-max-positions", type=int, default=HeadsCfg.inner_max_positions)  # 內部評估的局面上限
     parser.add_argument("--seed", type=int, default=HeadsCfg.seed)  # 隨機種子
     parser.add_argument("--device", default="cuda")  # 訓練用的裝置
-    parser.add_argument("--trunk-lr", type=float, default=HeadsCfg.trunk_lr, help="> 0: fine-tune the trunk at this lr (stage 2)")  # 主幹的學習率（> 0 才微調）
-    parser.add_argument("--init-heads", default=None, help="start from this saved run's .pt: its heads and, for a stage-2 run, its fine-tuned trunk")  # 以已存的等級頭為起點（第二階段的檔連同微調主幹）
+    parser.add_argument("--trunk-lr", type=float, default=HeadsCfg.trunk_lr,  # 主幹的學習率（> 0 才微調）
+        help="> 0: fine-tune the trunk at this lr (stage 2)")  # 說明：大於 0 即以此學習率微調主幹
+    parser.add_argument("--init-heads", default=None,  # 以已存的等級頭為起點（第二階段的檔連同微調主幹）
+        help="start from this saved run's .pt: its heads and, for a stage-2 run, its fine-tuned trunk")  # 說明：沿用該檔的等級頭，第二階段檔另含主幹
     parser.add_argument("--disc-weight", type=float, default=HeadsCfg.disc_weight,  # 鑑別式損失的權重
-                    help="> 0: add this x the rank cross-entropy of the heads' log p to the loss and to the selection objective")  # 等級交叉熵乘上此權重，加進損失與選模目標
+                    help="> 0: add this x the rank cross-entropy of the heads' log p to the loss and to the selection "  # 等級交叉熵乘上此權重，加進損失與選模目標
+                    "objective")  # 說明結尾：選模目標
     parser.add_argument("--check-init", action="store_true")  # 只檢查初始化是否等同原 policy
     parser.add_argument("--overwrite", action="store_true", help="replace an existing output and its checkpoint")  # 覆寫既有輸出並丟棄其檢查點
-    parser.add_argument("--extend", action="store_true", help="continue a finished run from its kept checkpoint (e.g. more --epochs)")  # 從保留的檢查點延長訓練
+    parser.add_argument("--extend", action="store_true",  # 從保留的檢查點延長訓練
+        help="continue a finished run from its kept checkpoint (e.g. more --epochs)")  # 說明：從保留的檢查點接續，例如加大 --epochs
     args = parser.parse_args(argv)  # 解析參數
     world = int(os.environ.get("WORLD_SIZE", "1"))  # torchrun 的行程總數
     if world > 1:  # torchrun：每張 GPU 一個行程
@@ -109,20 +115,24 @@ def main(argv=None):  # 命令列進入點
 
 def _run(args, process_rank):  # 實際的檢查或訓練流程
     out = Path(args.out)  # 輸出的等級頭檔
-    cfg = HeadsCfg(epochs=args.epochs, batch=args.batch, lr=args.lr, eval_every=args.eval_every, patience=args.patience, inner_frac=args.inner_frac,  # 由命令列參數組成訓練設定
-                   inner_max_positions=args.inner_max_positions, seed=args.seed, device=args.device, trunk_lr=args.trunk_lr,  # 內部評估、種子、裝置與主幹學習率
+    cfg = HeadsCfg(epochs=args.epochs, batch=args.batch, lr=args.lr,  # 由命令列參數組成訓練設定
+        eval_every=args.eval_every, patience=args.patience, inner_frac=args.inner_frac,  # 評估間隔、耐心值與內部驗證比例
+                   inner_max_positions=args.inner_max_positions,  # 內部評估、種子、裝置與主幹學習率
+                   seed=args.seed, device=args.device, trunk_lr=args.trunk_lr,  # 亂數種子、裝置與主幹學習率
                    disc_weight=args.disc_weight)  # 鑑別式損失的權重
     model, source, sha = load_trunk(args.ckpt, args.model_config, args.device)  # 載入主幹
     if args.check_init:  # 只做初始化檢查
         _, arrays = read_caches(args.cache)  # 讀入快取的局面
         heads = RankHeads(model.policy_head).to(args.device)  # 由模型的 policy head 複製出各等級頭
         worst = check_init(model, heads, arrays, np.arange(len(arrays["target"])), n=256)  # 前 256 個局面上的最大差異
-        print(f"max |Δ log p| between the copied heads and the model's rank-unknown policy on 256 positions: {worst:.3e} "  # 印出最大差異
+        print(  # 印出最大差異
+            f"max |Δ log p| between the copied heads and the model's rank-unknown policy on 256 positions: {worst:.3e} "  # 訊息：複製的頭與未知等級策略在 256 個局面的最大差
               f"({'ok' if worst <= INIT_TOL else 'FAIL'}, tolerance {INIT_TOL:g})")  # 以及是否在容許範圍內
         return 0 if worst <= INIT_TOL else 1  # 通過回傳 0，否則 1
     if out.exists() and not (args.overwrite or args.extend):  # 輸出已存在且未指定覆寫或延長
         if process_rank == 0:  # 只由 rank 0 印訊息
-            print(f"{out} exists; pass --overwrite to retrain (this also discards {out.name}.ckpt) or --extend to continue it", file=sys.stderr)  # 提示可用的選項
+            print(f"{out} exists; pass --overwrite to retrain (this also discards {out.name}.ckpt) or --extend to "  # 提示可用的選項
+                f"continue it", file=sys.stderr)  # 訊息結尾，寫到標準錯誤
         return 2  # 拒絕覆寫
     ckpt_path = out.with_name(out.name + ".ckpt")  # 訓練中的檢查點
     if args.overwrite and not args.extend and ckpt_path.exists() and process_rank == 0:  # 要重新訓練時
@@ -136,9 +146,11 @@ def _run(args, process_rank):  # 實際的檢查或訓練流程
         init, init_meta, _ = load_heads(args.init_heads, model, "cpu")  # 第二階段的檔也會把它的主幹載入 model
         init_state = init.state_dict()  # 前一階段的等級頭權重
         extra.update({"head_init": str(args.init_heads), "head_init_sha256": init_meta.get("state_sha256"),  # 記錄起點檔與其 sha256
-                      "head_init_trunk_sha256": init_meta.get("trunk_sha256"), "head_init_inner_nll_best": init_meta.get("inner_nll_best")})  # 以及起點的主幹雜湊與內部 NLL
+                      "head_init_trunk_sha256": init_meta.get("trunk_sha256"),  # 以及起點的主幹雜湊與內部 NLL
+                      "head_init_inner_nll_best": init_meta.get("inner_nll_best")})  # 起點等級頭的最佳內部 NLL
     try:  # 快取或折的設定有問題時改為回報錯誤
-        heads, meta = train_heads(model, args.cache, cfg, out, extra_meta=extra, init_heads=init_state, exclude_folds=args.exclude_folds,  # 訓練並寫出等級頭與側檔
+        heads, meta = train_heads(model, args.cache, cfg, out, extra_meta=extra,  # 訓練並寫出等級頭與側檔
+            init_heads=init_state, exclude_folds=args.exclude_folds,  # 起點的頭權重與要排除的折
                                   folds_csv=args.folds_csv)  # 排除折時用的分折表
     except ValueError as e:  # 設定不一致
         if process_rank == 0:  # 只由 rank 0 印訊息
@@ -146,11 +158,14 @@ def _run(args, process_rank):  # 實際的檢查或訓練流程
         return 2  # 結束碼 2 表示輸入有誤
     if process_rank == 0:  # 只由 rank 0 印摘要
         fmt = lambda v: "-" if v is None else f"{v:.4f}"  # noqa: E731  數值格式化（缺值印 -）
-        print(f"wrote {out} (train_folds {meta['train_folds']}): inner NLL {fmt(meta['inner_nll_init'])} -> {fmt(meta['inner_nll_best'])} at epoch {meta['best_epoch']:.2f}"  # 輸出檔、訓練折與內部 NLL 的變化
+        print(f"wrote {out} (train_folds {meta['train_folds']}): inner NLL {fmt(meta['inner_nll_init'])} -> "  # 輸出檔、訓練折與內部 NLL 的變化
+            f"{fmt(meta['inner_nll_best'])} at epoch {meta['best_epoch']:.2f}"  # 訊息續：最佳內部 NLL 與所在 epoch
               + (f" (objective {fmt(meta['inner_objective_init'])} -> {fmt(meta['inner_objective_best'])}, rank CE "  # 有鑑別式損失時另印目標函數
              f"{fmt(meta['inner_disc_init'])} -> {fmt(meta['inner_disc_best'])})" if cfg.disc_weight > 0 else "")  # 以及等級交叉熵的變化
-          + f", {'stopped early' if meta['stopped_early'] else 'ran to the end'}, {meta['steps_run']} steps, {meta['wall_seconds']:.0f} s"  # 是否提前停止、步數與耗時
-              + (f", trunk fine-tuned ({meta['n_trunk_params']} parameters, lr {cfg.trunk_lr:g}), world {meta['world_size']}"  # 微調主幹時另印參數量與學習率
+          + f", {'stopped early' if meta['stopped_early'] else 'ran to the end'}, {meta['steps_run']} steps, "  # 是否提前停止、步數與耗時
+            f"{meta['wall_seconds']:.0f} s"  # 訊息續：訓練耗時秒數
+              + (f", trunk fine-tuned ({meta['n_trunk_params']} parameters, lr {cfg.trunk_lr:g}), world "  # 微調主幹時另印參數量與學習率
+                  f"{meta['world_size']}"  # 訊息續：分散式訓練的行程數 world_size
                  if meta["trunk_trained"] else ""))  # 只在主幹有訓練時才印
     return 0  # 正常結束
 

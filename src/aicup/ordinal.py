@@ -66,7 +66,8 @@ class CoralMLP:  # CORAL 序數模型
 
     def fit(self, X, y, w=None):  # 訓練
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
-        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
+        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y))  # 未給權重時預設類別平衡
+            if w is None else np.asarray(w, float))  # 未給權重且不平衡時全為 1，否則用傳入的權重
         self.mean, self.std = _standardise(X)  # 記下標準化統計量
         Xt = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
         wt = torch.tensor(w, dtype=torch.float64)  # 權重張量
@@ -76,7 +77,8 @@ class CoralMLP:  # CORAL 序數模型
         for _ in range(self.epochs):  # 固定 epoch 數
             opt.zero_grad()  # 清除梯度
             bce = torch.nn.functional.binary_cross_entropy_with_logits(self.net(Xt), T, reduction="none").mean(dim=1)  # 每個門檻一個 BCE，對門檻取平均
-            loss = (bce * wt).sum() / wt.sum() + self.l2 * sum((p ** 2).sum() for n, p in self.net.named_parameters() if "weight" in n)  # 加權平均加權重的 L2
+            loss = (bce * wt).sum() / wt.sum() + self.l2 * sum((p ** 2).sum()  # 加權平均加權重的 L2
+                for n, p in self.net.named_parameters() if "weight" in n)  # 只對名稱含 weight 的參數計算
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數
         return self  # 回傳模型本身
@@ -84,14 +86,17 @@ class CoralMLP:  # CORAL 序數模型
     def exceed_proba(self, X):  # 超越機率
         """P(y > k) [N, K-1]."""
         with torch.no_grad():  # 推論不需梯度
-            return torch.sigmoid(self.net(torch.tensor((np.asarray(X, dtype=float) - self.mean) / self.std, dtype=torch.float64)))  # 標準化後算 logits 再取 sigmoid
+            return torch.sigmoid(self.net(torch.tensor((np.asarray(X, dtype=float) - self.mean) / self.std,  # 標準化後算 logits 再取 sigmoid
+                        dtype=torch.float64)))  # 輸入轉成 float64 張量
 
     def predict_proba(self, X):  # 預測類別機率
         return _class_probs_from_exceed(self.exceed_proba(X)).numpy()  # 超越機率相減得類別機率
 
     def state_dict(self):  # 可寫入 JSON 的狀態
-        return {"type": "coral", "hidden": self.hidden, "l2": self.l2, "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 模型類型與超參數
-                "mean": self.mean.tolist(), "std": self.std.tolist(), "params": {k: v.tolist() for k, v in self.net.state_dict().items()}}  # 標準化統計量與網路參數
+        return {"type": "coral", "hidden": self.hidden, "l2": self.l2,  # 模型類型與超參數
+            "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 訓練 epoch 數、學習率與種子
+                "mean": self.mean.tolist(), "std": self.std.tolist(),  # 標準化統計量與網路參數
+                "params": {k: v.tolist() for k, v in self.net.state_dict().items()}}  # 網路各層參數轉成清單
 
 
 class _Link(torch.nn.Module):  # 累積 logit 連結
@@ -104,7 +109,8 @@ class _Link(torch.nn.Module):  # 累積 logit 連結
         self.a_raw = torch.nn.Parameter(torch.tensor(float(_inverse_softplus(slope)), dtype=torch.float64))  # 斜率 a 的原始參數
 
     def thresholds(self):  # 遞增的門檻 theta
-        return self.theta0 + torch.cat([torch.zeros(1, dtype=torch.float64), torch.cumsum(torch.nn.functional.softplus(self.d), 0)])  # 由 theta0 依序加上正的間距
+        return self.theta0 + torch.cat([torch.zeros(1, dtype=torch.float64),  # 由 theta0 依序加上正的間距
+                torch.cumsum(torch.nn.functional.softplus(self.d), 0)])  # softplus 後的正間距逐項累加
 
     def scale(self):  # 正的斜率 a
         return torch.nn.functional.softplus(self.a_raw) + 1e-6  # softplus 再加一點，保證 a > 0
@@ -125,11 +131,13 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
 
     def _net(self, n_in):  # 建立網路
         torch.manual_seed(self.seed)  # 固定初始化，結果可重現
-        return torch.nn.Sequential(torch.nn.Linear(n_in, self.hidden), torch.nn.ReLU(), torch.nn.Linear(self.hidden, 1)).double()  # 輸出一個純量棋力 s(x)
+        return torch.nn.Sequential(torch.nn.Linear(n_in, self.hidden),  # 輸出一個純量棋力 s(x)
+            torch.nn.ReLU(), torch.nn.Linear(self.hidden, 1)).double()  # ReLU 後接輸出一維的線性層，用雙精度
 
     def fit(self, X, y, w=None):  # 訓練
         X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=int)  # 特徵與標籤
-        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y)) if w is None else np.asarray(w, float))  # 未給權重時預設類別平衡
+        w = class_weights(y) if (w is None and self.balanced) else (np.ones(len(y))  # 未給權重時預設類別平衡
+            if w is None else np.asarray(w, float))  # 未給權重且不平衡時全為 1，否則用傳入的權重
         self.mean, self.std = _standardise(X)  # 記下標準化統計量
         scaled_inputs = torch.tensor((X - self.mean) / self.std, dtype=torch.float64)  # 標準化後的特徵張量
         sample_weights = torch.tensor(w, dtype=torch.float64)  # 權重張量
@@ -150,7 +158,8 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
             opt.zero_grad()  # 清除梯度
             s = self.net(scaled_inputs)[:, 0]  # 每個題目的棋力分數
             nll = -torch.nn.functional.logsigmoid(sign * (s[it] - s[jt]))  # Bradley-Terry 負對數似然
-            loss = (nll * pw).sum() / pw.sum() + self.l2 * sum((p ** 2).sum() for nm, p in self.net.named_parameters() if "weight" in nm)  # 加權平均加權重的 L2
+            loss = (nll * pw).sum() / pw.sum() + self.l2 * sum((p ** 2).sum()  # 加權平均加權重的 L2
+                for nm, p in self.net.named_parameters() if "weight" in nm)  # 只對名稱含 weight 的參數計算
             loss.backward()  # 反向傳播
             opt.step()  # 更新參數
         with torch.no_grad():  # 擬合連結前不需梯度
@@ -176,7 +185,8 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
     def score(self, X):  # 棋力分數
         """The strength score s(x) [N]."""
         with torch.no_grad():  # 推論不需梯度
-            return self.net(torch.tensor((np.asarray(X, dtype=float) - self.mean) / self.std, dtype=torch.float64))[:, 0].numpy()  # 標準化後算純量分數
+            return self.net(torch.tensor((np.asarray(X, dtype=float) - self.mean) / self.std, dtype=torch.float64))[:,  # 標準化後算純量分數
+                0].numpy()  # 取第 0 欄並轉成 numpy 陣列
 
     def predict_proba(self, X):  # 預測類別機率
         with torch.no_grad():  # 推論不需梯度
@@ -184,8 +194,10 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
             return self.link.class_proba(s).numpy()  # 經連結轉成類別機率
 
     def state_dict(self):  # 可寫入 JSON 的狀態
-        return {"type": "bt", "hidden": self.hidden, "l2": self.l2, "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 模型類型與超參數
-                "pairs": self.pairs, "link_epochs": self.link_epochs, "mean": self.mean.tolist(), "std": self.std.tolist(),  # 配對設定與標準化統計量
+        return {"type": "bt", "hidden": self.hidden, "l2": self.l2,  # 模型類型與超參數
+            "epochs": self.epochs, "lr": self.lr, "seed": self.seed,  # 訓練 epoch 數、學習率與種子
+                "pairs": self.pairs, "link_epochs": self.link_epochs,  # 配對設定與標準化統計量
+                "mean": self.mean.tolist(), "std": self.std.tolist(),  # 標準化的平均與標準差
                 "params": {k: v.tolist() for k, v in self.net.state_dict().items()},  # 網路參數
                 "link": {k: v.tolist() for k, v in self.link.state_dict().items()}}  # 連結參數
 
@@ -193,13 +205,15 @@ class PairwiseScoreMLP:  # Bradley-Terry 成對棋力模型
 def from_state(state):  # 由 state_dict 還原模型
     """Restore a CoralMLP / PairwiseScoreMLP, or delegate to rankmodel.from_state for its types."""
     if state["type"] == "coral":  # CORAL 模型
-        model = CoralMLP(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"], lr=state["lr"], seed=state["seed"])  # 還原超參數
+        model = CoralMLP(hidden=state["hidden"], l2=state["l2"],  # 還原超參數
+            epochs=state["epochs"], lr=state["lr"], seed=state["seed"])  # epoch 數、學習率與種子
         model.mean, model.std = np.array(state["mean"], dtype=float), np.array(state["std"], dtype=float)  # 標準化統計量
         model.net = model._net(len(model.mean))  # 依輸入維度建立網路
         model.net.load_state_dict({k: torch.tensor(v, dtype=torch.float64) for k, v in state["params"].items()})  # 載入網路參數
         return model  # 還原好的模型
     if state["type"] == "bt":  # Bradley-Terry 模型
-        model = PairwiseScoreMLP(hidden=state["hidden"], l2=state["l2"], epochs=state["epochs"], lr=state["lr"], seed=state["seed"], pairs=state["pairs"],  # 還原超參數
+        model = PairwiseScoreMLP(hidden=state["hidden"], l2=state["l2"],  # 還原超參數
+            epochs=state["epochs"], lr=state["lr"], seed=state["seed"], pairs=state["pairs"],  # epoch 數、學習率、種子與配對設定
                              link_epochs=state["link_epochs"])  # 連結的 epoch 數
         model.mean, model.std = np.array(state["mean"], dtype=float), np.array(state["std"], dtype=float)  # 標準化統計量
         model.net = model._net(len(model.mean))  # 依輸入維度建立網路
@@ -210,4 +224,5 @@ def from_state(state):  # 由 state_dict 還原模型
     return rankmodel.from_state(state)  # 其他類型交給 rankmodel
 
 
-MODELS = {"mlp": lambda: rankmodel.MLPModel(hidden=32), "coral": lambda: CoralMLP(hidden=32), "bt": lambda: PairwiseScoreMLP(hidden=32)}  # experiments/ordinal_check.py 比較的三個最後一層
+MODELS = {"mlp": lambda: rankmodel.MLPModel(hidden=32),  # experiments/ordinal_check.py 比較的三個最後一層
+    "coral": lambda: CoralMLP(hidden=32), "bt": lambda: PairwiseScoreMLP(hidden=32)}  # CORAL 與成對比較兩種最後一層

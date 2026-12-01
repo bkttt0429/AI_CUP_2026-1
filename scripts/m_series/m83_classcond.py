@@ -57,7 +57,8 @@ def evidence(query_table, val_fold, kappa="pooled"):  # 第 val_fold 折每局�
     edges, cal, band_all, g_all = s2.fit(query_table, tr)  # 以其餘三折校準，得到界線、校準表與全部查詢的帶和分組
     fold_queries = np.flatnonzero(query_table["fold"] == val_fold)  # 本折的查詢
     tb = query_table["target_black"][fold_queries]  # 本折查詢的本人執色
-    band = np.where(tb, np.searchsorted(edges[False], query_table["opp_m"][fold_queries]), np.searchsorted(edges[True], query_table["opp_m"][fold_queries]))  # 對手查詢的帶（對手執另一色）
+    band = np.where(tb, np.searchsorted(edges[False], query_table["opp_m"][fold_queries]),  # 對手查詢的帶（對手執另一色）
+        np.searchsorted(edges[True], query_table["opp_m"][fold_queries]))  # 目標執白時對手執黑，用黑方的分位邊界
     g = s2.group_of(query_table["hd"][fold_queries], tb)  # 分組（依讓子數與本人執色）
     lab = query_table["opp_lab"][fold_queries]  # 對手的配對標籤
     out = np.zeros((len(fold_queries), 10))  # 每局對數證據的輸出，先填 0
@@ -72,21 +73,25 @@ def evidence(query_table, val_fold, kappa="pooled"):  # 第 val_fold 折每局�
 
 def main():  # 命令列進入點
     d = dict(np.load(ROOT / "results/r_variants/m82_val.npz"))  # 讀入 M82 的驗證查詢表
-    z = {**{k: d[k] for k in ("key", "pid", "fold", "y", "hd", "target_black")}, "opp_lab": d["f5e_opp_lab"], "opp_m": d["f5e_opp_m"], "imp_lab": d["f5e_imp_lab"], "imp_m": d["f5e_imp_m"]}  # 共用欄位加上五成分加配對器（f5e_）這個識別器的欄位
+    z = {**{k: d[k] for k in ("key", "pid", "fold", "y", "hd", "target_black")}, "opp_lab": d["f5e_opp_lab"],  # 共用欄位加上五成分加配對器（f5e_）這個識別器的欄位
+        "opp_m": d["f5e_opp_m"], "imp_lab": d["f5e_imp_lab"], "imp_m": d["f5e_imp_m"]}  # f5e_ 的對手 margin 與冒充者標籤、margin
     VAR = {"pooled": "pooled", "truncated": None, "class": KAPPA}  # 三種證據：共用、只截斷、條件化，各自的 kappa 設定
     variant_evidence = {name: {v: evidence(z, v, kap) for v in FOLDS} for name, kap in VAR.items()}  # 每種證據每折各算一次
     R, cal = variant_evidence["class"][FOLDS[0]][1]  # 給第 1 折用（以其餘三折校準）的條件化表與校準
     Rp = variant_evidence["truncated"][FOLDS[0]][1][0]  # 給第 1 折用的截斷表（只截斷、不條件化）
-    print("HD0 evidence ratio K_c(l) / P0_c(l), rows = target class, columns = matched label (fold 1's calibration); class-conditional | pooled, truncated:")  # 表格標題
+    print("HD0 evidence ratio K_c(l) / P0_c(l), rows = target class, columns = matched label (fold 1's calibration); "  # 表格標題
+        "class-conditional | pooled, truncated:")  # 標題後半：條件化與合併截斷兩版並列
     for c in range(10):  # 逐一目標等級
-        print(f"  {LEVELS[c]:>2s} " + " ".join(f"{x:5.2f}" for x in R[0][c]) + "   | " + " ".join(f"{x:5.2f}" for x in Rp[0][c]))  # 印出條件化與截斷兩版的這一列
+        print(f"  {LEVELS[c]:>2s} " + " ".join(f"{x:5.2f}" for x in R[0][c])  # 印出條件化與截斷兩版的這一列
+            + "   | " + " ".join(f"{x:5.2f}" for x in Rp[0][c]))  # 分隔線後接合併截斷版的同一列
     rep = {}  # 報告
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
         variant_scores = {name: [] for name in (*VAR, "base")}  # 各證據版本與基礎集成的逐題得分
         fold_truths, fold_n_games, pids = [], [], []  # 各折的真值、局數與玩家
         for v in FOLDS:  # 逐一驗證折
             truth, n_games, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
-            base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in s2.STD for s in seeds], axis=0)  # 標準成員的折外機率平均
+            base_proba = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的折外機率平均
+                    for arm in s2.STD for s in seeds], axis=0)  # 走訪標準結構與指定種子，沿成員軸平均
             variant_scores["base"].append(SM[(base_proba @ SM).argmax(1), truth])  # 基礎集成的期望分決策得分
             fold_truths.append(np.asarray(truth))  # 收集本折的真值
             fold_n_games.append(np.asarray(n_games))  # 收集本折的局數
@@ -104,10 +109,15 @@ def main():  # 命令列進入點
         res = {}  # 本組種子的結果
 
         def cmp(variant, ref_variant, label):  # 配對比較兩個版本
-            dd = paired_diff(np.concatenate(variant_scores[variant]), np.concatenate(variant_scores[ref_variant]), truth, pid, n_games, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap 的差與信賴區間
-            pf = [balanced_mean_over_n(x, yy, nn, sizes=SIZES) - balanced_mean_over_n(w, yy, nn, sizes=SIZES) for x, w, yy, nn in zip(variant_scores[variant], variant_scores[ref_variant], fold_truths, fold_n_games)]  # 各折類別平衡分數的差
+            dd = paired_diff(np.concatenate(variant_scores[variant]),  # 玩家層配對 bootstrap 的差與信賴區間
+                np.concatenate(variant_scores[ref_variant]), truth, pid, n_games, sizes=SIZES, n=5000)  # 參照變體的分數、真值、玩家、局數與抽樣次數
+            pf = [balanced_mean_over_n(x, yy, nn, sizes=SIZES) - balanced_mean_over_n(w, yy, nn, sizes=SIZES)  # 各折類別平衡分數的差
+                for x, w, yy, nn in zip(variant_scores[variant],  # 逐折配對本變體與參照變體的分數
+                    variant_scores[ref_variant], fold_truths, fold_n_games)]  # 以及各折的真值與局數
             ok = (dd["ci95"][0] > 0) and (sum(e > 0 for e in pf) >= 3) and (dd["diff"] >= 0.0025)  # M37 規則
-            print(f"  {label:44s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds " + " ".join(f"{e:+.4f}" for e in pf) + "  by n " + " ".join(f"{m}: {x:+.4f}" for m, x in dd["by_n"].items()) + f"  -> {'PASS' if ok else 'no'}")  # 印出比較結果
+            print(f"  {label:44s} {dd['diff']:+.4f} [{dd['ci95'][0]:+.4f}, {dd['ci95'][1]:+.4f}]  folds "  # 印出比較結果
+                + " ".join(f"{e:+.4f}" for e in pf) + "  by n "  # 各折的差，接「by n」標題
+                + " ".join(f"{m}: {x:+.4f}" for m, x in dd["by_n"].items()) + f"  -> {'PASS' if ok else 'no'}")  # 各局數下的差與是否通過
             return {**dd, "per_fold": pf, "pass": bool(ok)}  # 回傳結果與判定
         print(f"seeds {seeds}:")  # 種子組標題
         for name in VAR:  # 各版本對基礎集成
@@ -117,7 +127,9 @@ def main():  # 命令列進入點
         res["class_vs_truncated"] = cmp("class", "truncated", "class-conditional vs truncated (report)")  # 只報告：條件化對只截斷
         for name in VAR:  # 各版本依真實等級的增益
             gain = np.concatenate(variant_scores[name]) - np.concatenate(variant_scores["base"])  # 此版本相對基礎集成的逐題增益
-            print(f"  gain by true class, {name:9s}: " + " ".join(f"{LEVELS[c]} {np.mean([gain[(truth == c) & (n_games == m)].mean() for m in SIZES]):+.4f}" for c in range(10)))  # 印出各等級在三種局數下的平均增益
+            print(f"  gain by true class, {name:9s}: "  # 印出各等級在三種局數下的平均增益
+                + " ".join(f"{LEVELS[c]} {np.mean([gain[(truth == c) & (n_games == m)].mean() for m in SIZES]):+.4f}"  # 該等級在各局數下增益的平均
+                    for c in range(10)))  # 走訪 10 個等級
         rep[f"seeds_{seeds[0]}"] = res  # 記錄本組種子
     ok = all(r["primary"]["pass"] for r in rep.values())  # 兩組主檢定都通過才採用
     rep["adopt"] = bool(ok)  # 採用與否寫進報告

@@ -42,7 +42,8 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
     dev = "cuda"  # 訓練用的裝置
     tag = f"{v}{f'_s{seed}' if seed else ''}"  # 輸出標籤 = 網路編號（種子非 0 時加種子）
     P_EP, M_EP, D_OUT, NETS = base.P_EP, base.M_EP, base.D_OUT, base.NETS  # 沿用 m88 的 episode 玩家數、每人局數、輸出維度與網路清單
-    log(f"net {v} seed {seed}: {steps} steps, symmetry per episode {bool(sym)}, opening hidden in {drop_open:g} of the games, ply mask up to {mask:g}; GPU {torch.cuda.get_device_name(0)}")  # 記錄訓練設定
+    log(f"net {v} seed {seed}: {steps} steps, symmetry per episode {bool(sym)}, opening hidden in {drop_open:g} of the "  # 記錄訓練設定
+        f"games, ply mask up to {mask:g}; GPU {torch.cuda.get_device_name(0)}")  # 訊息後半：手數遮蔽上限與 GPU 名稱
     queries = np.load(base.CACHE / "queries.npz")  # 讀入查詢檔
     players = queries["players"]  # 訓練玩家清單
     pidx = {p: i for i, p in enumerate(players)}  # 玩家編號對應到清單中的位置
@@ -73,7 +74,8 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
     net.sd.copy_(torch.as_tensor(flat.std(0) + 1e-6))  # 把各維標準差寫入模型（加 1e-6 避免除以 0）
     del sample, flat  # 釋放抽樣資料
     opt = torch.optim.AdamW(net.parameters(), lr=base.LR, weight_decay=base.WD)  # AdamW 最佳化器，學習率與權重衰減沿用 m88
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / base.WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 學習率排程：線性暖身後餘弦衰減
+    sched = torch.optim.lr_scheduler.LambdaLR(opt,  # 學習率排程：線性暖身後餘弦衰減
+        lambda s: min(1.0, (s + 1) / base.WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # 暖身比例乘上餘弦衰減係數
     ckpt_path = CK / f"ckpt_{tag}.pt"  # 這個 (網路, 種子) 的檢查點路徑
     start = 0  # 起始步數，沒有檢查點時從 0 開始
     best = {"top1": -1.0, "step": -1}  # 目前最佳的留出局 top-1 與所在步數
@@ -103,7 +105,8 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
         """Unit vectors of games `rows` of `src` (G or the test dict) with subject colours `subj` (the games as stored: no symmetry)."""
         return base.embed_games(src, rows, subj, net, to_tensor, D_OUT)  # 本體在 m88_seqid.py 的 embed_games（重複函式合併後的共用版本）
 
-    hk = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2 * int(queries["Q"]) + int(queries["H"])] if k in gidx], dtype=np.int64)  # 留出的本人對局（查詢檔中的 H 段）
+    hk = np.array([gidx[k] for k in queries["qkey"][2 * int(queries["Q"]):2 * int(queries["Q"]) + int(queries["H"])]  # 留出的本人對局（查詢檔中的 H 段）
+            if k in gidx], dtype=np.int64)  # 略過不在 gidx 的鍵，轉成 int64
     if not len(hk):  # 冒煙測試的子集可能沒有任何留出對局：用幾個假查詢讓程式路徑照常執行
         hk = np.flatnonzero(~is_held)[:8]  # 取前 8 個非留出對局充數
     h_truth = owner[hk]  # 留出局的正確玩家
@@ -130,12 +133,14 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
             hit = torch.rand(len(rows), base.T_MAX, device=dev) < torch.rand(len(rows), 1, device=dev) * mask  # 每局抽一個比例，選出要遮的手
             trunk_vecs = torch.where(hit[..., None], net.mu.to(trunk_vecs.dtype)[None, None], trunk_vecs)  # 被選中的手改用平均主幹向量
         if drop_open > 0:  # 遮住開局
-            cut = torch.where(torch.rand(len(rows), device=dev) < drop_open, torch.randint(20, 101, (len(rows),), device=dev), torch.zeros(len(rows), dtype=torch.long, device=dev))  # 部分對局抽 K（20-100），其餘為 0
+            cut = torch.where(torch.rand(len(rows), device=dev) < drop_open,  # 部分對局抽 K（20-100），其餘為 0
+                torch.randint(20, 101, (len(rows),), device=dev), torch.zeros(len(rows), dtype=torch.long, device=dev))  # 抽中者取 20 到 100 的亂數，其餘填 0
             hide = torch.arange(base.T_MAX, device=dev)[None] < cut[:, None]  # 前 K 手的遮罩
             trunk_vecs = torch.where(hide[..., None], net.mu.to(trunk_vecs.dtype)[None, None], trunk_vecs)  # 開局被遮的手，主幹向量改為平均
             pos_t = torch.where(hide, torch.full_like(pos_t, 362), pos_t)  # 開局被遮的手，落點改為填充點 362
         with torch.autocast("cuda", dtype=torch.bfloat16):  # bf16 混合精度
-            z = net(trunk_vecs, pos_t, to_tensor(G["MOV"][rows].astype(np.int64)), to_tensor(G["LEN"][rows].astype(np.int64)), to_tensor(G["SUBJ"][rows].astype(np.int64)))  # 每局的單位向量
+            z = net(trunk_vecs, pos_t, to_tensor(G["MOV"][rows].astype(np.int64)),  # 每局的單位向量
+                to_tensor(G["LEN"][rows].astype(np.int64)), to_tensor(G["SUBJ"][rows].astype(np.int64)))  # 各局手數與主角方
         z = z.float().reshape(P_EP, M_EP, D_OUT)  # 每局向量排成 [玩家, 局, 維度]
         tot = z.sum(1)  # 每位玩家各局向量的總和，作為原型
         sim_scale = net.log_scale.exp()  # 可學習的相似度縮放倍率
@@ -152,7 +157,8 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
         loss_sum += float(loss.detach())  # 累計損失
         acc_sum += float((logits.argmax(1) == tgt).float().mean())  # 累計 episode 內的 top-1 準確率
         if (step + 1) % 500 == 0:  # 每 500 步記錄一次
-            log(f"  step {step + 1}/{steps}: loss {loss_sum / 500:.4f}, episode top-1 {acc_sum / 500:.3f} of {P_EP}, scale {float(sim_scale):.1f}, {(time.time() - t_last) / 500:.2f} s/step")  # 印出近 500 步的平均損失、準確率、縮放與每步秒數
+            log(f"  step {step + 1}/{steps}: loss {loss_sum / 500:.4f}, episode top-1 {acc_sum / 500:.3f} of {P_EP}, "  # 印出近 500 步的平均損失、準確率、縮放與每步秒數
+                f"scale {float(sim_scale):.1f}, {(time.time() - t_last) / 500:.2f} s/step")  # 訊息後半：縮放係數與每步秒數
             loss_sum = acc_sum = 0.0  # 累計的損失與準確率歸零
             t_last = time.time()  # 重設計時起點
         if (step + 1) in ev_steps:  # 到評估步數
@@ -163,7 +169,8 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
                 best = {"top1": res[key_]["top1"], "step": step + 1}  # 記下新的最佳 top-1 與所在步數
                 best_state = {k: x.detach().cpu().clone() for k, x in net.state_dict().items()}  # 保存最佳狀態的副本（搬到 CPU）
             tmp = ckpt_path.with_name(ckpt_path.name + ".tmp")  # 檢查點的暫存檔路徑
-            torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "step": step + 1, "best": best, "best_state": best_state, "hist": hist}, tmp)  # 先把模型、最佳化器、排程與最佳狀態寫到暫存檔
+            torch.save({"net": net.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),  # 先把模型、最佳化器、排程與最佳狀態寫到暫存檔
+                    "step": step + 1, "best": best, "best_state": best_state, "hist": hist}, tmp)  # 目前步數、最佳成績、最佳狀態與評估紀錄
             os.replace(tmp, ckpt_path)  # 再替換成正式檔，避免中斷時檢查點損毀
             t_last = time.time()  # 重設計時起點，評估與存檔的時間不計入每步秒數
     net.load_state_dict(best_state)  # 模型改用最佳狀態
@@ -185,23 +192,32 @@ def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓�
         subj = np.where(queries["side"][te] == 1, 1 - Tt["SUBJ"][rows], Tt["SUBJ"][rows])  # 主角顏色，對手側查詢換成另一方
         query_vecs[[loc[g_] for g_ in te]] = embed(Tt, rows, subj)  # 以測試對局計算查詢向量並填入對應的列
     np.savez(OUT / f"out_{tag}.npz", protos=prototypes.astype(np.float32), qidx=mine, qvec=query_vecs)  # 寫出原型與查詢向量
-    (OUT / f"train_{tag}.json").write_text(json.dumps({"best": best, "history": hist, "final": res, "queries": int(len(mine)), "queries_without_game": int((~has_game).sum()), "players_trained": int(len(eligible_players)), "games": int(use.sum()), "steps": steps, "sym": bool(sym), "drop_open": float(drop_open), "mask": float(mask)}, indent=1))  # 寫出訓練紀錄
+    (OUT / f"train_{tag}.json").write_text(json.dumps(  # 寫出訓練紀錄
+            {"best": best, "history": hist, "final": res, "queries": int(len(mine)),  # 最佳成績、評估歷程、最終結果與查詢數
+                "queries_without_game": int((~has_game).sum()), "players_trained": int(len(eligible_players)),  # 沒有對局的查詢數與參與訓練的玩家數
+                "games": int(use.sum()), "steps": steps, "sym": bool(sym),  # 局數、步數與是否用對稱
+                "drop_open": float(drop_open), "mask": float(mask)}, indent=1))  # 隱藏開局與遮蔽的比例；縮排一格
     tmp = ckpt_path.with_name(ckpt_path.name + ".tmp")  # 檢查點的暫存檔路徑
-    torch.save({"best": best, "best_state": best_state, "hist": hist, "steps": steps, "sym": bool(sym), "drop_open": float(drop_open), "mask": float(mask)}, tmp)  # 只把最佳狀態、紀錄與訓練設定寫到暫存檔
+    torch.save({"best": best, "best_state": best_state, "hist": hist, "steps": steps,  # 只把最佳狀態、紀錄與訓練設定寫到暫存檔
+            "sym": bool(sym), "drop_open": float(drop_open), "mask": float(mask)}, tmp)  # 對稱、隱藏開局與遮蔽三項訓練設定
     os.replace(tmp, ckpt_path)  # 替換正式檔，檢查點精簡為只留最佳狀態
-    log(f"net {v} seed {seed}: outputs written ({len(mine)} queries, {int((~has_game).sum())} without a game); checkpoint slimmed to the best state")  # 記錄完成
+    log(f"net {v} seed {seed}: outputs written ({len(mine)} queries, {int((~has_game).sum())} without a game); "  # 記錄完成
+        f"checkpoint slimmed to the best state")  # 訊息後半：檢查點已瘦身成最佳狀態
 
 
 def main():  # 命令列進入點
     global OUT, CK  # 冒煙測試時會改寫輸出位置
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    ap.add_argument("--jobs", nargs="+", default=[], help="network[:seed[:o]] per GPU, e.g. 1 2 3 4 all all:1 1:2:o (all = the all-players network -1: a token that starts with '-' and is not a plain number is taken for an option; third field: o = the opening hidden in 30%% of the games, m = random plies' trunk vectors masked, om = both)")  # 每張 GPU 一個訓練工作
+    ap.add_argument("--jobs", nargs="+", default=[], help="network[:seed[:o]] per GPU, e.g. 1 2 3 4 all all:1 1:2:o "  # 每張 GPU 一個訓練工作
+        "(all = the all-players network -1: a token that starts with '-' and is not a plain number is taken for an option; third field: o = the opening hidden in 30%% of the games, m = random plies' trunk vectors masked, om = both)")  # 說明後半：all 的寫法與第三欄 o、m、om 的意義
     ap.add_argument("--parse-only", action="store_true", help="print the parsed jobs and stop")  # 只檢查工作清單
     ap.add_argument("--steps", type=int, default=12000)  # 訓練步數
     ap.add_argument("--no-sym", action="store_true")  # 關閉對稱擴增
     ap.add_argument("--smoke", action="store_true")  # 冒煙測試
-    ap.add_argument("--merge", default=None, help="comma-separated seeds: write results/m84_cache/var_S4[e].npz from the finished networks")  # 合併已完成的網路
-    ap.add_argument("--merge-var", default=None, help="with --merge: the variant name to write instead (results/m84_cache/var_<name>.npz), e.g. S4f for seeds 0,1,2,3")  # 合併時改用的變體名稱
+    ap.add_argument("--merge", default=None,  # 合併已完成的網路
+        help="comma-separated seeds: write results/m84_cache/var_S4[e].npz from the finished networks")  # 說明：逗號分隔的種子，寫出 var_S4[e].npz
+    ap.add_argument("--merge-var", default=None, help="with --merge: the variant name to write instead "  # 合併時改用的變體名稱
+        "(results/m84_cache/var_<name>.npz), e.g. S4f for seeds 0,1,2,3")  # 說明後半：輸出檔名樣式與例子
     args = ap.parse_args()  # 解析參數
     t0 = time.time()  # 主行程的計時起點
     log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附上經過秒數的紀錄函式
@@ -225,15 +241,20 @@ def main():  # 命令列進入點
                 rep[t_] = json.loads((OUT / f"train_{t_}.json").read_text())["best"]  # 從訓練紀錄取出最佳成績
         np.savez(base.CACHE / f"var_{args.merge_var}.npz", protos=protos, qvec=qvec)  # 寫出配對器快取格式的原型與查詢向量
         (base.CACHE / f"var_{args.merge_var}.json").write_text(json.dumps(rep, indent=1))  # 各網路的最佳成績另存成同名的 JSON
-        print(f"var_{args.merge_var} written ({len(seeds)} seed(s)); best held-out top-1 per net: " + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 回報寫出的變體與各網路最佳的留出局 top-1
+        print(f"var_{args.merge_var} written ({len(seeds)} seed(s)); best held-out top-1 per net: "  # 回報寫出的變體與各網路最佳的留出局 top-1
+            + ", ".join(f"{k}: {x['top1']:.3f} (step {x['step']})" for k, x in rep.items()), flush=True)  # 各網路的最佳 top-1 與所在步數；立即輸出
         return  # 合併模式到此結束
     spec = [x.split(":") for x in args.jobs]  # 把每個工作字串依冒號拆成欄位
     jobs = [(-1 if x[0] == "all" else int(x[0]), int(x[1]) if len(x) > 1 else 0) for x in spec]  # 解析成 (網路, 種子)：all 代表全體玩家網路 -1，種子預設 0
     opening = {j: (0.3 if len(x) > 2 and "o" in x[2] else 0.0) for j, x in zip(jobs, spec)}  # 第三欄含 o 時，30% 的對局遮住開局
     masking = {j: (0.3 if len(x) > 2 and "m" in x[2] else 0.0) for j, x in zip(jobs, spec)}  # 第三欄含 m 時，隨機遮手的比例上限為 0.3
-    assert jobs and len(set(jobs)) == len(jobs) and all(v in base.NETS for v, _ in jobs) and all(len(x) <= 2 or (x[2] and set(x[2]) <= set("om")) for x in spec), args.jobs  # 工作不可為空或重複，網路與第三欄須合法
+    assert jobs and len(set(jobs)) == len(jobs) and all(v in base.NETS for v, _ in jobs) and all(len(x) <= 2  # 工作不可為空或重複，網路與第三欄須合法
+        or (x[2] and set(x[2]) <= set("om")) for x in spec), args.jobs  # 第三欄只能由 o、m 組成；失敗時顯示 args.jobs
     if args.parse_only:  # 只檢查工作清單
-        print("jobs: " + ", ".join(f"net {v} seed {s_}{' +opening' if opening[(v, s_)] else ''}{' +mask' if masking[(v, s_)] else ''}" for v, s_ in jobs))  # 印出解析後的工作清單
+        print("jobs: "  # 印出解析後的工作清單
+            + ", ".join(  # 以逗號串接各工作
+                f"net {v} seed {s_}{' +opening' if opening[(v, s_)] else ''}{' +mask' if masking[(v, s_)] else ''}"  # 網路、種子與是否隱藏開局、遮蔽
+                for v, s_ in jobs))  # 走過所有工作
         return  # 只檢查清單，印出後結束
     if args.smoke:  # 冒煙測試不碰正式輸出
         OUT, CK = ROOT / "results/m120_smoke", WORK_ROOT / "m120_ckpt_smoke"  # 輸出與檢查點改用冒煙測試的資料夾
@@ -261,7 +282,9 @@ def main():  # 命令列進入點
                 os.dup2(out.fileno(), 2)  # 標準錯誤也導向紀錄檔
                 sys.stdout = sys.stderr = out  # Python 層的輸出與錯誤物件也換成紀錄檔
                 t1 = time.time()  # 子行程的計時起點
-                train_one(net_id, seed, games, test_games, steps, not args.no_sym, lambda s: print(f"{s} ({time.time() - t1:.0f} s)", flush=True), drop_open=opening[(net_id, seed)], mask=masking[(net_id, seed)])  # 訓練並寫出輸出
+                train_one(net_id, seed, games, test_games, steps, not args.no_sym,  # 訓練並寫出輸出
+                    lambda s: print(f"{s} ({time.time() - t1:.0f} s)", flush=True),  # 記錄函式：訊息後附經過秒數
+                    drop_open=opening[(net_id, seed)], mask=masking[(net_id, seed)])  # 該工作的隱藏開局與遮蔽設定
             except BaseException:  # noqa: BLE001  任何例外都記錄後以失敗結束
                 import traceback  # 印出錯誤堆疊用
                 traceback.print_exc()  # 印出錯誤堆疊
@@ -281,7 +304,10 @@ def main():  # 命令列進入點
         f = OUT / f"train_{net_id}{f'_s{seed}' if seed else ''}.json"  # 該工作的紀錄檔
         if f.exists():  # 有紀錄才印
             d = json.load(open(f))  # 讀入這個工作的訓練紀錄
-            print(f"  net {net_id} seed {seed}: best {d['best']}; " + "  ".join(f"{h['step'] // 1000}k: " + " / ".join(f"{k} {h[k]['top1']:.3f}" for k in ("seen", "unseen") if k in h) for h in d["history"]))  # 印出最佳成績與每次評估的 top-1
+            print(f"  net {net_id} seed {seed}: best {d['best']}; "  # 印出最佳成績與每次評估的 top-1
+                + "  ".join(f"{h['step'] // 1000}k: "  # 每次評估的步數（以千為單位）
+                    + " / ".join(f"{k} {h[k]['top1']:.3f}" for k in ("seen", "unseen") if k in h)  # seen 與 unseen 兩組的 top-1（有才印）
+                    for h in d["history"]))  # 走過評估歷程
     sys.exit(1 if bad else 0)  # 有訓練器失敗時以 1 結束
 
 

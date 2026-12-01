@@ -42,7 +42,8 @@ FUSED_OPP_FEATURE_NAMES = FUSED_FEATURE_NAMES + OPP_FEATURE_NAMES  # 56 欄
 DIFF_FEATURE_NAMES = ["opp_minus_own_pmi_mean", "opp_pmi_mean", "opp_pmi_std"]  # 3 欄：對手減本人 pmi 的平均、對手 pmi 的平均與標準差
 FUSED_OPP_DIFF_FEATURE_NAMES = FUSED_OPP_FEATURE_NAMES + DIFF_FEATURE_NAMES  # 59 欄
 FUSED_OPP_DIFF_HD_FEATURE_NAMES = FUSED_OPP_DIFF_FEATURE_NAMES + HD_FEATURE_NAMES  # 再加讓子題目特徵（issue #47），共 64 欄
-FEATURE_SETS = {"fused": FUSED_FEATURE_NAMES, "fused_opp": FUSED_OPP_FEATURE_NAMES, "fused_opp_diff": FUSED_OPP_DIFF_FEATURE_NAMES,  # 特徵組名稱 -> 欄名
+FEATURE_SETS = {"fused": FUSED_FEATURE_NAMES, "fused_opp": FUSED_OPP_FEATURE_NAMES,  # 特徵組名稱 -> 欄名
+    "fused_opp_diff": FUSED_OPP_DIFF_FEATURE_NAMES,  # 再加上本人與對手差值的那一組
                 "fused_opp_diff_hd": FUSED_OPP_DIFF_HD_FEATURE_NAMES}  # 含讓子特徵的 64 欄組
 NAMES = {"fused": NAME, "fused_opp": NAME_OPP, "fused_opp_diff": NAME_OPP_DIFF, "fused_opp_diff_hd": NAME_OPP_DIFF_HD}  # 特徵組 -> 模型名稱
 DIFF_SETS = ("fused_opp_diff", "fused_opp_diff_hd")  # 含差值特徵的特徵組
@@ -70,7 +71,8 @@ def diff_features(l1b_sums, opp_sums):  # 3 個 pmi 特徵：對手減本人的�
 
 def fused_opp_diff_features(hsl_sums, l1b_sums, n_moves, opp_sums, opp_n_moves):  # 組出 59 欄的特徵
     """[59]: fused_opp_features, then diff_features of the target's and the opponent's L1b sums."""
-    return np.concatenate([fused_opp_features(hsl_sums, l1b_sums, n_moves, opp_sums, opp_n_moves), diff_features(l1b_sums, opp_sums)])  # 56 欄後接 3 個 pmi 特徵
+    return np.concatenate([fused_opp_features(hsl_sums, l1b_sums, n_moves, opp_sums, opp_n_moves),  # 56 欄後接 3 個 pmi 特徵
+            diff_features(l1b_sums, opp_sums)])  # 本人與對手 L1b 總和的差值特徵
 
 
 def question_diff_features(l1b, opp, questions):  # 一次算出所有題目的差值特徵
@@ -107,7 +109,8 @@ def l1b_model_record(name, heads_file, sidecar, feature_folds):  # 文件中一�
             "train_folds": sidecar.get("train_folds"), "feature_folds": [int(f) for f in feature_folds]}  # 訓練折與提供特徵的折
 
 
-def fused_document(mlp, l1b_models, train_folds, per_player, n_train, questions_sha256, extra=None, opponent=False, feature_set=None):  # 組出融合模型文件
+def fused_document(mlp, l1b_models, train_folds, per_player, n_train,  # 組出融合模型文件
+        questions_sha256, extra=None, opponent=False, feature_set=None):  # 題目雜湊與其餘選用參數
     """The rank_model_fused[_opp[_diff]].json document: name, features (40 / 56 / 59), feature_set, the opponent flag
     (True for every set but "fused"), profiles, levels, training provenance, l1b_models, state."""
     for m in l1b_models:  # 檢查每筆 L1b 模型紀錄
@@ -116,12 +119,15 @@ def fused_document(mlp, l1b_models, train_folds, per_player, n_train, questions_
             raise ValueError(f"l1b model record {m.get('name')!r} lacks {missing}")  # 拒絕不完整的紀錄
     feature_set = feature_set_of(opponent, feature_set)  # 決定特徵組
     opponent = feature_set != "fused"  # 除了 fused 以外都使用對手特徵
-    what = ("fused Human SL + L1b question features" + (" + the L1b features of the opponent's moves" if opponent else "")  # 用途說明的開頭
+    what = ("fused Human SL + L1b question features"  # 用途說明的開頭
+        + (" + the L1b features of the opponent's moves" if opponent else "")  # 含對手時加上對手著手的 L1b 特徵
             + (" + the opponent-minus-own pmi differences" if feature_set in DIFF_SETS else "")  # 有差值特徵時補上
             + (" + the handicap (HD) question features" if feature_set == "fused_opp_diff_hd" else ""))  # 有讓子特徵時補上
-    return {"name": NAMES[feature_set], "format": FORMAT, "features": feature_names_for(feature_set), "opponent": bool(opponent), "feature_set": feature_set,  # 模型名稱、格式與特徵
+    return {"name": NAMES[feature_set], "format": FORMAT, "features": feature_names_for(feature_set),  # 模型名稱、格式與特徵
+        "opponent": bool(opponent), "feature_set": feature_set,  # 是否含對手與特徵組名稱
             "profiles": list(PROFILES), "levels": list(LEVELS),  # 剖面與等級，載入時核對
-            "train_folds": [int(f) for f in train_folds], "per_player": int(per_player), "train_questions": int(n_train),  # 訓練折、每人題數與訓練題數
+            "train_folds": [int(f) for f in train_folds],  # 訓練折、每人題數與訓練題數
+            "per_player": int(per_player), "train_questions": int(n_train),  # 每人題數與訓練題數
             "questions_sha256": questions_sha256, "l1b_models": [dict(m) for m in l1b_models],  # 訓練題的雜湊與 L1b 模型清單
             "role": f"the submission's decision model: MLP on {what}, averaged over the L1b models",  # 文件的用途說明
             **(extra or {}), **environment("cpu"), "state": mlp.state_dict()}  # 額外欄位、程式版本與執行環境、MLP 權重
@@ -145,16 +151,19 @@ def load_fused_model(path):  # 讀入並核對融合模型文件
     feature_set = next((k for k, names in FEATURE_SETS.items() if feats == names), None)  # 找出欄名完全相同的特徵組
     if feature_set is None:  # 沒有相符的特徵組
         sets = [f"{k} ({len(v)})" for k, v in FEATURE_SETS.items()]  # 各特徵組的名稱與欄數，供錯誤訊息使用
-        raise ValueError(f"{path}: features are neither this code's {', '.join(sets[:-1])} nor {sets[-1]} features ({len(feats or [])} given)")  # 拒絕未知的特徵
+        raise ValueError(f"{path}: features are neither this code's {', '.join(sets[:-1])} nor {sets[-1]} features "  # 拒絕未知的特徵
+            f"({len(feats or [])} given)")  # 訊息後半：實際給了幾個特徵
     opponent = feature_set != "fused"  # 由特徵推得的對手旗標
     if doc.get("opponent", opponent) != opponent:  # 與文件記錄的旗標不符
         raise ValueError(f"{path}: opponent flag {doc.get('opponent')} disagrees with its {len(feats)} features")  # 拒絕矛盾的文件
     if doc.get("feature_set", feature_set) != feature_set:  # 與文件記錄的特徵組不符
-        raise ValueError(f"{path}: feature_set {doc.get('feature_set')!r} disagrees with its {len(feats)} features ({feature_set})")  # 拒絕矛盾的文件
+        raise ValueError(  # 拒絕矛盾的文件
+            f"{path}: feature_set {doc.get('feature_set')!r} disagrees with its {len(feats)} features ({feature_set})")  # 訊息：feature_set 與特徵數對不上
     if doc.get("profiles") != list(PROFILES) or doc.get("levels") != list(LEVELS):  # 剖面或等級的定義不同
         raise ValueError(f"{path}: profiles or levels differ from this code's")  # 拒絕
     if not doc.get("l1b_models"):  # 沒有列出 L1b 模型
-        raise ValueError(f"{path}: l1b_models is empty; the fused model must name the L1b models its features come from")  # 拒絕
+        raise ValueError(  # 拒絕
+            f"{path}: l1b_models is empty; the fused model must name the L1b models its features come from")  # 訊息：l1b_models 不可為空
     model = from_state(doc["state"])  # 還原 MLP
     if not isinstance(model, MLPModel):  # 權重不是 MLP
         raise ValueError(f"{path}: state is not an MLP")  # 拒絕
@@ -179,15 +188,18 @@ def pairing_order(doc, shard_models):  # 把文件的 L1b 模型對應到分片�
             why = "its trunk sha256 differs" if same_heads else "it is not among the shards' L1b models"  # 錯誤原因
             raise ValueError(f"fused model's L1b model {l1b_model['name']} ({l1b_model.get('heads_file')}): {why}")  # 拒絕
         if len(hits) > 1:  # 在分片中重複出現
-            raise ValueError(f"fused model's L1b model {l1b_model['name']} appears {len(hits)} times among the shards' models")  # 拒絕
+            raise ValueError(  # 拒絕
+                f"fused model's L1b model {l1b_model['name']} appears {len(hits)} times among the shards' models")  # 訊息：該 L1b 模型在分片模型中出現的次數
         order.append(hits[0])  # 記下對應的索引
     extra = [s.get("name") for i, s in enumerate(shard_models) if i not in order]  # 分片多出來的模型
     if extra:  # 分片的模型須與文件完全一致
-        raise ValueError(f"shard L1b models {extra} are not in the fused model; the shards must be scored with exactly its models")  # 拒絕
+        raise ValueError(  # 拒絕
+            f"shard L1b models {extra} are not in the fused model; the shards must be scored with exactly its models")  # 訊息：分片多出融合模型沒有的 L1b 模型
     return order  # 回傳配對順序
 
 
-def fused_predict(mlp, hsl_sums, l1b_sums, n_moves, order, opp_sums=None, opp_n_moves=None, feature_set=None, hd_feats=None):  # 一題的融合預測
+def fused_predict(mlp, hsl_sums, l1b_sums, n_moves, order, opp_sums=None,  # 一題的融合預測
+        opp_n_moves=None, feature_set=None, hd_feats=None):  # 對手手數、特徵組與讓子特徵（皆可省略）
     """[10]: the mean over the document's models (shard columns `order`) of the MLP's probabilities on the features of
     `feature_set` (default: fused_opp when the opponent's L1b sums [m, K, 10] and move counts [m] are given, else
     fused); fused_opp_diff adds the opponent-minus-own differences, fused_opp_diff_hd also the question's handicap
@@ -206,6 +218,7 @@ def fused_predict(mlp, hsl_sums, l1b_sums, n_moves, order, opp_sums=None, opp_n_
                 raise ValueError("the fused_opp_diff_hd features need the question's handicap features (hd_feats)")  # 拒絕
             hd = np.asarray(hd_feats, dtype=float).reshape(-1)  # 攤平成一維
             if hd.shape != (len(HD_FEATURE_NAMES),):  # 必須剛好 5 欄
-                raise ValueError(f"hd_feats must hold the {len(HD_FEATURE_NAMES)} handicap features, got shape {hd.shape}")  # 拒絕
+                raise ValueError(  # 拒絕
+                    f"hd_feats must hold the {len(HD_FEATURE_NAMES)} handicap features, got shape {hd.shape}")  # 訊息：應有的讓子特徵數與實際形狀
             feats = [np.concatenate([x, hd]) for x in feats]  # 每組特徵後面接同一份讓子特徵
     return np.mean([mlp.predict_proba(x[None, :])[0] for x in feats], axis=0)  # 各模型的機率取平均

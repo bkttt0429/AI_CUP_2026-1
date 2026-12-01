@@ -91,7 +91,8 @@ def opening_keys(toks):  # 開局 token 轉成雜湊鍵
 
 
 def local_ids(toks):  # 局部棋形 token 轉成整數 id
-    return np.fromiter((((_DCLS[a] * 12 + _DCLS[b]) * 5 + (ln - 1)) * 3 + ph for a, b, ln, ph in toks), dtype=np.int16, count=len(toks))  # 兩個位移類別、線位、階段合成一個 id
+    return np.fromiter((((_DCLS[a] * 12 + _DCLS[b]) * 5 + (ln - 1)) * 3 + ph for a, b, ln, ph in toks),  # 兩個位移類別、線位、階段合成一個 id
+        dtype=np.int16, count=len(toks))  # 輸出 int16，長度預先給定
 
 
 def orient_ids(toks):  # 方位 token 轉成整數 id
@@ -119,7 +120,8 @@ def game_view(args):  # 從目標方的視角萃取一局的成分輸入（多�
     m = parse_moves(sgf)  # 解析棋譜得到著手序列
     mark = target_mark(sgf, color)  # 目標方在棋譜中的記號（讓 2 子以上時與實際顏色相反）
     mo = m if mark == "B" else swap(m)  # 目標記號為 W 時交換顏色，讓目標方一律是 B
-    return (mark, opening_keys(opening_tokens(mo, DEPTH)), game_features(mo).astype(np.float32), local_ids(local_tokens(mo, 12)), orient_ids(orient_tokens(mo, 12, 1)), int(hd_class(sgf)))  # 目標方記號與五個成分所需的輸入
+    return (mark, opening_keys(opening_tokens(mo, DEPTH)), game_features(mo).astype(np.float32),  # 目標方記號與五個成分所需的輸入
+        local_ids(local_tokens(mo, 12)), orient_ids(orient_tokens(mo, 12, 1)), int(hd_class(sgf)))  # 局部與方向記號的 id，以及讓子類別
 
 
 class PoolModel:  # 開局成分：一次算全部候選玩家的退讓模型，只為查詢用到的鍵建表
@@ -180,7 +182,8 @@ class Multi:  # 局部棋形、方位、HD 共用的多項分布成分
         self.C, self.V, self.alpha, self.beta = n_candidates, vocab_size, alpha, beta  # 保存設定
 
     def fit(self, pl_tok, ids):  # 由每個 token 的玩家與 id 擬合
-        counts = np.bincount(pl_tok.astype(np.int64) * self.V + ids.astype(np.int64), minlength=self.C * self.V).reshape(self.C, self.V).astype(np.float64)  # 玩家 × 詞彙的次數表
+        counts = np.bincount(pl_tok.astype(np.int64) * self.V + ids.astype(np.int64),  # 玩家 × 詞彙的次數表
+            minlength=self.C * self.V).reshape(self.C, self.V).astype(np.float64)  # 補足長度後整形成玩家 × 詞彙的浮點表
         bg = counts.sum(0)  # 全部候選玩家合計的各詞彙次數
         p_bg = (bg + self.beta / self.V) / (bg.sum() + self.beta)  # 合計次數向均勻分布平滑後的背景分布
         self.logp = np.log((counts + self.alpha * p_bg) / (counts.sum(1, keepdims=True) + self.alpha))  # 每位玩家向背景收縮後的對數機率
@@ -202,9 +205,11 @@ class Gauss:  # 風格成分：逐玩家的高斯模型
         style_features = np.asarray(style_features, dtype=np.float64)  # 特徵矩陣轉成 float64，避免累加時精度不足
         D = style_features.shape[1]  # 風格特徵的維度
         n = np.bincount(player_of_game, minlength=self.C).astype(float)  # 每位玩家的局數
-        S1 = np.stack([np.bincount(player_of_game, weights=style_features[:, j], minlength=self.C) for j in range(D)], axis=1)  # 每位玩家的特徵總和
+        S1 = np.stack([np.bincount(player_of_game, weights=style_features[:, j], minlength=self.C) for j in range(D)],  # 每位玩家的特徵總和
+            axis=1)  # 各特徵欄疊成玩家 × 特徵
         mu = S1 / np.maximum(n, 1)[:, None]  # 每位玩家的平均
-        cov = (style_features.T @ style_features - (mu * n[:, None]).T @ mu) / max(len(style_features) - int((n > 0).sum()), 1)  # 合併的玩家內共變異數
+        cov = (style_features.T @ style_features - (mu * n[:, None]).T  # 合併的玩家內共變異數
+            @ mu) / max(len(style_features) - int((n > 0).sum()), 1)  # 除以自由度（局數減有資料的玩家數，至少 1）
         cov = (1 - self.shrink) * cov + self.shrink * np.diag(np.diag(cov))  # 共變異數向對角收縮，降低估計雜訊
         cov += np.eye(D) * 1e-9 * max(np.trace(cov) / D, 1e-12)  # 再加微小嶺值，確保可逆
         self.prec = np.linalg.inv(cov)  # 精度矩陣（共變異數的反矩陣），計分時使用
@@ -235,7 +240,8 @@ class ViewPool:  # 一個視角下五個成分的集合
         opl = np.repeat(player_of_game, [len(views[i][1]) for i in idx])  # 每個開局鍵所屬的玩家（依各局鍵數重複）
         self.open = PoolModel(self.C).fit(opl, okeys, need)  # 擬合開局成分的退讓模型
         del okeys, opl  # 開局鍵與玩家陣列用完即釋放記憶體
-        self.style = Gauss(self.C).fit(player_of_game, np.stack([views[i][2] for i in idx]) if len(idx) else np.zeros((0, D_STYLE)))  # 擬合風格成分
+        self.style = Gauss(self.C).fit(player_of_game,  # 擬合風格成分
+            np.stack([views[i][2] for i in idx]) if len(idx) else np.zeros((0, D_STYLE)))  # 取所選對局的風格特徵，沒有局時用空陣列
         for name, V, col in (("local", V_LOCAL, 3), ("orient", V_ORIENT, 4)):  # 局部棋形與方位兩個 token 成分
             ids = np.concatenate([views[i][col] for i in idx]) if len(idx) else np.zeros(0, np.int16)  # 串接選定對局的 token id，沒有對局時給空陣列
             ptok = np.repeat(player_of_game, [len(views[i][col]) for i in idx])  # 每個 token 所屬的玩家（依各局 token 數重複）
@@ -311,7 +317,8 @@ def fit_weights(component_z_scores, truth, l2=1e-3, iters=60):  # 擬合融合�
 
 
 def fuse(component_scores, valid, weights):  # 依權重融合標準化後的成分分數
-    return np.einsum("j,jqc->qc", np.asarray(weights), np.stack([standardise(component_scores[c][:, valid]) for c in COMPS]))  # 只在有效候選人上標準化後加權相加
+    return np.einsum("j,jqc->qc", np.asarray(weights),  # 只在有效候選人上標準化後加權相加
+        np.stack([standardise(component_scores[c][:, valid]) for c in COMPS]))  # 各成分分數在有效候選人上標準化後堆疊
 
 
 def top2(fused_scores):  # 每題分數最高的兩位候選人與其差距
@@ -347,7 +354,8 @@ def read_tests(paths):  # 讀取測試題的對局
         for d in df.to_dict("records"):  # 逐題處理
             n = int(d["num_games"])  # 該題的局數
             games = [(d.get(f"sgf_{i}", ""), d.get(f"color_{i}", "")) for i in range(1, n + 1)]  # 每局的棋譜與顏色，缺欄位時為空字串
-            qs.append({"question_id": d["question_id"], "n": n, "games": [(s, c) for s, c in games if s and c in ("B", "W")]})  # 只保留有棋譜且顏色有效的對局
+            qs.append({"question_id": d["question_id"], "n": n,  # 只保留有棋譜且顏色有效的對局
+                    "games": [(s, c) for s, c in games if s and c in ("B", "W")]})  # 篩掉缺棋譜或顏色不是 B、W 的局
     return qs  # 回傳題目清單
 
 
@@ -369,7 +377,8 @@ def main():  # 命令列進入點
     train_files = sorted((root / "data/training").glob("train_*.csv"))  # 訓練集 CSV
     if not train_files:  # 沒有訓練資料時
         raise SystemExit(f"no data/training/train_*.csv under {root}")  # 中止並說明
-    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in train_files], ignore_index=True)  # 讀入全部訓練對局
+    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str)  # 讀入全部訓練對局
+            for p in train_files], ignore_index=True)  # 走過各訓練檔並重新編號列索引
     rows["game_key"] = rows["rank"] + ":" + rows["game_id"]  # 對局的唯一鍵（與 gate 檔相同格式）
     z = np.load(gate_path, allow_pickle=True)  # 載入 gate 檔
     gate_keys = [json.loads(k) for k in z["keys"]]  # 每個 gate 題的對局鍵清單
@@ -387,14 +396,16 @@ def main():  # 命令列進入點
     player_of_game = rows.player_id.map(pidx).to_numpy(dtype=np.int64)  # 每局的玩家索引
     keys = rows.game_key.tolist()  # 每局的對局鍵
     key_index = {k: i for i, k in enumerate(keys)}  # 對局鍵對應到列的位置
-    log(f"{len(rows)} rows, {n_candidates} players; gate: {len(gate_keys)} questions, {len(gate_players)} players, {len(gate_games)} games; workers {args.workers}")  # 回報資料規模
+    log(f"{len(rows)} rows, {n_candidates} players; gate: {len(gate_keys)} questions, {len(gate_players)} players, "  # 回報資料規模
+        f"{len(gate_games)} games; workers {args.workers}")  # 訊息後半：gate 的局數與工作行程數
     ctx = mp.get_context("fork" if hasattr(os, "fork") else "spawn")  # 可用 fork 時用 fork，否則 spawn
     with ctx.Pool(args.workers) as pool:  # 平行萃取訓練對局的視角
         views = list(pool.imap(game_view, zip(rows.sgf_content.tolist(), rows.color.tolist()), chunksize=512))  # 每局的成分輸入
     rows = rows.drop(columns=["sgf_content"])  # 丟掉棋譜文字省記憶體
     marks = np.array([v[0] for v in views])  # 取出每局的目標方記號，用來分 B、W 視角
     log(f"views for {len(views)} games")  # 回報已萃取視角的局數
-    questions = read_tests([root / "data/tests/rank_prediction_test_public.csv", root / "data/tests/rank_prediction_test_private.csv"])  # 讀入 800 個測試題
+    questions = read_tests([root / "data/tests/rank_prediction_test_public.csv",  # 讀入 800 個測試題
+            root / "data/tests/rank_prediction_test_private.csv"])  # Private 測試題檔
     with ctx.Pool(args.workers) as pool:  # 平行萃取測試對局的視角
         tviews = list(pool.imap(game_view, [g for q in questions for g in q["games"]], chunksize=256))  # 全部測試對局攤平後處理
     test_views, pos = [], 0  # 依題目切回
@@ -407,10 +418,12 @@ def main():  # 命令列進入點
     gate_views = [[views[key_index[k]] for k in ks] for ks in gate_keys]  # 每個 gate 題的對局視角
     truth = np.array([pidx[p] for p in gpid])  # gate 題的正確玩家索引
     need = [np.unique(np.concatenate([v[1][:, j] for vs in gate_views + test_views for v in vs])) for j in range(4)]  # 查詢會用到的開局鍵，只為這些鍵建表
-    rep = {"players": n_candidates, "rows": int(len(rows)), "gate_questions": len(gate_keys), "gate_players": len(gate_players), "comps": list(COMPS)}  # 報告的基本資訊
+    rep = {"players": n_candidates, "rows": int(len(rows)), "gate_questions": len(gate_keys),  # 報告的基本資訊
+        "gate_players": len(gate_players), "comps": list(COMPS)}  # gate 玩家數與成分名稱清單
     # ---- A：池內
     log("A: fitting without the gate questions' games")  # 情境 A 開始
-    pools = fit_scenario(views, marks, player_of_game, ~rows.game_key.isin(gate_games).to_numpy(), need, n_candidates, log)  # 只扣掉 gate 題本身的對局
+    pools = fit_scenario(views, marks, player_of_game,  # 只扣掉 gate 題本身的對局
+        ~rows.game_key.isin(gate_games).to_numpy(), need, n_candidates, log)  # 可用對局遮罩（排除 gate 對局）與其餘設定
     in_pool_scores = score_questions(pools, gate_views, n_candidates)  # 情境 A 下 gate 題的成分分數
     del pools  # 分數算完後釋放情境 A 的池
     log("A: scored")  # 回報情境 A 評分完成
@@ -430,15 +443,24 @@ def main():  # 命令列進入點
     A_correct = in_pool_top1 == truth  # 第一名是否認對（等於正確玩家）
     A_post = label_post(in_pool_fused, plabel)  # 池內題的標籤後驗
     comp_top1 = {c: float((np.argmax(in_pool_scores[c], 1) == truth).mean()) for c in COMPS}  # 各成分單獨的 top-1 正確率
-    rep["A"] = {"top1_by_component": comp_top1, "fused_top1": float(A_correct.mean()), "fused_top5": float(np.mean([(in_pool_fused[q] > in_pool_fused[q, truth[q]]).sum() < 5 for q in range(len(truth))])),  # 各成分與融合的 top-1、融合的 top-5
-                "fused_top1_by_n_group": {str(g): float(A_correct[np.isin(gate_n_games, list(r))].mean()) for g, r in NGROUP.items()},  # 各局數組的融合 top-1
-                "median_margin_correct": float(np.median(in_pool_margin[A_correct])) if A_correct.any() else None, "median_margin_wrong": float(np.median(in_pool_margin[~A_correct])) if (~A_correct).any() else None,  # 認對與認錯時的邊際中位數
-                "wrong_match_label_equal": float((plabel[in_pool_top1[~A_correct]] == gate_labels[~A_correct]).mean()) if (~A_correct).any() else None,  # 認錯時配到同級玩家的比例
-                "wrong_match_label_within1": float((np.abs(plabel[in_pool_top1[~A_correct]] - gate_labels[~A_correct]) <= 1).mean()) if (~A_correct).any() else None}  # 認錯時配到差一級以內的比例
-    log(f"A: top-1 by component {json.dumps({k: round(v, 3) for k, v in comp_top1.items()})}; fused top-1 {A_correct.mean():.3f}, by n group {json.dumps({k: round(v, 3) for k, v in rep['A']['fused_top1_by_n_group'].items()})}; weights {np.round(w_mean, 2).tolist()}")  # 回報情境 A 的結果
+    rep["A"] = {"top1_by_component": comp_top1, "fused_top1": float(A_correct.mean()),  # 各成分與融合的 top-1、融合的 top-5
+        "fused_top5": float(np.mean([(in_pool_fused[q] > in_pool_fused[q, truth[q]]).sum() < 5  # 融合 top-5：分數高於本人的候選人少於 5 位
+                    for q in range(len(truth))])),  # 走過每個 gate 題
+                "fused_top1_by_n_group": {str(g): float(A_correct[np.isin(gate_n_games, list(r))].mean())  # 各局數組的融合 top-1
+                    for g, r in NGROUP.items()},  # 走過各局數組
+                "median_margin_correct": float(np.median(in_pool_margin[A_correct])) if A_correct.any() else None,  # 認對與認錯時的邊際中位數
+                "median_margin_wrong": float(np.median(in_pool_margin[~A_correct])) if (~A_correct).any() else None,  # 認錯時的邊際中位數，沒有認錯則為 None
+                "wrong_match_label_equal": float((plabel[in_pool_top1[~A_correct]] == gate_labels[~A_correct]).mean())  # 認錯時配到同級玩家的比例
+                if (~A_correct).any() else None,  # 沒有認錯的題時為 None
+                "wrong_match_label_within1": float(  # 認錯時配到差一級以內的比例
+                    (np.abs(plabel[in_pool_top1[~A_correct]] - gate_labels[~A_correct]) <= 1).mean())  # 第一名與題目玩家的等級差不超過 1
+                if (~A_correct).any() else None}  # 沒有認錯的題時為 None
+    log(f"A: top-1 by component {json.dumps({k: round(v, 3) for k, v in comp_top1.items()})}; fused top-1 "  # 回報情境 A 的結果
+        f"{A_correct.mean():.3f}, by n group {json.dumps({k: round(v, 3) for k, v in rep['A']['fused_top1_by_n_group'].items()})}; weights {np.round(w_mean, 2).tolist()}")  # 訊息後半：融合 top-1、各局數組與權重
     # ---- B：池外
     log("B: fitting without the gate players")  # 情境 B 開始
-    pools = fit_scenario(views, marks, player_of_game, ~rows.player_id.isin(gate_players).to_numpy(), need, n_candidates, log)  # gate 玩家的全部對局都扣掉
+    pools = fit_scenario(views, marks, player_of_game,  # gate 玩家的全部對局都扣掉
+        ~rows.player_id.isin(gate_players).to_numpy(), need, n_candidates, log)  # 可用對局遮罩（排除 gate 玩家）與其餘設定
     SB = score_questions(pools, gate_views, n_candidates)  # 情境 B 下 gate 題的成分分數（玩家不在池內）
     del pools  # 分數算完後釋放情境 B 的池
     validB = ~np.isin(players, list(gate_players))  # 有效候選人的遮罩：只剩非 gate 玩家
@@ -447,12 +469,16 @@ def main():  # 命令列進入點
     B1v, _, out_pool_margin = top2(FB)  # 第一名（有效候選人內的索引）與邊際
     out_pool_top1 = vB[B1v]  # 第一名換回全域索引
     B_post = label_post(FB, plabel[validB])  # 池外題的標籤後驗，只含有效候選人的標籤
-    rep["B"] = {"candidates": int(validB.sum()), "margin_quantiles": {str(q): float(np.quantile(out_pool_margin, q)) for q in (0.5, 0.9, 0.95, 0.99, 0.999)},  # 候選人數與池外邊際的分位數
-                "label_equal_all": float((plabel[out_pool_top1] == gate_labels).mean()), "label_within1_all": float((np.abs(plabel[out_pool_top1] - gate_labels) <= 1).mean())}  # 池外題的第一名（必為他人）與題目玩家同級、差一級以內的比例
+    rep["B"] = {"candidates": int(validB.sum()),  # 候選人數與池外邊際的分位數
+        "margin_quantiles": {str(q): float(np.quantile(out_pool_margin, q)) for q in (0.5, 0.9, 0.95, 0.99, 0.999)},  # 池外邊際在五個分位點的值
+                "label_equal_all": float((plabel[out_pool_top1] == gate_labels).mean()),  # 池外題的第一名（必為他人）與題目玩家同級、差一級以內的比例
+                "label_within1_all": float((np.abs(plabel[out_pool_top1] - gate_labels) <= 1).mean())}  # 與題目玩家差一級以內的比例
     for share in (0.01, 0.02, 0.05, 0.1):  # 只看邊際最高的一小部分
         top = out_pool_margin >= np.quantile(out_pool_margin, 1 - share)  # 邊際在前 share 的題目
-        rep["B"][f"top{int(share * 100)}pct_label_equal"] = float((plabel[out_pool_top1[top]] == gate_labels[top]).mean())  # 有把握的誤配落在同級玩家的比例
-        rep["B"][f"top{int(share * 100)}pct_label_within1"] = float((np.abs(plabel[out_pool_top1[top]] - gate_labels[top]) <= 1).mean())  # 有把握的誤配落在差一級以內的比例
+        rep["B"][f"top{int(share * 100)}pct_label_equal"] = float(  # 有把握的誤配落在同級玩家的比例
+            (plabel[out_pool_top1[top]] == gate_labels[top]).mean())  # 邊際最高那一批的第一名與題目玩家同級
+        rep["B"][f"top{int(share * 100)}pct_label_within1"] = float(  # 有把握的誤配落在差一級以內的比例
+            (np.abs(plabel[out_pool_top1[top]] - gate_labels[top]) <= 1).mean())  # 邊際最高那一批的等級差不超過 1
     rep["thresholds"] = {}  # 各局數組的接受門檻
     for n_games_group, n_games_range in NGROUP.items():  # 逐一局數組
         sel = np.isin(gate_n_games, list(n_games_range))  # 屬於此局數組的 gate 題
@@ -460,16 +486,25 @@ def main():  # 命令列進入點
         for q in (0.9, 0.95, 0.99, 0.995):  # 以池外邊際的分位數當門檻
             t = float(np.quantile(out_pool_margin[sel], q))  # 門檻：此組池外邊際的 q 分位
             above = in_pool_margin[sel] > t  # 池內題的邊際超過門檻者
-            d[str(q)] = {"t": t, "A_share_above": float(above.mean()), "A_precision_above": float(A_correct[sel][above].mean()) if above.any() else None, "A_recall": float((above & A_correct[sel]).mean())}  # 超過比例、精確率與召回率
+            d[str(q)] = {"t": t, "A_share_above": float(above.mean()),  # 超過比例、精確率與召回率
+                "A_precision_above": float(A_correct[sel][above].mean()) if above.any() else None,  # 超過門檻者的精確率，沒有時為 None
+                "A_recall": float((above & A_correct[sel]).mean())}  # 超過門檻且認對的比例（召回率）
         rep["thresholds"][str(n_games_group)] = d  # 存入報告
-    log("B: margin q50/q90/q99 {:.2f}/{:.2f}/{:.2f}; top-1% matches label-equal {:.3f} within-1 {:.3f} (all B: {:.3f}/{:.3f}); A (precision, recall) above B q99 by n group {}".format(  # 回報情境 B 的結果
-        rep["B"]["margin_quantiles"]["0.5"], rep["B"]["margin_quantiles"]["0.9"], rep["B"]["margin_quantiles"]["0.99"], rep["B"]["top1pct_label_equal"], rep["B"]["top1pct_label_within1"], rep["B"]["label_equal_all"], rep["B"]["label_within1_all"],  # 邊際分位與同級率
-        json.dumps({g: (None if d["0.99"]["A_precision_above"] is None else round(d["0.99"]["A_precision_above"], 3), round(d["0.99"]["A_recall"], 3)) for g, d in rep["thresholds"].items()})))  # 各局數組在 q99 門檻的精確率與召回率
+    log("B: margin q50/q90/q99 {:.2f}/{:.2f}/{:.2f}; top-1% matches label-equal {:.3f} within-1 {:.3f} (all B: "  # 回報情境 B 的結果
+        "{:.3f}/{:.3f}); A (precision, recall) above B q99 by n group {}".format(  # 訊息後半：全部 B 的同級率與各局數組的 A 精確率、召回率
+        rep["B"]["margin_quantiles"]["0.5"], rep["B"]["margin_quantiles"]["0.9"], rep["B"]["margin_quantiles"]["0.99"],  # 邊際分位與同級率
+        rep["B"]["top1pct_label_equal"], rep["B"]["top1pct_label_within1"],  # 邊際最高 1% 的同級與差一級以內比例
+        rep["B"]["label_equal_all"], rep["B"]["label_within1_all"],  # 全部池外題的同級與差一級以內比例
+        json.dumps({g: (None if d["0.99"]["A_precision_above"] is None else round(d["0.99"]["A_precision_above"], 3),  # 各局數組在 q99 門檻的精確率與召回率
+                    round(d["0.99"]["A_recall"], 3)) for g, d in rep["thresholds"].items()})))  # 召回率取三位小數，走過各局數組
     out = Path(args.out)  # 輸出 JSON 報告的路徑
     out.parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾，已存在也不報錯
-    np.savez_compressed(out.with_suffix(".gate.npz"), y=gate_labels, n=gate_n_games, pid=gpid, half=half, players=players, plabel=plabel, truth=truth,  # 寫出 gate 結果：題目資訊與候選人
-                        A_top1=in_pool_top1, A_top2=in_pool_top2, A_margin=in_pool_margin, A_correct=A_correct, A_post=A_post, A_top1_label=plabel[in_pool_top1],  # 情境 A 的配對結果
-                        B_top1=out_pool_top1, B_margin=out_pool_margin, B_post=B_post, B_top1_label=plabel[out_pool_top1], w=w_mean)  # 情境 B 的配對結果與權重
+    np.savez_compressed(out.with_suffix(".gate.npz"), y=gate_labels, n=gate_n_games,  # 寫出 gate 結果：題目資訊與候選人
+        pid=gpid, half=half, players=players, plabel=plabel, truth=truth,  # 題目玩家、half 分組、候選人與其等級、真值
+                        A_top1=in_pool_top1, A_top2=in_pool_top2, A_margin=in_pool_margin,  # 情境 A 的配對結果
+                        A_correct=A_correct, A_post=A_post, A_top1_label=plabel[in_pool_top1],  # 是否認對、後驗與第一名的等級
+                        B_top1=out_pool_top1, B_margin=out_pool_margin,  # 情境 B 的配對結果與權重
+                        B_post=B_post, B_top1_label=plabel[out_pool_top1], w=w_mean)  # 後驗、第一名的等級與融合權重
     # ---- C：測試
     log("C: fitting on all games")  # 情境 C 開始
     pools = fit_scenario(views, marks, player_of_game, np.ones(len(rows), bool), need, n_candidates, log)  # 以全部訓練對局擬合
@@ -479,22 +514,33 @@ def main():  # 命令列進入點
     test_top1, test_top2, test_margin = top2(FT)  # 測試題的前兩名與邊際
     T_post = label_post(FT, plabel)  # 測試題的標籤後驗
     ct7 = pd.read_csv(ct7_path, dtype=str).set_index("question_id")["pred_rank"].reindex(test_qid).map(RANK).to_numpy()  # ct7 提交檔的答案（對照用）
-    rep["test"] = {"questions": int(len(test_views)), "games": int(len(tviews)), "mixture_in_pool_share_by_n": {}, "ct7_agreement_top1_label_by_margin_decile": {}}  # 測試端報告
+    rep["test"] = {"questions": int(len(test_views)), "games": int(len(tviews)),  # 測試端報告
+        "mixture_in_pool_share_by_n": {}, "ct7_agreement_top1_label_by_margin_decile": {}}  # 待填的池內占比與 ct7 吻合度
     for n_games_group, n_games_range in NGROUP.items():  # 逐一局數組
         sel = np.isin(gate_n_games, list(n_games_range))  # 對應此局數組的 gate 題，當池內與池外參考
         obs = test_margin[test_n == n_games_group]  # 該局數測試題的邊際，當觀測值
-        rep["test"]["mixture_in_pool_share_by_n"][str(n_games_group)] = fit_p(obs, in_pool_margin[sel], out_pool_margin[sel]) if len(obs) else None  # 估計測試題玩家在池內的占比
+        rep["test"]["mixture_in_pool_share_by_n"][str(n_games_group)] = fit_p(obs,  # 估計測試題玩家在池內的占比
+            in_pool_margin[sel], out_pool_margin[sel]) if len(obs) else None  # 該組的池內、池外邊際；沒有觀測時為 None
     order = np.argsort(-test_margin)  # 依邊際由高到低排序
     for i, idx in enumerate(np.array_split(order, 10)):  # 分成十等分
-        rep["test"]["ct7_agreement_top1_label_by_margin_decile"][str(i)] = {"margin_min": float(test_margin[idx].min()), "label_equal_ct7": float((plabel[test_top1[idx]] == ct7[idx]).mean()), "within1": float((np.abs(plabel[test_top1[idx]] - ct7[idx]) <= 1).mean())}  # 第一名的標籤與 ct7 答案的吻合度
+        rep["test"]["ct7_agreement_top1_label_by_margin_decile"][str(i)] = {"margin_min": float(test_margin[idx].min()),  # 第一名的標籤與 ct7 答案的吻合度
+            "label_equal_ct7": float((plabel[test_top1[idx]] == ct7[idx]).mean()),  # 第一名等級與 ct7 答案相同的比例
+            "within1": float((np.abs(plabel[test_top1[idx]] - ct7[idx]) <= 1).mean())}  # 與 ct7 差一級以內的比例
     for n_games_group in NGROUP:  # 逐一局數組
         tB = rep["thresholds"][str(n_games_group)]["0.99"]["t"]  # 此局數組的池外 q99 門檻
         sel = test_n == n_games_group  # 該局數的測試題
-        rep["test"][f"n{n_games_group}_share_above_B_q99"] = float((test_margin[sel] > tB).mean()) if sel.any() else None  # 超過門檻的測試題占比
-    log("C: mixture in-pool share by n {}; share above B q99 by n {}; label(top-1) = ct7 in the top margin decile {:.3f} vs bottom {:.3f}".format(  # 回報情境 C 的結果
-        json.dumps({k: (None if v is None else round(v, 3)) for k, v in rep["test"]["mixture_in_pool_share_by_n"].items()}), json.dumps({g: rep["test"][f"n{g}_share_above_B_q99"] for g in NGROUP}),  # 池內占比與超過門檻占比
-        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["0"]["label_equal_ct7"], rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["9"]["label_equal_ct7"]))  # 最高與最低十分位的吻合度
-    np.savez_compressed(out.with_suffix(".test.npz"), qid=test_qid, n=test_n, top1=test_top1, top2=test_top2, margin=test_margin, post=T_post, top1_label=plabel[test_top1], top1_player=players[test_top1], players=players, plabel=plabel, w=w_mean)  # 寫出測試端結果（ident_ct8.py 讀取）
+        rep["test"][f"n{n_games_group}_share_above_B_q99"] = (float((test_margin[sel] > tB).mean())  # 超過門檻的測試題占比
+            if sel.any() else None)  # 該組沒有題目時為 None
+    log("C: mixture in-pool share by n {}; share above B q99 by n {}; label(top-1) = ct7 in the top margin decile "  # 回報情境 C 的結果
+        "{:.3f} vs bottom {:.3f}".format(  # 訊息後半：最高與最低十分位的吻合度
+        json.dumps({k: (None if v is None else round(v, 3))  # 池內占比與超過門檻占比
+                for k, v in rep["test"]["mixture_in_pool_share_by_n"].items()}),  # 走過各局數組的池內占比
+        json.dumps({g: rep["test"][f"n{g}_share_above_B_q99"] for g in NGROUP}),  # 各局數組超過 B q99 門檻的占比
+        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["0"]["label_equal_ct7"],  # 最高與最低十分位的吻合度
+        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["9"]["label_equal_ct7"]))  # 邊際最低十分位（編號 9）的吻合度
+    np.savez_compressed(out.with_suffix(".test.npz"), qid=test_qid, n=test_n, top1=test_top1, top2=test_top2,  # 寫出測試端結果（ident_ct8.py 讀取）
+        margin=test_margin, post=T_post, top1_label=plabel[test_top1],  # 邊際、後驗與第一名的等級
+        top1_player=players[test_top1], players=players, plabel=plabel, w=w_mean)  # 第一名的玩家、候選人清單、等級與權重
     out.write_text(json.dumps(rep, indent=1, default=float))  # 寫出 JSON 報告
     log(f"written {out}")  # 回報報告已寫出與路徑
 

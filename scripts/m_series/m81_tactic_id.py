@@ -61,7 +61,8 @@ def tactic_ids(sgf, start=START, fast=True):  # 重放一局並產生雙方的�
             setattr(game_board, a, getattr(game_board, a).tolist())  # numpy 陣列換成內容相同的 list
     for x, y in stones:  # 放上讓子石
         game_board.set_stone(Board.BLACK, game_board.loc(x, y))  # 讓子石為黑子
-    board_cells, group_heads, liberty_counts, stone_counts, adjs = game_board.board, game_board.group_head, game_board.group_liberty_count, game_board.group_stone_count, game_board.adj  # 常用陣列的區域別名
+    board_cells, group_heads, liberty_counts, stone_counts, adjs = (game_board.board, game_board.group_head,  # 常用陣列的區域別名
+        game_board.group_liberty_count, game_board.group_stone_count, game_board.adj)  # 氣數、子數與鄰接表，皆取自 game_board
     out = {"B": [], "W": []}  # 黑白每方的 token 清單
     last = [None, None, None]  # 每方上一手的位置（索引 1 黑、2 白）
     for ply_index, (move_color, x, y) in enumerate(moves):  # 逐手重放
@@ -83,7 +84,8 @@ def tactic_ids(sgf, start=START, fast=True):  # 重放一局並產生雙方的�
             elif v == opp:  # 對方的子
                 oppg.add(int(group_heads[loc + adj_offset]))  # 記下所屬棋串
         cap = sum(int(stone_counts[h]) for h in oppg if liberty_counts[h] == 1)  # 這手提掉的子數（只剩一氣的對方棋串）
-        ko_state = 1 if (cap == 1 and game_board.wouldBeKoCapture(loc, pla)) else 2 if game_board.simple_ko_point is not None else 0  # 1 = 提劫、2 = 在劫爭禁著期間落子、0 = 無
+        ko_state = (1 if (cap == 1 and game_board.wouldBeKoCapture(loc, pla))  # 1 = 提劫、2 = 在劫爭禁著期間落子、0 = 無
+            else 2 if game_board.simple_ko_point is not None else 0)  # 否則有劫爭禁著點記 2，沒有記 0
         thr, thr_libs = [], []  # 被對方上一手叫吃的本方棋串與它們的氣
         lo = last[opp]  # 對方上一手的位置
         if lo is not None and board_cells[lo] == opp:  # 對方上一手的子仍在盤上
@@ -105,7 +107,8 @@ def tactic_ids(sgf, start=START, fast=True):  # 重放一局並產生雙方的�
             th = 4  # 不理會叫吃
         if ply_index >= start:  # 手數索引（0 起算）達 start 才記錄
             tid = 0  # token 編號
-            for val, (_, n) in zip((min(cap, 2), atk, th, libs - 1, ko_state, min(len(own), 2), min(len(oppg), 2), 0 if ply_index < 60 else 1 if ply_index < 150 else 2), FIELDS):  # 提子、叫吃、應對、氣、劫、相鄰本方、相鄰對方、階段
+            for val, (_, n) in zip((min(cap, 2), atk, th, libs - 1, ko_state, min(len(own), 2),  # 提子、叫吃、應對、氣、劫、相鄰本方、相鄰對方、階段
+                        min(len(oppg), 2), 0 if ply_index < 60 else 1 if ply_index < 150 else 2), FIELDS):  # 相鄰對方群數、階段（60／150 手分界）與欄位定義
                 tid = tid * n + val  # 混合進位編碼
             out[move_color].append(tid)  # 記到該方
         last[pla] = loc  # 更新本方上一手
@@ -123,20 +126,24 @@ def self_test(sgfs):  # 手工局面與兩種 Board 實作的自我檢查
     game = lambda seq: "(;SZ[19]HD[0]" + "".join(f";{c}[{xy(x, y)}]" for c, (x, y) in zip("BW" * 40, seq)) + ")"  # noqa: E731  由座標序列組出黑白交替的 SGF
     side_tokens = tactic_ids(game([(3, 3), (2, 3), (15, 15), (4, 3), (15, 3), (3, 2), (3, 4)]), start=0)  # 手工局面：黑子被叫吃後長出
     black_fields = decode(side_tokens["B"][3])  # 解出黑方第 4 手的 token
-    assert (black_fields["threat"], black_fields["cap"], black_fields["libs"], black_fields["own"], black_fields["opp"], black_fields["atk"], black_fields["ko"]) == (1, 0, 2, 1, 0, 0, 0), black_fields  # 長出脫離叫吃
+    assert (black_fields["threat"], black_fields["cap"], black_fields["libs"], black_fields["own"],  # 長出脫離叫吃
+        black_fields["opp"], black_fields["atk"], black_fields["ko"]) == (1, 0, 2, 1, 0, 0, 0), black_fields  # 其餘欄位與期望值；失敗時印出各欄位
     side_tokens = tactic_ids(game([(3, 3), (2, 3), (15, 15), (4, 3), (15, 3), (3, 2), (3, 15)]), start=0)  # 手工局面：黑子被叫吃後下在別處
     assert decode(side_tokens["B"][3])["threat"] == 4  # 黑方第 4 手應記為不理會叫吃
     side_tokens = tactic_ids(game([(1, 0), (0, 0), (0, 1)]), start=0)  # 手工局面：角上提子
     black_fields = decode(side_tokens["B"][1])  # 解出黑方提子那一手的 token
     w = decode(side_tokens["W"][0])  # 解出白方被提那顆子的 token
-    assert (black_fields["cap"], black_fields["ko"], black_fields["own"], black_fields["opp"], black_fields["libs"]) == (1, 0, 0, 1, 2), black_fields  # 角上提子，不是劫
+    assert (black_fields["cap"], black_fields["ko"], black_fields["own"],  # 角上提子，不是劫
+        black_fields["opp"], black_fields["libs"]) == (1, 0, 0, 1, 2), black_fields  # 相鄰對方、氣數與期望值；失敗時印出各欄位
     assert (w["libs"], w["atk"]) == (0, 0), w  # 被提的那顆子是自己送進叫吃
-    side_tokens = tactic_ids(game([(1, 0), (2, 0), (0, 1), (3, 1), (1, 2), (2, 2), (16, 16), (1, 1), (2, 1), (15, 15)]), start=0)  # 劫的局面
+    side_tokens = tactic_ids(game([(1, 0), (2, 0), (0, 1), (3, 1), (1, 2), (2, 2), (16, 16), (1, 1), (2, 1), (15, 15)]),  # 劫的局面
+        start=0)  # 從第 0 手起計算 token
     w = decode(side_tokens["W"][3])  # 白方第 4 手，預期是撲入並叫吃
     black_fields = decode(side_tokens["B"][4])  # 黑方第 5 手，預期是提劫
     w2 = decode(side_tokens["W"][4])  # 白方第 5 手，預期是在劫爭禁著期間落子
     assert (w["atk"], w["libs"], w["own"], w["opp"], w["cap"]) == (1, 0, 0, 2, 0), w  # 撲入並叫吃
-    assert (black_fields["cap"], black_fields["ko"], black_fields["libs"], black_fields["threat"]) == (1, 1, 0, 2), black_fields  # 提劫，同時救出被叫吃的子
+    assert (black_fields["cap"], black_fields["ko"], black_fields["libs"],  # 提劫，同時救出被叫吃的子
+        black_fields["threat"]) == (1, 1, 0, 2), black_fields  # threat 欄與期望值；失敗時印出各欄位
     assert w2["ko"] == 2, w2  # 下一手是在劫爭禁著期間落子
     t0 = time.time()  # numpy 版的起算時間
     slow = [tactic_ids(s, fast=False) for s in sgfs]  # 以 numpy 版 Board 重放全部棋局
@@ -144,7 +151,8 @@ def self_test(sgfs):  # 手工局面與兩種 Board 實作的自我檢查
     quick = [tactic_ids(s) for s in sgfs]  # 以 list 版 Board 重放全部棋局
     t2 = time.time()  # list 版的結束時間
     assert all(x == y for x, y in zip(slow, quick)), "list-backed Board differs from the numpy-backed one"  # list 版必須與 numpy 版完全相同
-    print(f"self-test passed: 4 hand-made positions; list-backed = numpy-backed Board on {len(sgfs)} games ({(t1 - t0) / len(sgfs) * 1e3:.1f} vs {(t2 - t1) / len(sgfs) * 1e3:.1f} ms per game)", flush=True)  # 印出通過訊息與速度
+    print(f"self-test passed: 4 hand-made positions; list-backed = numpy-backed Board on {len(sgfs)} games "  # 印出通過訊息與速度
+        f"({(t1 - t0) / len(sgfs) * 1e3:.1f} vs {(t2 - t1) / len(sgfs) * 1e3:.1f} ms per game)", flush=True)  # 訊息後半：兩種棋盤每局耗時（毫秒）
 
 
 def pack(arrs):  # 多段 token 陣列攤平成一維加偏移
@@ -163,13 +171,15 @@ class Flat:  # 讀取攤平儲存的 token
 
 
 def load_rows():  # 讀入全部訓練列（其他腳本共用）
-    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 合併所有訓練 CSV
+    rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str)  # 合併所有訓練 CSV
+            for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 依檔名順序走訪 train_*.csv，索引重編
     rows["game_key"] = rows["rank"] + ":" + rows["game_id"]  # 棋局鍵＝等級:棋局 ID
     return rows  # 回傳訓練列
 
 
 def load_tests():  # 讀入測試局（其他腳本共用）
-    questions = ident_pool_mod.read_tests([ROOT / "data/tests/rank_prediction_test_public.csv", ROOT / "data/tests/rank_prediction_test_private.csv"])  # Public 與 Private 測試題
+    questions = ident_pool_mod.read_tests([ROOT / "data/tests/rank_prediction_test_public.csv",  # Public 與 Private 測試題
+            ROOT / "data/tests/rank_prediction_test_private.csv"])  # Private 測試檔的路徑
     return [(q["question_id"], g) for q in questions for g in q["games"]]  # 每局一筆（題號, (棋譜, 執色)）
 
 
@@ -192,7 +202,8 @@ def stage_tac():  # tac 階段：產生全部對局的戰術 token
         ids, off = pack([a for pair in r for a in pair])  # 每局兩段（2j 本人、2j+1 對手）攤平成一維加偏移
         np.save(OUT / f"{name}_ids.npy", ids)  # 存下攤平的 token
         np.save(OUT / f"{name}_off.npy", off)  # 存下每段的偏移
-        log(f"{name}: {len(r)} games, {len(ids)} tokens ({len(ids) / max(2 * len(r), 1):.1f} per side), {len(np.unique(ids))} of {V_TAC} token values used")  # 記錄 token 數與用到的取值數
+        log(f"{name}: {len(r)} games, {len(ids)} tokens ({len(ids) / max(2 * len(r), 1):.1f} per side), "  # 記錄 token 數與用到的取值數
+            f"{len(np.unique(ids))} of {V_TAC} token values used")  # 訊息後半：實際用到的 token 取值數
     ids = np.load(OUT / "tac_train_ids.npy")[::7].astype(np.int64)  # 訓練 token 每 7 個取 1，用來統計欄位分布
     div = V_TAC  # 拆欄位用的除數，從取值總數開始
     for name, n in FIELDS:  # 逐欄位
@@ -211,7 +222,8 @@ def eb_precision(counts, p_bg, precision=50.0, iters=200):  # 以 Minka 固定�
     n = counts.sum(1)  # 每位玩家的 token 總數
     n = n[n > 0]  # 只留有 token 的玩家
     for _ in range(iters):  # 固定點迭代
-        new = precision * float((m * (digamma(x + precision * m) - digamma(precision * m))).sum()) / float((digamma(n + precision) - digamma(precision)).sum())  # Minka 的更新式
+        new = (precision * float((m * (digamma(x + precision * m) - digamma(precision * m))).sum())  # Minka 的更新式
+            / float((digamma(n + precision) - digamma(precision)).sum()))  # 分母：各玩家總數的 digamma 差之和
         done = abs(new - precision) < 1e-4 * precision  # 判斷收斂：相對變化小於 1e-4
         precision = float(np.clip(new, 1.0, 1e6))  # 更新精度並限制在 1 到 1e6 之間
         if done:  # 已收斂
@@ -309,15 +321,20 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     idx = np.flatnonzero(include)  # 進候選池的列
     ids = np.concatenate([train.get(2 * r) for r in idx]).astype(np.int64)  # 候選池各列本人側的 token
     ptok = np.repeat(row_players[idx], train.off[2 * idx + 1] - train.off[2 * idx])  # 每個 token 所屬的玩家
-    counts = np.bincount(ptok * V_TAC + ids, minlength=n_candidates * V_TAC).reshape(n_candidates, V_TAC).astype(np.float64)  # 每位玩家各 token 值的次數 [C, V]
+    counts = np.bincount(ptok * V_TAC + ids,  # 每位玩家各 token 值的次數 [C, V]
+        minlength=n_candidates * V_TAC).reshape(n_candidates, V_TAC).astype(np.float64)  # 補足長度後重排成 [玩家, token 值] 的浮點矩陣
     del ids, ptok  # 釋放已用完的 token 與玩家陣列
     pool_counts = counts.sum(0)  # 候選池整體各 token 值的次數
     p_bg = (pool_counts + 5.0 / V_TAC) / (pool_counts.sum() + 5.0)  # 候選池的背景分布，加少量平滑避免機率為 0
     precision = eb_precision(counts, p_bg)  # 以候選池擬合 Dirichlet 精度，當收縮強度
-    logpT = np.ascontiguousarray(np.log((counts + precision * p_bg) / (counts.sum(1, keepdims=True) + precision)).T.astype(np.float32))  # 向背景收縮後的對數機率，轉置成 [V, C]
+    logpT = np.ascontiguousarray(np.log((counts + precision * p_bg) / (counts.sum(1, keepdims=True) + precision))  # 向背景收縮後的對數機率，轉置成 [V, C]
+        .T.astype(np.float32))  # 轉置並轉成 float32
     del counts  # 釋放計數矩陣
-    log(f"tactic pool: {int(pool_counts.sum())} tokens, {int((pool_counts > 0).sum())} token values in use, Dirichlet precision {precision:.1f}")  # 記錄候選池規模與精度
-    qtac = [train.get(2 * r + 1) for r in qrow] + [train.get(2 * r) for r in qrow] + [train.get(2 * r) for r in held] + [test.get(2 * j + 1) for j in range(len(test_games))] + [test.get(2 * j) for j in range(len(test_games))]  # 各查詢的 token，順序同 qviews
+    log(f"tactic pool: {int(pool_counts.sum())} tokens, {int((pool_counts > 0).sum())} token values in use, Dirichlet "  # 記錄候選池規模與精度
+        f"precision {precision:.1f}")  # 訊息後半：Dirichlet 精度
+    qtac = [train.get(2 * r + 1) for r in qrow] + [train.get(2 * r) for r in qrow] + [train.get(2 * r)  # 各查詢的 token，順序同 qviews
+        for r in held] + [test.get(2 * j + 1)  # 走訪留出局；接測試局的對手側 token
+        for j in range(len(test_games))] + [test.get(2 * j) for j in range(len(test_games))]  # 走訪測試局；最後是測試局的本人側 token
     assert len(qtac) == len(qviews)  # 確認與視角一一對應
     G.update(qviews=qviews, pools=pools, excl=excl, C=n_candidates, qtac=qtac, logpT=logpT)  # 放進全域給子行程使用
     held_start = 2 * len(qrow)  # 驗證查詢的總數，也是留出查詢的起點
@@ -333,16 +350,25 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     names = (*COMPS, "tactic")  # 六個成分的名稱：五成分加戰術
     rank = lambda F: (F > F[np.arange(len(truth)), truth][:, None]).sum(1)  # noqa: E731  真正玩家的名次（0 = 第一名）
     acc = {}  # 各成分與融合的認人準度
-    for name, F in [(c, z_scores[j]) for j, c in enumerate(names)] + [("fused5", np.einsum("j,jqc->qc", weights5, np.stack(z_scores[:5]))), ("fused6", np.einsum("j,jqc->qc", weights6, np.stack(z_scores)))]:  # 六個成分各自與兩種融合
+    for name, F in [(c, z_scores[j]) for j, c in enumerate(names)] + [  # 六個成分各自與兩種融合
+            ("fused5", np.einsum("j,jqc->qc", weights5, np.stack(z_scores[:5]))),  # 五成分融合：以 weights5 加權前五個成分
+            ("fused6", np.einsum("j,jqc->qc", weights6, np.stack(z_scores)))]:  # 六成分融合：以 weights6 加權全部成分
         r = rank(F)  # 真正玩家在這組分數下的名次
-        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()), "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-1／5／20 與名次中位數
-    log("weights (six) " + " ".join(f"{c} {x:.2f}" for c, x in zip(names, weights6)) + " | (five) " + " ".join(f"{c} {x:.2f}" for c, x in zip(COMPS, weights5)))  # 記錄兩組權重
-    log("held-out own games, top-1 / top-5 / top-20: " + "; ".join(f"{k_} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k_, v in acc.items()))  # 記錄認人準度
+        acc[name] = {"top1": float((r == 0).mean()), "top5": float((r < 5).mean()),  # top-1／5／20 與名次中位數
+            "top20": float((r < 20).mean()), "median_rank": float(np.median(r) + 1)}  # top-20 比例與名次中位數（從 1 起算）
+    log("weights (six) " + " ".join(f"{c} {x:.2f}" for c, x in zip(names, weights6))  # 記錄兩組權重
+        + " | (five) " + " ".join(f"{c} {x:.2f}" for c, x in zip(COMPS, weights5)))  # 訊息後半：五成分融合的權重
+    log("held-out own games, top-1 / top-5 / top-20: "  # 記錄認人準度
+        + "; ".join(f"{k_} {v['top1']:.3f}/{v['top5']:.3f}/{v['top20']:.3f}" for k_, v in acc.items()))  # 各成分與融合的三項準度，以分號串接
     del full, held_scores, z_scores  # 釋放記憶體
     G.update(w6=weights6, w5=weights5)  # 融合權重給子行程使用
     if shard == 0:  # 只有分片 0 寫報告
-        Path(OUT / "report.json").write_text(json.dumps({"weights6": dict(zip(names, map(float, weights6))), "weights5": dict(zip(COMPS, map(float, weights5))), "held_queries": int(len(held)), "heldout_accuracy": acc,  # 寫出權重與準度
-                                                         "dirichlet_precision": precision, "tokens": int(pool_counts.sum()), "token_values_used": int((pool_counts > 0).sum())}, indent=1))  # 以及戰術候選池的統計
+        Path(OUT / "report.json").write_text(json.dumps(  # 寫出權重與準度
+                {"weights6": dict(zip(names, map(float, weights6))), "weights5": dict(zip(COMPS, map(float, weights5))),  # 六成分與五成分的融合權重
+                    "held_queries": int(len(held)), "heldout_accuracy": acc,  # 留出查詢數與認人準度
+                                                         "dirichlet_precision": precision,  # 以及戰術候選池的統計
+                                                         "tokens": int(pool_counts.sum()),  # 候選池的 token 總數
+                                                         "token_values_used": int((pool_counts > 0).sum())}, indent=1))  # 用到的 token 取值數；結束 JSON 與寫檔
         np.savez_compressed(OUT / "meta.npz", players=players, plab=plab, Q=len(qrow), H=len(held), T=len(test_games))  # 候選人、標籤與各類查詢數
     rest = np.concatenate([np.arange(held_start), np.arange(held_start + len(held), len(qviews))])  # 留出局以外的查詢（驗證與測試）
     mine = np.array_split(rest, n_shards)[shard]  # 切成 n_shards 份後取本分片
@@ -351,7 +377,8 @@ def stage_score(shard, n_shards):  # score 階段：第 shard 個分片的融合
     res.sort(key=lambda x: x[0])  # 結果依查詢索引排序
     a = np.array([x[0] for x in res])  # 結果中的查詢索引
     assert np.array_equal(a, mine)  # 確認本分片的查詢都有結果且順序一致
-    np.savez_compressed(OUT / f"part{shard}of{n_shards}.npz", idx=a, b6=np.array([x[1] for x in res]), m6=np.array([x[2] for x in res]), b5=np.array([x[3] for x in res]), m5=np.array([x[4] for x in res]))  # 寫出本分片
+    np.savez_compressed(OUT / f"part{shard}of{n_shards}.npz", idx=a, b6=np.array([x[1] for x in res]),  # 寫出本分片
+        m6=np.array([x[2] for x in res]), b5=np.array([x[3] for x in res]), m5=np.array([x[4] for x in res]))  # 六成分的 margin、五成分的最佳候選與 margin
     log(f"shard {shard} of {n_shards}: {len(mine)} queries scored and written")  # 記錄完成
 
 

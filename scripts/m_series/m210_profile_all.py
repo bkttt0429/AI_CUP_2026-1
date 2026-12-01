@@ -27,7 +27,8 @@ ST = {}  # 分叉前放好、子程序共用的問題資料
 
 def one(task):  # 子程序：固定一題的一個真值後求解
     q, c = task  # 拆出要固定的題目與真值
-    a_, cost = ledger_probe_m208.solve(ST["pub"], ST["cand"], ST["obs"], ST["prior"], ST["counts"], fix=(q, c), time_limit=150)  # 固定（題目, 真值）求最便宜的聯立解，限時 150 秒
+    a_, cost = ledger_probe_m208.solve(ST["pub"], ST["cand"], ST["obs"],  # 固定（題目, 真值）求最便宜的聯立解，限時 150 秒
+        ST["prior"], ST["counts"], fix=(q, c), time_limit=150)  # 先驗、計數、固定的（題目, 真值）與時限
     return q, c, (cost if isinstance(a_, dict) else None), (a_ == "timeout")  # 回傳成本（無解為 None）與是否逾時
 
 
@@ -61,8 +62,10 @@ def main():  # 主流程：平行剖析每一個受約束的 Public 題
         w = {c: math.exp(-(v - m)) for c, v in d.items()}  # 權重＝exp(-(成本 - 最小值))
         t = sum(w.values())  # 權重總和
         prof[question] = {c: v / t for c, v in w.items()}  # 正規化後存成這一題的真值權重
-    (ROOT / "results/r_variants/m210_profiles.json").write_text(json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 寫出各題的真值權重（等級索引換成名稱）
-    print(f"profiles of {len(prof)} questions written to results/r_variants/m210_profiles.json; solves that hit the time limit: {late}", flush=True)  # 回報寫出的題數與逾時的求解次數
+    (ROOT / "results/r_variants/m210_profiles.json").write_text(  # 寫出各題的真值權重（等級索引換成名稱）
+        json.dumps({q: {LEV[c]: v for c, v in w.items()} for q, w in prof.items()}, indent=1))  # 等級索引換成名稱後轉成 JSON
+    print(f"profiles of {len(prof)} questions written to results/r_variants/m210_profiles.json; solves that hit the "  # 回報寫出的題數與逾時的求解次數
+        f"time limit: {late}", flush=True)  # 訊息結尾：逾時的求解次數
     S = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣：答案 a、真值 c 的得分
     rows = []  # 比較表的各列
     for question, w in prof.items():  # 每一題
@@ -74,12 +77,15 @@ def main():  # 主流程：平行剖析每一個受約束的 Public 題
         best = int(es.argmax())  # 期望分數最高的答案
         rows.append((float(es[best] - es[cur]), question, cur, best, float(wv[best]), float(wv[cur])))  # 記下期望增益、題號、兩個答案與各自的真值權重
     rows.sort(reverse=True)  # 依期望增益由大到小排序
-    print(f"questions where another answer has a larger expected score than {ref_file} (gain, question, answer -> better answer, weight of the better answer as the truth, weight of the current answer):")  # 印出比較表的表頭
+    print(f"questions where another answer has a larger expected score than {ref_file} (gain, question, answer -> "  # 印出比較表的表頭
+        f"better answer, weight of the better answer as the truth, weight of the current answer):")  # 表頭後半：較佳答案與現答案的真值權重
     tot = 0.0  # 列出項目的期望增益合計
     for g, question, cur, best, wb, wc in rows:  # 每一題
         if best != cur and g > 0.02:  # 換答案的期望增益超過 0.02 才列出
             tot += g  # 累計列出項目的期望增益
-            print(f"  {g:+.3f}  {question}: {LEV[cur]} -> {LEV[best]}   truth {LEV[best]} {wb:.2f}, {LEV[cur]} {wc:.2f}; pooled posterior " + " ".join(f"{LEV[c]} {prior[question][c]:.2f}" for c in np.argsort(-prior[question])[:3]))  # 印出增益、答案變化、真值權重與合併後驗前三名
+            print(f"  {g:+.3f}  {question}: {LEV[cur]} -> {LEV[best]}   truth {LEV[best]} {wb:.2f}, {LEV[cur]} "  # 印出增益、答案變化、真值權重與合併後驗前三名
+                f"{wc:.2f}; pooled posterior " + " ".join(f"{LEV[c]} {prior[question][c]:.2f}"  # 現答案的權重與合併後驗的標題
+                    for c in np.argsort(-prior[question])[:3]))  # 取後驗最高的三個等級
     print(f"sum of the expected gains listed: {tot:+.2f} points")  # 印出合計
 
 

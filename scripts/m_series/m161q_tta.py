@@ -42,4 +42,5 @@ if __name__ == "__main__":  # 直接執行時
             cen[si, j] = z["centres"]  # 取出學到的中心
             has[si, j] = z["has_centre"]  # 取出哪些玩家有中心
     np.savez(base.CACHE / f"var_{args.name}c.npz", protos=cen, qvec=V["qvec"], has=has)  # 寫出以中心當原型的第二個來源
-    print(f"var_{args.name}c written: centres of {len(seeds)} seed(s); players with a centre per network " + ", ".join(str(int(has[0, j].sum())) for j in range(5)), flush=True)  # 回報各網路有中心的玩家數
+    print(f"var_{args.name}c written: centres of {len(seeds)} seed(s); players with a centre per network "  # 回報各網路有中心的玩家數
+        + ", ".join(str(int(has[0, j].sum())) for j in range(5)), flush=True)  # 五個網路各自有中心的玩家數，立即送出

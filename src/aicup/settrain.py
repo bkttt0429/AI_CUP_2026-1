@@ -202,7 +202,8 @@ class _Inputs:  # 放在裝置上的打包題目集合
 
     def __init__(self, data, fitted, device):  # 把輸入搬到裝置
         if data["tokens"].shape[2] != len(fitted.tok_mean):  # token 欄數與模型不符
-            raise ValueError(f"tokens have {data['tokens'].shape[2]} columns, the model has d_in {len(fitted.tok_mean)}")  # 回報欄數
+            raise ValueError(  # 回報欄數
+                f"tokens have {data['tokens'].shape[2]} columns, the model has d_in {len(fitted.tok_mean)}")  # 訊息：資料的欄數與模型的 d_in
         f32 = dict(dtype=torch.float32, device=device)  # float32 張量的共同參數
         # 在 CPU 上是零複製的視圖，對加速器只傳輸一次
         self.tokens = torch.from_numpy(np.ascontiguousarray(data["tokens"], dtype=np.float32)).to(device)  # 原始 token（尚未標準化）
@@ -344,7 +345,8 @@ def fit_set_model(make: Callable[[int], nn.Module], data: dict, base, cfg: Train
     for what, mean, std in (("token", tok_mean, tok_std), ("qglob", glob_mean, glob_std)):  # 逐一檢查兩組統計量
         bad = np.flatnonzero(~(np.isfinite(mean) & np.isfinite(std)))  # 非有限值的欄位
         if len(bad):  # 有出問題的欄位
-            raise ValueError(f"{what} standardisation statistics are not finite in columns {bad.tolist()}: the training "  # 回報出問題的欄位
+            raise ValueError(  # 回報出問題的欄位
+                f"{what} standardisation statistics are not finite in columns {bad.tolist()}: the training "  # 訊息前半：哪一組統計量的哪些欄
                              f"{'tokens of valid games' if what == 'token' else 'qglob'} hold NaN or inf")  # 錯誤訊息的後半
     with torch.random.fork_rng(devices=[]):  # 以種子初始化，不動到全域的亂數狀態
         torch.manual_seed(cfg.seed)  # 固定初始權重
@@ -437,7 +439,8 @@ def crossfit_base_logits(make_static, X_by_fold: dict, y_by_fold: dict, X_eval):
             raise ValueError(f"fold {f}: {len(X_by_fold[f])} rows of X, {len(y_by_fold[f])} labels")  # 回報錯誤
 
     def fit_on(fit_folds):  # 在指定的折上擬合靜態模型
-        return make_static().fit(np.concatenate([X_by_fold[f] for f in fit_folds]), np.concatenate([y_by_fold[f] for f in fit_folds]))  # 依折號順序堆疊後擬合
+        return make_static().fit(np.concatenate([X_by_fold[f] for f in fit_folds]),  # 依折號順序堆疊後擬合
+            np.concatenate([y_by_fold[f] for f in fit_folds]))  # 以相同折號順序串接的標籤
 
     def logits(proba):  # 機率轉成 logits
         return np.log(np.clip(proba, BASE_CLIP, None))  # 夾住下限後取對數

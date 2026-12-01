@@ -28,7 +28,8 @@ EPS = 1e-15  # 可忽略的機率門檻
 
 def main():  # 主流程：以兩個讀數精確更新 ct118d 改動的 18 題
     rd = lambda f: {r["question_id"]: r["pred_rank"] for r in csv.DictReader(open(ROOT / f))}  # noqa: E731  讀成題號對答案的字典
-    a116, a118, c2b = rd("submission_rank_ct116.csv"), rd("submission_rank_ct118d.csv"), rd("upload_probe/probe_C2B.csv")  # ct116、ct118d 與 probe_C2B 的答案
+    a116, a118, c2b = (rd("submission_rank_ct116.csv"),  # ct116、ct118d 與 probe_C2B 的答案
+        rd("submission_rank_ct118d.csv"), rd("upload_probe/probe_C2B.csv"))  # ct118d 與 probe_C2B 兩個檔
     questions = [q for q in a116 if a116[q] != a118[q]]  # ct118d 相對 ct116 改動的題
     seven = {q for q in a116 if a116[q] != c2b[q]}  # probe_C2B 相對 ct116 改動的七題
     assert seven <= set(questions) and len(questions) == 18  # 確認七題都包含在內，且改動共 18 題
@@ -36,14 +37,17 @@ def main():  # 主流程：以兩個讀數精確更新 ct118d 改動的 18 題
     post = {str(q): np.maximum(p / p.sum(), 1e-6) for q, p in zip(z["qid"], z["learned"].astype(float))}  # 每題的合併後驗：正規化並設下限 1e-6
     old = json.load(open(ROOT / "results/r_variants/m210_profiles.json"))  # M210 的真值權重
     prior, src = {}, {}  # 各題的先驗與其來源
-    new = {q: d["with_composition"] for q, d in json.load(open(ROOT / "results/r_variants/m211_ledger_ct116.json")).items() if d.get("with_composition")}  # M211 的權重：ct116 讀數之後重解（10 題）
+    new = {q: d["with_composition"] for q, d in json.load(open(ROOT / "results/r_variants/m211_ledger_ct116.json"))  # M211 的權重：ct116 讀數之後重解（10 題）
+        .items() if d.get("with_composition")}  # 只留有 with_composition 權重的題
     for question in questions:  # 每一題
-        weights = np.array([new[question].get(l, 0.0) for l in LEV]) if question in new else np.array([old[question].get(l, 0.0) for l in LEV]) if question in old else post[question].copy()  # 先驗依序取 M211、M210、合併後驗
+        weights = (np.array([new[question].get(l, 0.0) for l in LEV]) if question in new  # 先驗依序取 M211、M210、合併後驗
+            else np.array([old[question].get(l, 0.0) for l in LEV]) if question in old else post[question].copy())  # 否則用 M210 的權重，再沒有就用合併後驗
         src[question] = "M211" if question in new else "M210" if question in old else "pooled"  # 記下這題先驗的來源
         weights = np.maximum(weights, 1e-4 * post[question])  # 以合併後驗設下限：不完全排除任何真值
         prior[question] = weights / weights.sum()  # 正規化後存為這題的先驗
     level_index = LEV.index  # 等級名稱轉成索引
-    inc = {q: [(*(led.xy(level_index("C"), level_index("B"), c) if q in seven else (0, 0)), *led.xy(level_index(a116[q]), level_index(a118[q]), c)) for c in range(10)] for q in questions}  # 每題依真值對四個計數的增量：probe_C2B 的 (x, y) 與 ct118d 的 (x, y)
+    inc = {q: [(*(led.xy(level_index("C"), level_index("B"), c) if q in seven else (0, 0)),  # 每題依真值對四個計數的增量：probe_C2B 的 (x, y) 與 ct118d 的 (x, y)
+                *led.xy(level_index(a116[q]), level_index(a118[q]), c)) for c in range(10)] for q in questions}  # ct118d 相對 ct116 的 (x, y)，走遍十個真值與各題
 
     def step(sum_dist, question, sign=1):  # 把一題加進計數加總的分布
         n = {}  # 新的分布
@@ -82,14 +86,20 @@ def main():  # 主流程：以兩個讀數精確更新 ct118d 改動的 18 題
         best = int(es.argmax())  # 期望分數最高的答案
         rep[question] = {LEV[c]: float(weights[c]) for c in range(10) if weights[c] >= 0.001}  # 把 0.001 以上的真值權重記入報告
         rows.append((float(es[best] - e1), question, weights, e0, e1, best))  # 記下換成最佳答案的增益
-    print("question: ct116 -> ct118d | prior | after both readings | expected score of ct116's answer, of ct118d's, of the best answer")  # 表頭
+    print("question: ct116 -> ct118d | prior | after both readings | expected score of ct116's answer, of ct118d's, of "  # 表頭
+        "the best answer")  # 表頭結尾：最佳答案的期望分數
     for g, question, weights, e0, e1, best in sorted(rows, key=lambda r: r[1]):  # 依題號排序
         pt = np.argsort(-prior[question])[:3]  # 先驗的前三名真值
         top = np.argsort(-weights)[:3]  # 更新後的前三名真值
-        print(f"  {question}: {a116[question]:>2} -> {a118[question]:>2} | {src[question]:6s} " + " ".join(f"{LEV[c]} {prior[question][c]:.2f}" for c in pt if prior[question][c] >= 0.005) + " | " + " ".join(f"{LEV[c]} {weights[c]:.2f}" for c in top if weights[c] >= 0.005)  # 印出先驗與更新後的權重
-              + f" | {e0:.3f}, {e1:.3f}, best {LEV[best]} {score_matrix[best] @ weights:.3f}" + ("" if LEV[best] == a118[question] else f"   <- {LEV[best]} would be {g:+.3f} better") + ("  [probe_C2B]" if question in seven else ""))  # 接上期望分數，標出可改進的題與 probe_C2B 的題
+        print(f"  {question}: {a116[question]:>2} -> {a118[question]:>2} | {src[question]:6s} "  # 印出先驗與更新後的權重
+            + " ".join(f"{LEV[c]} {prior[question][c]:.2f}" for c in pt if prior[question][c] >= 0.005)  # 先驗權重至少 0.005 的等級
+            + " | " + " ".join(f"{LEV[c]} {weights[c]:.2f}" for c in top if weights[c] >= 0.005)  # 更新後權重至少 0.005 的等級
+              + f" | {e0:.3f}, {e1:.3f}, best {LEV[best]} {score_matrix[best] @ weights:.3f}"  # 接上期望分數，標出可改進的題與 probe_C2B 的題
+              + ("" if LEV[best] == a118[question] else f"   <- {LEV[best]} would be {g:+.3f} better")  # 最佳答案不是 ct118d 的答案時標出可得的增益
+              + ("  [probe_C2B]" if question in seven else ""))  # 屬於 probe_C2B 七題時加上標記
     tot = sum(r[0] for r in rows)  # 全部換成最佳答案的期望增益總和
-    print(f"sum of the expected gains of switching to the best answers: {tot:+.2f} points; expected score of ct118d on these 18 under the update: {sum(r[4] for r in rows):.2f} (ct116: {sum(r[3] for r in rows):.2f})")  # 印出期望增益，以及 ct118d 與 ct116 的期望分數
+    print(f"sum of the expected gains of switching to the best answers: {tot:+.2f} points; expected score of ct118d on "  # 印出期望增益，以及 ct118d 與 ct116 的期望分數
+        f"these 18 under the update: {sum(r[4] for r in rows):.2f} (ct116: {sum(r[3] for r in rows):.2f})")  # 這 18 題上 ct118d 與 ct116 的期望分數
     (ROOT / "results/r_variants/m222_update.json").write_text(json.dumps(rep, indent=1))  # 寫出更新後的真值權重（m223_build.py 使用）
     print("written results/r_variants/m222_update.json")  # 提示檔案已寫出
 

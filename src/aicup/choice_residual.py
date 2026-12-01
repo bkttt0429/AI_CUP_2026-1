@@ -29,7 +29,8 @@ def features(trunk, logits, occupied, played, projection):  # 計算每手 67 �
 
 
 def quantize(x, feat_mean, feat_std, scale=20.):  # 把特徵量化成 int8
-    if not np.isfinite(x).all() or not np.isfinite(feat_mean).all() or not np.isfinite(feat_std).all() or (feat_std <= 0).any():  # 特徵或校正值不合法
+    if (not np.isfinite(x).all() or not np.isfinite(feat_mean).all()  # 特徵或校正值不合法
+            or not np.isfinite(feat_std).all() or (feat_std <= 0).any()):  # 標準差含非有限值或不是正數
         raise ValueError("nonfinite feature or invalid calibration")  # 拒絕量化
     return np.clip(np.rint((x - feat_mean) / feat_std * scale), -127, 127).astype(np.int8)  # 標準化後乘 scale（預設 20）、四捨五入並截在 int8 範圍內
 
