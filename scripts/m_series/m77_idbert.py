@@ -67,8 +67,8 @@ def infer(model, POS, COL, subj, idx, batch=1024):  # 批次推論前 20 名類�
     return np.concatenate(tops), np.concatenate(vals)  # 回傳類別索引與 logit
 
 
-def main():  # 訓練並輸出查詢結果
-    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+def add_training_arguments(ap):  # 註冊訓練用的命令列參數
+    """main 的參數定義段：把排除的折、epoch 數、批次大小、學習率、模型寬度、層數與訓練局數上限等參數加到解析器，沒有回傳值。"""
     ap.add_argument("--exclude-fold", type=int, required=True)  # 排除的折（1-4；-1 = 用全部列的測試模型）
     ap.add_argument("--epochs", type=int, default=8)  # epoch 數，預設 8
     ap.add_argument("--batch", type=int, default=512)  # 批次大小，預設 512
@@ -76,6 +76,29 @@ def main():  # 訓練並輸出查詢結果
     ap.add_argument("--d", type=int, default=256)  # 模型寬度（嵌入維度）
     ap.add_argument("--layers", type=int, default=6)  # 編碼器層數
     ap.add_argument("--limit", type=int, default=0)  # 訓練局數上限，0 表示不限
+
+
+def write_test_queries(prep_data, model, cls_players, plab, start_time):  # 推論測試局並寫出查詢檔
+    """main 的測試端段：以模型對全部測試局分別從對手側與本人側推論，取得最佳候選人的標籤與 margin 後寫出 test.npz，沒有回傳值。"""
+    TPOS, TCOL = torch.as_tensor(prep_data["TPOS"].astype(np.int16),  # 測試局的落點與顏色序列放上 GPU
+        device="cuda"), torch.as_tensor(prep_data["TCOL"], device="cuda")  # 指定放 GPU，並轉入測試顏色序列 TCOL
+    ts = prep_data["tsubj"]  # 測試局的本人顏色
+    idx = np.arange(len(ts))  # 全部測試局的索引
+    def tp(subject):  # 測試局版本的 side_pack
+        tk, vl = infer(model, TPOS, TCOL, subject, idx)  # 測試局在指定主體顏色下的前 20 名類別與 logit
+        bp = cls_players[tk[:, 0]]  # 第一名類別轉回玩家索引
+        return plab[bp], (vl[:, 0] - vl[:, 1]).astype(np.float32), bp  # 回傳標籤、margin（與第二名的 logit 差）與玩家
+    opp_label, opp_margin, opp_player = tp(1 - ts)  # 對手側：以對手顏色為主體
+    tl, tm, tb = tp(ts)  # 本人側：以本人顏色為主體
+    np.savez_compressed(OUT / "test.npz", qid=prep_data["tqid"], hd=prep_data["thd"], target_black=ts == 0,  # 寫出測試查詢
+        opp_lab=opp_label, opp_m=opp_margin, opp_best=prep_data["players"][opp_player],  # 對手側的標籤、margin 與最佳候選人
+        tgt_lab=tl, tgt_m=tm, tgt_best=prep_data["players"][tb])  # 本人側的標籤、margin 與最佳候選人
+    print(f"test: {len(idx)} games written ({time.time() - start_time:.0f} s)")  # 印出完成訊息
+
+
+def main():  # 訓練並輸出查詢結果
+    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+    add_training_arguments(ap)  # 定義訓練用的參數
     args = ap.parse_args()  # 解析命令列參數
     exclude_fold = args.exclude_fold  # 排除的折，後面當作種子與檔名的一部分
     start_time = time.time()  # 記下開始時間
@@ -162,20 +185,7 @@ def main():  # 訓練並輸出查詢結果
                             opp_best=prep_data["players"][opp_player], imp_lab=il, imp_m=im)  # 對手側最佳候選人、冒充者標籤與 margin
         print(f"validation fold {exclude_fold}: {len(rows)} queries written ({time.time() - start_time:.0f} s)")  # 印出完成訊息
     else:  # 測試局
-        TPOS, TCOL = torch.as_tensor(prep_data["TPOS"].astype(np.int16),  # 測試局的落點與顏色序列放上 GPU
-            device="cuda"), torch.as_tensor(prep_data["TCOL"], device="cuda")  # 指定放 GPU，並轉入測試顏色序列 TCOL
-        ts = prep_data["tsubj"]  # 測試局的本人顏色
-        idx = np.arange(len(ts))  # 全部測試局的索引
-        def tp(subject):  # 測試局版本的 side_pack
-            tk, vl = infer(model, TPOS, TCOL, subject, idx)  # 測試局在指定主體顏色下的前 20 名類別與 logit
-            bp = cls_players[tk[:, 0]]  # 第一名類別轉回玩家索引
-            return plab[bp], (vl[:, 0] - vl[:, 1]).astype(np.float32), bp  # 回傳標籤、margin（與第二名的 logit 差）與玩家
-        opp_label, opp_margin, opp_player = tp(1 - ts)  # 對手側：以對手顏色為主體
-        tl, tm, tb = tp(ts)  # 本人側：以本人顏色為主體
-        np.savez_compressed(OUT / "test.npz", qid=prep_data["tqid"], hd=prep_data["thd"], target_black=ts == 0,  # 寫出測試查詢
-            opp_lab=opp_label, opp_m=opp_margin, opp_best=prep_data["players"][opp_player],  # 對手側的標籤、margin 與最佳候選人
-            tgt_lab=tl, tgt_m=tm, tgt_best=prep_data["players"][tb])  # 本人側的標籤、margin 與最佳候選人
-        print(f"test: {len(idx)} games written ({time.time() - start_time:.0f} s)")  # 印出完成訊息
+        write_test_queries(prep_data, model, cls_players, plab, start_time)  # 寫出測試局兩側的查詢結果
 
 
 if __name__ == "__main__":  # 直接執行時

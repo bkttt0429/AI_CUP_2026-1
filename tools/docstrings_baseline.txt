@@ -124,15 +124,15 @@ scripts/m_series/m84_variant.py:<module>
 scripts/m_series/m84_variant.py:anchors
 scripts/m_series/m84_variant.py:finalize
 scripts/m_series/m84_variant.py:load_rows
+scripts/m_series/m84_variant.py:make_matcher_scorer.zm
 scripts/m_series/m84_variant.py:part_phase
 scripts/m_series/m84_variant.py:stage_cgrid
-scripts/m_series/m84_variant.py:stage_eval.zm
 scripts/m_series/m84_variant.py:stage_eval_multi
 scripts/m_series/m84_variant.py:stage_eval_multi.zs
 scripts/m_series/m84_variant.py:stage_wgrid
 scripts/m_series/m86_bundle.py:<module>
 scripts/m_series/m86_bundle.py:evidence
-scripts/m_series/m86_bundle.py:main.test_evidence
+scripts/m_series/m86_bundle.py:make_test_answer_builder.test_evidence
 scripts/m_series/m87_pi0.py:<module>
 scripts/m_series/m87_pi0.py:corrected
 scripts/m_series/m88_seqid.py:<module>

@@ -42,14 +42,43 @@ SWITCH_A_VALUES = (0, 1, 2)  # A 的三個水準
 STAT = "m15"  # 分帶統計量
 
 
-def main():  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+def add_bundle_arguments(ap):  # 註冊打包檢定的命令列參數
+    """main 的參數定義段：把候選檔名稱、不套用的改動種類、沿用既有選擇的報告與報告檔名等參數加到解析器，沒有回傳值。"""
     ap.add_argument("--name", default="ct104")  # --name：候選檔名稱
     ap.add_argument("--drop", nargs="*", default=[], help="M129b: kinds of changes that are not applied, OLD>NEW with "  # M129b：不套用的改動種類
         "level names, NEW may be * (e.g. 'A>*' '5D>6D'); the ct75u answer stays")  # 說明後半：NEW 可用 * 與 ct75u 答案保留
     ap.add_argument("--picks-from", default=None,  # M129b：沿用既有報告的選擇
         help="M129b: reuse the cross-fitted choices of this m129 JSON instead of choosing again")  # 說明文字：重用該 m129 JSON 的交叉擬合選擇
     ap.add_argument("--json", default="m129_bundle2.json")  # --json：報告檔名
+
+
+def swap_recipes_to_stat_ident(scale, rec):  # 把投票配方換成統計量版識別器
+    """main 的配方表段：把五個投票配方換成 m15 統計量版識別器與其密度比，A=2 五個都換、A=1 只換參考配方 v5，直接寫入 rec，沒有回傳值。"""
+    for k in FIVE:  # 五個投票配方
+        idn, enc, use_cond_table, temp, pi0, bmin, _ = REC[k]  # 取出此配方原本的設定
+        new = (f"{idn}~{STAT}", enc, use_cond_table, temp, pi0, bmin, scale[idn])  # 換成 m15 識別器與其密度比
+        rec[2][k] = new  # A=2 五個都換
+        if k == "v5":  # 參考配方
+            rec[1][k] = new  # A=1 只換 v5
+
+
+def score_folds_over_switch_grid(fold_inputs, seeds, grid_scores, keep_old):  # 計算各折在開關組合下的分數
+    """main 中每組種子的計分段：逐一驗證折對開關 A 與讀數權重的每個組合套用 ct75u 規則，撤銷被排除的改動後把逐題分數累積到 grid_scores，沒有回傳值。"""
+    for fold in FOLDS:  # 逐一驗證折
+        yv, nv, _, recipe_evidence, RD = fold_inputs[fold]  # 取出本折的標籤、局數、各水準的證據與讀數
+        base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的基礎機率（這組種子的平均）
+                for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
+        _, du0 = mf.rule75u(base_proba, recipe_evidence[0])  # 全部關閉時的 ct75u 決策（撤銷改動時的基準）
+        for switch_a in SWITCH_A_VALUES:  # 開關 A
+            for w in WEIGHT_GRID:  # 開關 B 的權重
+                _, du = mf.rule75u(base_proba if w == 0 else la.pooled(base_proba, RD, w),  # 套用組合：w 為 0 時不併入讀數，證據依 A 的水準
+                    recipe_evidence[switch_a])  # 第二個引數：開關 A 對應的配方證據
+                grid_scores.setdefault((switch_a, w), []).append(SM[keep_old(du, du0), yv])  # 撤銷被排除的改動後記錄逐題分數
+
+
+def main():  # 命令列進入點
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+    add_bundle_arguments(ap)  # 定義命令列參數
     args = ap.parse_args()  # 解析命令列參數
     drops = [(LEVELS.index(x.split(">")[0]), None if x.split(">")[1] == "*" else LEVELS.index(x.split(">")[1]))  # OLD>NEW 轉成等級索引（NEW 為 * 時是 None）
         for x in args.drop]  # 逐一處理 --drop 給的每個項目
@@ -80,12 +109,7 @@ def main():  # 命令列進入點
     print("test-side density ratio of the m15 identifiers: "  # 與 m12 版本的記錄值並列
         + ", ".join(f"{x} {scale[x]:.3f} (m12: {REC[k][6]})" for k, x in zip(FIVE, ids)), flush=True)  # 各識別器的密度比與 m12 記錄值
     rec = {0: dict(REC), 1: dict(REC), 2: dict(REC)}  # 開關 A 的三個水準各一份配方表
-    for k in FIVE:  # 五個投票配方
-        idn, enc, use_cond_table, temp, pi0, bmin, _ = REC[k]  # 取出此配方原本的設定
-        new = (f"{idn}~{STAT}", enc, use_cond_table, temp, pi0, bmin, scale[idn])  # 換成 m15 識別器與其密度比
-        rec[2][k] = new  # A=2 五個都換
-        if k == "v5":  # 參考配方
-            rec[1][k] = new  # A=1 只換 v5
+    swap_recipes_to_stat_ident(scale, rec)  # 填好開關 A 各水準的配方表
     z = val_outputs["5e"]  # 以 5e 識別器的驗證輸出當對局順序的基準
     row = {k: i for i, k in enumerate(z["key"])}  # 對局鍵對應到查詢列號
     queries = np.load(CACHE / "queries.npz")  # 讀入配對器快取的查詢檔
@@ -139,16 +163,7 @@ def main():  # 命令列進入點
         dtype=str).set_index("player_id").n_games.astype(int).reindex(pid.astype(str)).to_numpy()  # 以玩家編號取局數並對齊各題的 pid
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子
         grid_scores = {}  # 套用 ct75u 組合後的逐題分數，以 (switch_a, w) 為鍵
-        for fold in FOLDS:  # 逐一驗證折
-            yv, nv, _, recipe_evidence, RD = fold_inputs[fold]  # 取出本折的標籤、局數、各水準的證據與讀數
-            base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的基礎機率（這組種子的平均）
-                    for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
-            _, du0 = mf.rule75u(base_proba, recipe_evidence[0])  # 全部關閉時的 ct75u 決策（撤銷改動時的基準）
-            for switch_a in SWITCH_A_VALUES:  # 開關 A
-                for w in WEIGHT_GRID:  # 開關 B 的權重
-                    _, du = mf.rule75u(base_proba if w == 0 else la.pooled(base_proba, RD, w),  # 套用組合：w 為 0 時不併入讀數，證據依 A 的水準
-                        recipe_evidence[switch_a])  # 第二個引數：開關 A 對應的配方證據
-                    grid_scores.setdefault((switch_a, w), []).append(SM[keep_old(du, du0), yv])  # 撤銷被排除的改動後記錄逐題分數
+        score_folds_over_switch_grid(fold_inputs, seeds, grid_scores, keep_old)  # 累積這組種子各組合的逐題分數
         fsz = lambda k, m: np.array([balanced_mean_over_n(s_, yy, nn, sizes=(m,))  # noqa: E731  各折在單一局數的分數
                 for s_, yy, nn in zip(grid_scores[k], fold_labels, fold_game_counts)])  # 逐折配對得分、標籤與局數
         fold_scores_of = lambda k: np.array([balanced_mean_over_n(s_, yy, nn, sizes=SIZES)  # noqa: E731  各折的類別平衡分數

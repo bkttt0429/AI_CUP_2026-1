@@ -105,10 +105,8 @@ def table(title, key, gain, bins, names):  # 依某項特徵分組印出改動�
                 f"worse {float((gain[s] < 0).mean()):.3f}; mean gain {float(gain[s].mean()):+.3f}; total {float(gain[s].sum()):+.1f}")  # 訊息後半：改錯比例、平均得失與總得失
 
 
-def main():  # 命令列進入點
-    val_outputs, test_outputs, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"])  # 讀入六個識別器（另含編碼器）的驗證與測試輸出
-    assert all(x[0] in val_outputs for x in REC.values()), used  # 確認配方用到的識別器都在
-    fold_data = {}  # 各驗證折準備好的資料
+def prepare_fold_evidence(val_outputs, fold_data):  # 準備各驗證折的配方證據
+    """main 的準備段：逐一驗證折算出各配方的題目總證據與參考配方的每局證據，連同標籤、局數、玩家與溫度存進 fold_data，沒有回傳值。"""
     for val_fold in FOLDS:  # 逐一驗證折準備證據
         labels, n_games, pid, q = load_fold(val_fold)  # 本折題目的真值、局數、玩家與題目表
         gk = list(q["game_keys"])  # 每題的對局鍵
@@ -126,96 +124,48 @@ def main():  # 命令列進入點
                 ref_game_evidence = G  # 保留每局證據供去一局使用
         fold_data[val_fold] = (np.asarray(labels), np.asarray(n_games),  # 存下本折的資料
             np.asarray(pid), recipe_evidence, ref_game_evidence, fold_temps)  # 玩家 id、各配方證據、參考配方每局證據與溫度
-    print("CV under the test rules; reference = bundle v5's recipe; new changes = questions the ct44 recipe leaves at "  # CV 段的說明
-        "the base decision", flush=True)  # 說明結尾；立即輸出
-    rep = {}  # 收集各種子組結果的報告
-    for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子（主評估與複製）
-        rows = {k: [] for k in ("gain", "sup", "loo", "mar", "v3")}  # 各折新改動的得失與特徵
-        rule_scores = {k: [] for k in ("v44", "all v5", "shared with SP (ct75s rule)", "support >= 1", "support >= 2",  # 各組合規則的逐題分數
-                "support >= 3", "support = 4", "loo = 1", "loo = 1 and support >= 1",  # 支持數與去一局穩定度的規則名稱
-                "loo = 1 or support >= 2", "shared with SP or support >= 3", "majority of the five")}  # 組合條件與五者多數決的規則名稱
-        labels_by_fold, n_games_by_fold, pids_by_fold = [], [], []  # 各折的真值、局數與玩家，留待合併
-        for val_fold in FOLDS:  # 逐一驗證折
-            labels, n_games, pid, recipe_evidence, ref_game_evidence, fold_temps = fold_data[val_fold]  # 取回本折準備好的題目、證據與溫度
-            base_proba = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的基礎機率（各結構與種子的平均）
-                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與種子，沿成員軸平均
-            dec = {}  # 各配方的決策
-            for name in REC:  # 每個配方的決策
-                d0, _, dec[name], _, _ = mb.decisions(base_proba, recipe_evidence[name], 0.5, 3.0, 0.6)  # 基礎決策與邊界區決策
-            d44 = dec["v44"]  # ct44 配方的決策
-            keep = d44 != d0  # ct44 配方已改動的題，不改回
-            recipe_decisions = {k: np.where(keep, d44, dec[k]) for k in REC if k != "v44"}  # 其他配方的決策，ct44 已改動處沿用 ct44
-            ref_decision = recipe_decisions["v5"]  # 參考配方的決策
-            sel = ref_decision != d44  # 參考配方的新改動
-            sup = sum((recipe_decisions[k] == ref_decision).astype(int) for k in OTH)  # 支持數：四個其他配方中做出相同決策的個數
-            mar = margin_of(base_proba, recipe_evidence["v5"], ref_decision, d44)  # 新答案相對 ct44 答案的期望分數差
-            loo = np.zeros(len(labels))  # 去一局穩定度，預設為 0
-            idx = np.flatnonzero(sel)  # 只對新改動算去一局穩定度
-            for question_idx in idx:  # 逐題計算
-                loo[question_idx] = loo_share(base_proba[question_idx], ref_game_evidence[question_idx],  # 去一局後仍做同一改動的比例
-                    float(fold_temps[question_idx, 0]), ref_decision[question_idx])  # 該題的溫度與參考配方的決策
-            g = SM[ref_decision, labels] - SM[d44, labels]  # 每題的得失：新答案減 ct44 答案的官方分數
-            rows["gain"].append(g[sel])  # 記下每個新改動的得失
-            rows["sup"].append(sup[sel])  # 記下新改動的支持數
-            rows["loo"].append(loo[sel])  # 記下新改動的去一局比例
-            rows["mar"].append(mar[sel])  # 記下新改動的期望分數差
-            rows["v3"].append((recipe_decisions["v3"] == ref_decision)[sel])  # 記下新改動是否與 SP 配方相同
-            votes = np.stack([recipe_decisions[k] for k in ("v3", "v5", "s2", "s3c", "s3")])  # 五個配方的投票
-            maj = d44.copy()  # 多數決的決策，先設為 ct44 配方的答案
-            for c in range(10):  # 逐一答案
-                cnt = (votes == c).sum(0)  # 投給答案 c 的配方數
-                maj = np.where((cnt >= 3) & (c != d44), c, maj)  # 過半數投給不同於 ct44 的答案時改用該答案
-            rule = {"v44": d44, "all v5": ref_decision,  # 各組合規則的決策：依支持數
-                "shared with SP (ct75s rule)": np.where(recipe_decisions["v3"] == ref_decision, ref_decision, d44),  # ct75s 規則：v3 與參考配方一致才採參考決策
-                "support >= 1": np.where(sup >= 1, ref_decision, d44),  # 至少一個其他配方支持才改
-                "support >= 2": np.where(sup >= 2, ref_decision, d44),  # 至少兩個其他配方支持才改
-                "support >= 3": np.where(sup >= 3, ref_decision, d44),  # 至少三個其他配方支持才改
-                "support = 4": np.where(sup >= 4, ref_decision, d44),  # 四個其他配方全部支持才改
-                    "loo = 1": np.where(loo >= 1, ref_decision, d44),  # 依去一局穩定度、組合條件與多數決
-                    "loo = 1 and support >= 1": np.where((loo >= 1) & (sup >= 1), ref_decision, d44),  # 去一局全穩定且至少一個支持才改
-                    "loo = 1 or support >= 2": np.where((loo >= 1) | (sup >= 2), ref_decision, d44),  # 去一局全穩定或至少兩個支持才改
-                    "shared with SP or support >= 3": np.where((recipe_decisions["v3"] == ref_decision) | (sup >= 3),  # 與 SP 配方一致或至少三個支持的條件
-                        ref_decision, d44), "majority of the five": maj}  # 條件成立採參考決策，另附五者多數決
-            for rule_name, decision in rule.items():  # 每條規則
-                rule_scores[rule_name].append(SM[decision, labels])  # 逐題官方分數
-            labels_by_fold.append(labels)  # 本折的真值，留待跨折合併
-            n_games_by_fold.append(n_games)  # 本折的局數，留待跨折合併
-            pids_by_fold.append(pid)  # 本折的玩家，留待跨折合併
-        R = {k: np.concatenate(x) for k, x in rows.items()}  # 合併各折的新改動得失與特徵
-        labels, n_games, pid = (np.concatenate(labels_by_fold),  # 合併各折的真值、局數與玩家
-            np.concatenate(n_games_by_fold), np.concatenate(pids_by_fold))  # 各折的局數與玩家 id 串接
-        gain = R["gain"]  # 全部新改動的得失
-        print(f"seeds {seeds}: {len(gain)} new changes of the reference recipe ({len(gain) / len(labels):.4f} of the "  # 印出新改動的總覽：個數、占比與平均得失
-            f"questions); mean gain {gain.mean():+.3f}")  # 訊息後半：占題目比例的單位與平均得失
-        table("by support (other recipes making the same change)", R["sup"], gain,  # 依支持數分組
-            [lambda k, c=c: k == c for c in range(5)], [f"support {c}" for c in range(5)])  # 支持數 0 到 4 的篩選函式與列名
-        table("by leave-one-game-out share", R["loo"], gain,  # 依去一局穩定度分組
-            [lambda k: k >= 1, lambda k: (k >= 0.75) & (k < 1), lambda k: (k >= 0.5) & (k < 0.75), lambda k: k < 0.5],  # 四個穩定度區間的篩選函式
-            ["stable in all", "0.75 to 1", "0.5 to 0.75", "below 0.5"])  # 四個區間的列名
-        qs_ = np.quantile(R["mar"], [1 / 3, 2 / 3])  # 期望分數差的三分位界線
-        table("by expected-score margin (thirds)", R["mar"], gain,  # 依期望分數差三等分印出得失
-            [lambda k: k <= qs_[0], lambda k: (k > qs_[0]) & (k <= qs_[1]), lambda k: k > qs_[1]],  # 以兩個三分位點切成低、中、高的篩選函式
-            [f"low (<= {qs_[0]:.3f})", "middle", f"high (> {qs_[1]:.3f})"])  # 三組的列名（附界線值）
-        table("shared with SP or not", R["v3"], gain, [lambda k: k, lambda k: ~k], ["shared with SP", "not shared"])  # 依是否與 SP 配方相同
-        print("  composition rules, class-balanced score against the ct44 recipe and against the ct75s rule:")  # 組合規則比較的標題
-        res = {}  # 各組合規則的比較結果
-        for rule_name in rule_scores:  # 逐一組合規則
-            if rule_name == "v44":  # ct44 配方本身是比較基準
-                continue  # 略過
-            A_ = np.concatenate(rule_scores[rule_name])  # 此規則跨折合併的逐題分數
-            d1 = paired_diff(A_, np.concatenate(rule_scores["v44"]), labels, pid, n_games, sizes=SIZES, n=3000)  # 對 ct44 配方的成對差
-            d2 = paired_diff(A_, np.concatenate(rule_scores["shared with SP (ct75s rule)"]),  # 對 ct75s 規則的成對差
-                labels, pid, n_games, sizes=SIZES, n=3000)  # 標籤、玩家、局數與 3000 次 bootstrap
-            pf = [balanced_mean_over_n(a_, fold_data[v][0], fold_data[v][1], sizes=SIZES)  # 各折對 ct75s 規則的類別平衡分數差
-                - balanced_mean_over_n(c_, fold_data[v][0], fold_data[v][1], sizes=SIZES)  # 減去 ct75s 規則在同一折的分數
-                for a_, c_, v in zip(rule_scores[rule_name], rule_scores["shared with SP (ct75s rule)"], FOLDS)]  # 逐折配對兩條規則的分數
-            print(f"      {rule_name:32s} vs ct44 recipe {d1['diff']:+.4f} | vs ct75s rule {d2['diff']:+.4f} "  # 印出兩種成對差、信賴區間、各折差與改動比例
-                f"[{d2['ci95'][0]:+.4f}, {d2['ci95'][1]:+.4f}] folds " + " ".join(f"{e:+.4f}" for e in pf)  # 對 ct75s 的信賴區間與各折差
-                + f" | changed vs ct44 recipe {float((A_ != np.concatenate(rule_scores['v44'])).mean()):.4f}",  # 相對 ct44 配方改動的題目比例
-                flush=True)  # 立即輸出
-            res[rule_name] = {"vs_ct44": d1["diff"], "vs_ct75s_rule": d2["diff"], "ci": d2["ci95"]}  # 記錄此規則的結果
-        rep[f"seeds_{seeds[0]}"] = res  # 依種子組存入報告
-    # 測試端：對參考配方的新改動計算同樣的特徵
+
+
+def report_seed_group_tables(rows, labels_by_fold, n_games_by_fold, pids_by_fold, seeds, rule_scores, fold_data, rep):  # 回報一組種子的分組得失與規則比較
+    """main 中每組種子的回報段：合併各折的新改動，依支持數、去一局穩定度、期望分數差與是否和 SP 相同分組印出得失，再比較各組合規則並把結果存進 rep，沒有回傳值。"""
+    R = {k: np.concatenate(x) for k, x in rows.items()}  # 合併各折的新改動得失與特徵
+    labels, n_games, pid = (np.concatenate(labels_by_fold),  # 合併各折的真值、局數與玩家
+        np.concatenate(n_games_by_fold), np.concatenate(pids_by_fold))  # 各折的局數與玩家 id 串接
+    gain = R["gain"]  # 全部新改動的得失
+    print(f"seeds {seeds}: {len(gain)} new changes of the reference recipe ({len(gain) / len(labels):.4f} of the "  # 印出新改動的總覽：個數、占比與平均得失
+        f"questions); mean gain {gain.mean():+.3f}")  # 訊息後半：占題目比例的單位與平均得失
+    table("by support (other recipes making the same change)", R["sup"], gain,  # 依支持數分組
+        [lambda k, c=c: k == c for c in range(5)], [f"support {c}" for c in range(5)])  # 支持數 0 到 4 的篩選函式與列名
+    table("by leave-one-game-out share", R["loo"], gain,  # 依去一局穩定度分組
+        [lambda k: k >= 1, lambda k: (k >= 0.75) & (k < 1), lambda k: (k >= 0.5) & (k < 0.75), lambda k: k < 0.5],  # 四個穩定度區間的篩選函式
+        ["stable in all", "0.75 to 1", "0.5 to 0.75", "below 0.5"])  # 四個區間的列名
+    qs_ = np.quantile(R["mar"], [1 / 3, 2 / 3])  # 期望分數差的三分位界線
+    table("by expected-score margin (thirds)", R["mar"], gain,  # 依期望分數差三等分印出得失
+        [lambda k: k <= qs_[0], lambda k: (k > qs_[0]) & (k <= qs_[1]), lambda k: k > qs_[1]],  # 以兩個三分位點切成低、中、高的篩選函式
+        [f"low (<= {qs_[0]:.3f})", "middle", f"high (> {qs_[1]:.3f})"])  # 三組的列名（附界線值）
+    table("shared with SP or not", R["v3"], gain, [lambda k: k, lambda k: ~k], ["shared with SP", "not shared"])  # 依是否與 SP 配方相同
+    print("  composition rules, class-balanced score against the ct44 recipe and against the ct75s rule:")  # 組合規則比較的標題
+    res = {}  # 各組合規則的比較結果
+    for rule_name in rule_scores:  # 逐一組合規則
+        if rule_name == "v44":  # ct44 配方本身是比較基準
+            continue  # 略過
+        A_ = np.concatenate(rule_scores[rule_name])  # 此規則跨折合併的逐題分數
+        d1 = paired_diff(A_, np.concatenate(rule_scores["v44"]), labels, pid, n_games, sizes=SIZES, n=3000)  # 對 ct44 配方的成對差
+        d2 = paired_diff(A_, np.concatenate(rule_scores["shared with SP (ct75s rule)"]),  # 對 ct75s 規則的成對差
+            labels, pid, n_games, sizes=SIZES, n=3000)  # 標籤、玩家、局數與 3000 次 bootstrap
+        pf = [balanced_mean_over_n(a_, fold_data[v][0], fold_data[v][1], sizes=SIZES)  # 各折對 ct75s 規則的類別平衡分數差
+            - balanced_mean_over_n(c_, fold_data[v][0], fold_data[v][1], sizes=SIZES)  # 減去 ct75s 規則在同一折的分數
+            for a_, c_, v in zip(rule_scores[rule_name], rule_scores["shared with SP (ct75s rule)"], FOLDS)]  # 逐折配對兩條規則的分數
+        print(f"      {rule_name:32s} vs ct44 recipe {d1['diff']:+.4f} | vs ct75s rule {d2['diff']:+.4f} "  # 印出兩種成對差、信賴區間、各折差與改動比例
+            f"[{d2['ci95'][0]:+.4f}, {d2['ci95'][1]:+.4f}] folds " + " ".join(f"{e:+.4f}" for e in pf)  # 對 ct75s 的信賴區間與各折差
+            + f" | changed vs ct44 recipe {float((A_ != np.concatenate(rule_scores['v44'])).mean()):.4f}",  # 相對 ct44 配方改動的題目比例
+            flush=True)  # 立即輸出
+        res[rule_name] = {"vs_ct44": d1["diff"], "vs_ct75s_rule": d2["diff"], "ci": d2["ci95"]}  # 記錄此規則的結果
+    rep[f"seeds_{seeds[0]}"] = res  # 依種子組存入報告
+
+
+def analyse_test_new_changes(test_outputs, val_outputs):  # 分析參考配方在測試端的新改動
+    """main 的測試端段：在測試題上重建各配方的決策並與既有提交檔核對，算出參考配方每個新改動的支持數、去一局穩定度與期望分數差，回測各條規則後寫出改動表，沒有回傳值。"""
     pr = pd.read_csv(ROOT / "submission_rank_ct9_proba.csv", dtype={"question_id": str})  # 讀入測試端的基礎機率檔（ct9）
     qids = pr.question_id.to_numpy()  # 測試題的題號，後續都依此順序對齊
     ct9_proba = pr[[f"p_{lv}" for lv in LEVELS]].to_numpy(float)  # ct9 對 10 個等級的基礎機率
@@ -281,6 +231,72 @@ def main():  # 命令列進入點
         print(f"  rule {name:26s} keeps of the Public A group {int((keep & (df.group == 'A')).sum())}/8, of C "  # 好規則應留下 A 組、丟掉 C 組
             f"{int((keep & (df.group == 'C')).sum())}/8; Private: of the shared {int((keep & (df.group == 'a')).sum())}/{int((df.group == 'a').sum())}, of the others {int((keep & (df.group == 'c')).sum())}/{int((df.group == 'c').sum())}")  # 訊息後半：C 組與 Private 兩組留下的題數
     df.to_csv(ROOT / "results/r_variants/m103_test_changes.csv", index=False)  # 寫出測試端改動表
+
+
+def main():  # 命令列進入點
+    val_outputs, test_outputs, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"])  # 讀入六個識別器（另含編碼器）的驗證與測試輸出
+    assert all(x[0] in val_outputs for x in REC.values()), used  # 確認配方用到的識別器都在
+    fold_data = {}  # 各驗證折準備好的資料
+    prepare_fold_evidence(val_outputs, fold_data)  # 先備妥各折的證據資料
+    print("CV under the test rules; reference = bundle v5's recipe; new changes = questions the ct44 recipe leaves at "  # CV 段的說明
+        "the base decision", flush=True)  # 說明結尾；立即輸出
+    rep = {}  # 收集各種子組結果的報告
+    for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子（主評估與複製）
+        rows = {k: [] for k in ("gain", "sup", "loo", "mar", "v3")}  # 各折新改動的得失與特徵
+        rule_scores = {k: [] for k in ("v44", "all v5", "shared with SP (ct75s rule)", "support >= 1", "support >= 2",  # 各組合規則的逐題分數
+                "support >= 3", "support = 4", "loo = 1", "loo = 1 and support >= 1",  # 支持數與去一局穩定度的規則名稱
+                "loo = 1 or support >= 2", "shared with SP or support >= 3", "majority of the five")}  # 組合條件與五者多數決的規則名稱
+        labels_by_fold, n_games_by_fold, pids_by_fold = [], [], []  # 各折的真值、局數與玩家，留待合併
+        for val_fold in FOLDS:  # 逐一驗證折
+            labels, n_games, pid, recipe_evidence, ref_game_evidence, fold_temps = fold_data[val_fold]  # 取回本折準備好的題目、證據與溫度
+            base_proba = np.mean([np.load(ES / f"val{val_fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員的基礎機率（各結構與種子的平均）
+                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與種子，沿成員軸平均
+            dec = {}  # 各配方的決策
+            for name in REC:  # 每個配方的決策
+                d0, _, dec[name], _, _ = mb.decisions(base_proba, recipe_evidence[name], 0.5, 3.0, 0.6)  # 基礎決策與邊界區決策
+            d44 = dec["v44"]  # ct44 配方的決策
+            keep = d44 != d0  # ct44 配方已改動的題，不改回
+            recipe_decisions = {k: np.where(keep, d44, dec[k]) for k in REC if k != "v44"}  # 其他配方的決策，ct44 已改動處沿用 ct44
+            ref_decision = recipe_decisions["v5"]  # 參考配方的決策
+            sel = ref_decision != d44  # 參考配方的新改動
+            sup = sum((recipe_decisions[k] == ref_decision).astype(int) for k in OTH)  # 支持數：四個其他配方中做出相同決策的個數
+            mar = margin_of(base_proba, recipe_evidence["v5"], ref_decision, d44)  # 新答案相對 ct44 答案的期望分數差
+            loo = np.zeros(len(labels))  # 去一局穩定度，預設為 0
+            idx = np.flatnonzero(sel)  # 只對新改動算去一局穩定度
+            for question_idx in idx:  # 逐題計算
+                loo[question_idx] = loo_share(base_proba[question_idx], ref_game_evidence[question_idx],  # 去一局後仍做同一改動的比例
+                    float(fold_temps[question_idx, 0]), ref_decision[question_idx])  # 該題的溫度與參考配方的決策
+            g = SM[ref_decision, labels] - SM[d44, labels]  # 每題的得失：新答案減 ct44 答案的官方分數
+            rows["gain"].append(g[sel])  # 記下每個新改動的得失
+            rows["sup"].append(sup[sel])  # 記下新改動的支持數
+            rows["loo"].append(loo[sel])  # 記下新改動的去一局比例
+            rows["mar"].append(mar[sel])  # 記下新改動的期望分數差
+            rows["v3"].append((recipe_decisions["v3"] == ref_decision)[sel])  # 記下新改動是否與 SP 配方相同
+            votes = np.stack([recipe_decisions[k] for k in ("v3", "v5", "s2", "s3c", "s3")])  # 五個配方的投票
+            maj = d44.copy()  # 多數決的決策，先設為 ct44 配方的答案
+            for c in range(10):  # 逐一答案
+                cnt = (votes == c).sum(0)  # 投給答案 c 的配方數
+                maj = np.where((cnt >= 3) & (c != d44), c, maj)  # 過半數投給不同於 ct44 的答案時改用該答案
+            rule = {"v44": d44, "all v5": ref_decision,  # 各組合規則的決策：依支持數
+                "shared with SP (ct75s rule)": np.where(recipe_decisions["v3"] == ref_decision, ref_decision, d44),  # ct75s 規則：v3 與參考配方一致才採參考決策
+                "support >= 1": np.where(sup >= 1, ref_decision, d44),  # 至少一個其他配方支持才改
+                "support >= 2": np.where(sup >= 2, ref_decision, d44),  # 至少兩個其他配方支持才改
+                "support >= 3": np.where(sup >= 3, ref_decision, d44),  # 至少三個其他配方支持才改
+                "support = 4": np.where(sup >= 4, ref_decision, d44),  # 四個其他配方全部支持才改
+                    "loo = 1": np.where(loo >= 1, ref_decision, d44),  # 依去一局穩定度、組合條件與多數決
+                    "loo = 1 and support >= 1": np.where((loo >= 1) & (sup >= 1), ref_decision, d44),  # 去一局全穩定且至少一個支持才改
+                    "loo = 1 or support >= 2": np.where((loo >= 1) | (sup >= 2), ref_decision, d44),  # 去一局全穩定或至少兩個支持才改
+                    "shared with SP or support >= 3": np.where((recipe_decisions["v3"] == ref_decision) | (sup >= 3),  # 與 SP 配方一致或至少三個支持的條件
+                        ref_decision, d44), "majority of the five": maj}  # 條件成立採參考決策，另附五者多數決
+            for rule_name, decision in rule.items():  # 每條規則
+                rule_scores[rule_name].append(SM[decision, labels])  # 逐題官方分數
+            labels_by_fold.append(labels)  # 本折的真值，留待跨折合併
+            n_games_by_fold.append(n_games)  # 本折的局數，留待跨折合併
+            pids_by_fold.append(pid)  # 本折的玩家，留待跨折合併
+        report_seed_group_tables(rows, labels_by_fold, n_games_by_fold, pids_by_fold, seeds, rule_scores, fold_data,  # 印出這組種子的分組表並記入報告
+                rep)  # 其餘引數
+    # 測試端：對參考配方的新改動計算同樣的特徵
+    analyse_test_new_changes(test_outputs, val_outputs)  # 測試端：重建決策並回測各規則
     (ROOT / "results/r_variants/m103_stability.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出 CV 報告
     print("written")  # 印出完成訊息
 

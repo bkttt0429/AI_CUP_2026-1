@@ -30,7 +30,7 @@ from katago.train.model_pytorch import PolicyHead  # KataGo 的 policy 頭
 
 from aicup.featcache import read_cache  # 讀取局面快取
 from aicup.l1b import atomic_save, neutral_rows, trunk_features, trunk_path  # L1b 的存檔、中性 metadata、主幹特徵與主幹路徑
-from aicup.l1btrain import (N_RANKS, HeadsCfg, _all_reduce_,  # 沿用 L1b 等級頭的訓練工具
+from aicup.l1btrain import (N_RANKS, HeadsCfg, _all_reduce_, all_reduce_param_grads,  # 沿用 L1b 等級頭的訓練工具（含梯度同步）
     _barrier, _cache_meta, _cfg_key, _dist, _to_tensors, inner_split,  # 程序同步、快取資訊、設定鍵、分散式設定、張量轉換與內層切分
                             position_weights, positions_of, trunk_parameters)  # 局面權重、局面索引與主幹參數
 from aicup.ladder import environment, to_json  # 程式來源紀錄與嚴格 JSON
@@ -316,12 +316,7 @@ def train_strength_head(model, cache_dir, cfg, out_pt, log=print, resume=True, e
             else:  # 沒有分到局面
                 _all_reduce_(torch.zeros((), device=device))  # 仍參與同一次 all_reduce，以免其他程序卡住
             if world > 1:  # 多個程序時
-                grads = [p.grad if p.grad is not None else torch.zeros_like(p) for p in params]  # 沒有梯度的參數補 0
-                flat = _all_reduce_(torch.cat([g.reshape(-1) for g in grads]))  # 一次加總所有梯度
-                offset = 0  # 拆回各參數時的位置
-                for p, g in zip(params, grads):  # 逐一寫回梯度
-                    p.grad = flat[offset:offset + g.numel()].view_as(g).clone()  # 換成加總後的梯度
-                    offset += g.numel()  # 移到下一個參數
+                all_reduce_param_grads(params)  # 同步各行程的梯度
             opt.step()  # 更新權重
             step += 1  # 累計步數
             n_loop += len(sel) * world  # 估計處理的局面數

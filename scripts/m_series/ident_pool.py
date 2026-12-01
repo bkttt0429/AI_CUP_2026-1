@@ -359,14 +359,41 @@ def read_tests(paths):  # 讀取測試題的對局
     return qs  # 回傳題目清單
 
 
-def main():  # 命令列進入點
-    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+def add_pool_cli_arguments(ap):  # 註冊池內辨識分析的命令列參數
+    """main 的參數定義段：把輸出路徑、工作行程數、資料根目錄、gate 與 ct7 檔路徑及試跑的玩家上限等參數加到解析器，沒有回傳值。"""
     ap.add_argument("--out", required=True)  # 輸出 JSON 報告的路徑（必填）
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))  # 工作行程數，預設為 CPU 數減 2
     ap.add_argument("--root", default=str(ROOT))  # 資料根目錄，預設為先前取得的 ROOT
     ap.add_argument("--gate", default=None)  # gate 檔的路徑，未給時自動尋找
     ap.add_argument("--ct7", default=None)  # ct7 提交檔的路徑，未給時自動尋找
     ap.add_argument("--limit-players", type=int, default=0)  # 快速試跑時其他玩家的抽樣數上限，0 表示不限
+
+
+def log_scenario_b_summary(log, rep):  # 記錄情境 B 的摘要訊息
+    """main 的回報段：把情境 B（池外題）的邊際分位、同級率與各局數組在 q99 門檻的精確率、召回率寫進紀錄，沒有回傳值。"""
+    log("B: margin q50/q90/q99 {:.2f}/{:.2f}/{:.2f}; top-1% matches label-equal {:.3f} within-1 {:.3f} (all B: "  # 回報情境 B 的結果
+        "{:.3f}/{:.3f}); A (precision, recall) above B q99 by n group {}".format(  # 訊息後半：全部 B 的同級率與各局數組的 A 精確率、召回率
+        rep["B"]["margin_quantiles"]["0.5"], rep["B"]["margin_quantiles"]["0.9"], rep["B"]["margin_quantiles"]["0.99"],  # 邊際分位與同級率
+        rep["B"]["top1pct_label_equal"], rep["B"]["top1pct_label_within1"],  # 邊際最高 1% 的同級與差一級以內比例
+        rep["B"]["label_equal_all"], rep["B"]["label_within1_all"],  # 全部池外題的同級與差一級以內比例
+        json.dumps({g: (None if d["0.99"]["A_precision_above"] is None else round(d["0.99"]["A_precision_above"], 3),  # 各局數組在 q99 門檻的精確率與召回率
+                    round(d["0.99"]["A_recall"], 3)) for g, d in rep["thresholds"].items()})))  # 召回率取三位小數，走過各局數組
+
+
+def log_scenario_c_summary(log, rep):  # 記錄情境 C 的摘要訊息
+    """main 的回報段：把情境 C（測試端）的池內占比、超過 B q99 門檻的占比與邊際最高、最低十分位對 ct7 的吻合度寫進紀錄，沒有回傳值。"""
+    log("C: mixture in-pool share by n {}; share above B q99 by n {}; label(top-1) = ct7 in the top margin decile "  # 回報情境 C 的結果
+        "{:.3f} vs bottom {:.3f}".format(  # 訊息後半：最高與最低十分位的吻合度
+        json.dumps({k: (None if v is None else round(v, 3))  # 池內占比與超過門檻占比
+                for k, v in rep["test"]["mixture_in_pool_share_by_n"].items()}),  # 走過各局數組的池內占比
+        json.dumps({g: rep["test"][f"n{g}_share_above_B_q99"] for g in NGROUP}),  # 各局數組超過 B q99 門檻的占比
+        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["0"]["label_equal_ct7"],  # 最高與最低十分位的吻合度
+        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["9"]["label_equal_ct7"]))  # 邊際最低十分位（編號 9）的吻合度
+
+
+def main():  # 命令列進入點
+    ap = argparse.ArgumentParser()  # 建立命令列參數解析器
+    add_pool_cli_arguments(ap)  # 定義命令列參數
     args = ap.parse_args()  # 解析命令列參數
     t0 = time.time()  # 記下開始時間，供紀錄函式計時
     rng = np.random.default_rng(0)  # 固定亂數種子為 0，抽樣玩家時可重現
@@ -490,13 +517,7 @@ def main():  # 命令列進入點
                 "A_precision_above": float(A_correct[sel][above].mean()) if above.any() else None,  # 超過門檻者的精確率，沒有時為 None
                 "A_recall": float((above & A_correct[sel]).mean())}  # 超過門檻且認對的比例（召回率）
         rep["thresholds"][str(n_games_group)] = d  # 存入報告
-    log("B: margin q50/q90/q99 {:.2f}/{:.2f}/{:.2f}; top-1% matches label-equal {:.3f} within-1 {:.3f} (all B: "  # 回報情境 B 的結果
-        "{:.3f}/{:.3f}); A (precision, recall) above B q99 by n group {}".format(  # 訊息後半：全部 B 的同級率與各局數組的 A 精確率、召回率
-        rep["B"]["margin_quantiles"]["0.5"], rep["B"]["margin_quantiles"]["0.9"], rep["B"]["margin_quantiles"]["0.99"],  # 邊際分位與同級率
-        rep["B"]["top1pct_label_equal"], rep["B"]["top1pct_label_within1"],  # 邊際最高 1% 的同級與差一級以內比例
-        rep["B"]["label_equal_all"], rep["B"]["label_within1_all"],  # 全部池外題的同級與差一級以內比例
-        json.dumps({g: (None if d["0.99"]["A_precision_above"] is None else round(d["0.99"]["A_precision_above"], 3),  # 各局數組在 q99 門檻的精確率與召回率
-                    round(d["0.99"]["A_recall"], 3)) for g, d in rep["thresholds"].items()})))  # 召回率取三位小數，走過各局數組
+    log_scenario_b_summary(log, rep)  # 回報情境 B 的邊際與同級率
     out = Path(args.out)  # 輸出 JSON 報告的路徑
     out.parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾，已存在也不報錯
     np.savez_compressed(out.with_suffix(".gate.npz"), y=gate_labels, n=gate_n_games,  # 寫出 gate 結果：題目資訊與候選人
@@ -531,13 +552,7 @@ def main():  # 命令列進入點
         sel = test_n == n_games_group  # 該局數的測試題
         rep["test"][f"n{n_games_group}_share_above_B_q99"] = (float((test_margin[sel] > tB).mean())  # 超過門檻的測試題占比
             if sel.any() else None)  # 該組沒有題目時為 None
-    log("C: mixture in-pool share by n {}; share above B q99 by n {}; label(top-1) = ct7 in the top margin decile "  # 回報情境 C 的結果
-        "{:.3f} vs bottom {:.3f}".format(  # 訊息後半：最高與最低十分位的吻合度
-        json.dumps({k: (None if v is None else round(v, 3))  # 池內占比與超過門檻占比
-                for k, v in rep["test"]["mixture_in_pool_share_by_n"].items()}),  # 走過各局數組的池內占比
-        json.dumps({g: rep["test"][f"n{g}_share_above_B_q99"] for g in NGROUP}),  # 各局數組超過 B q99 門檻的占比
-        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["0"]["label_equal_ct7"],  # 最高與最低十分位的吻合度
-        rep["test"]["ct7_agreement_top1_label_by_margin_decile"]["9"]["label_equal_ct7"]))  # 邊際最低十分位（編號 9）的吻合度
+    log_scenario_c_summary(log, rep)  # 回報情境 C 的占比與吻合度
     np.savez_compressed(out.with_suffix(".test.npz"), qid=test_qid, n=test_n, top1=test_top1, top2=test_top2,  # 寫出測試端結果（ident_ct8.py 讀取）
         margin=test_margin, post=T_post, top1_label=plabel[test_top1],  # 邊際、後驗與第一名的等級
         top1_player=players[test_top1], players=players, plabel=plabel, w=w_mean)  # 第一名的玩家、候選人清單、等級與權重

@@ -102,7 +102,8 @@ def family(r75s, keep, free, reversal_votes, outside_votes, reversal_threshold, 
     return d  # 回傳決策
 
 
-def main():  # 命令列進入點
+def load_sources_and_fold_evidence():  # 讀入來源並備妥各折證據
+    """main 的開頭段：解析命令列、讀入十個識別器的輸出、核對各來源的密度比，並為每個驗證折備妥各配方的每題證據；回傳 args、fold_data、test_outputs、val_outputs。"""
     ap = argparse.ArgumentParser()  # 建立命令列參數解析器
     ap.add_argument("--build", action="store_true")  # --build：檢定沒過也建檔
     ap.add_argument("--s-computed", action="store_true",  # --s-computed：來源 S 改用算出的密度比，不用預設的 0.85
@@ -141,6 +142,86 @@ def main():  # 命令列進入點
             L = np.stack([sum((ev.get(k, m3.Z10) for k in g_), m3.Z10) for g_ in gk])  # 每題加總各局的證據
             recipe_evidence[name] = L if name == "v44" else (L + b.U_ENC * Le) * Tn  # v44 直接存下；投票來源加上編碼器證據再做溫度縮放
         fold_data[fold] = (np.asarray(labels), np.asarray(n_games), np.asarray(pid), recipe_evidence)  # 存下本折的資料
+    return args, fold_data, test_outputs, val_outputs  # 交回參數、各折資料與兩端輸出
+
+
+def score_fold_voter_rules(fold, fold_data, seeds, rule_scores, tabR, tabO):  # 計算一折各投票規則的逐題分數
+    """main 中單一驗證折的計算段：以基礎機率與各來源證據求出決策，記下兩條參考規則與全部門檻組合的逐題分數，並累積兩類改動的票數與得失；回傳本折的邊界區遮罩 region。"""
+    labels, n_games, pid, recipe_evidence = fold_data[fold]  # 本折的標籤、局數、玩家與各配方的每題證據
+    base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員在本組種子的基礎機率平均
+            for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
+    region_decisions, global_decisions = {}, {}  # 各投票來源的邊界區決策與不受限決策
+    base_decision, _, d44, _, region = mb.decisions(base_proba, recipe_evidence["v44"], 0.5, 3.0, 0.6)  # 基礎決策、ct44 配方決策與邊界區
+    for name in TEN:  # 每個投票來源
+        _, global_decisions[name], region_decisions[name], _, _ = mb.decisions(base_proba,  # 不受限的決策與邊界區決策
+            recipe_evidence[name], 0.5, 3.0, 0.6)  # 該來源的證據與 mass、rmax、tau 三個參數
+    keep, free, r75s, r75u, reversal_votes, outside_votes = rules(base_decision,  # 兩條參考規則的決策與投票規則族的材料
+        d44, region_decisions, global_decisions, region)  # ct44 決策、各來源的兩種決策與邊界區
+    rule_scores[("75s", fold)] = SM[r75s, labels]  # ct75s 規則在本折的逐題分數
+    rule_scores[("75u", fold)] = SM[r75u, labels]  # ct75u 規則在本折的逐題分數
+    for tr, to in itertools.product(GRID + (99,), repeat=2):  # 全部門檻組合（99 = 從不）
+        rule_scores[((tr, to), fold)] = SM[family(r75s, keep, free, reversal_votes, outside_votes, tr, to),  # 該組合的逐題分數
+            labels]  # 分數表的欄索引：真實標籤
+    selected = keep & (reversal_votes[1] >= 1)  # ct44 改過、且至少一票偏好其他答案的題
+    tabR.append((reversal_votes[1][selected],  # 依票數記下推翻 ct44 改動相對 ct44 答案的得失
+            SM[reversal_votes[0][selected], labels[selected]] - SM[d44[selected], labels[selected]]))  # 推翻後答案的分數減 ct44 答案的分數
+    selected = free & (outside_votes[1] >= 1)  # 可動的區外題中至少一票要改動的題
+    tabO.append((outside_votes[1][selected],  # 依票數記下區外改動相對基礎決策的得失
+            SM[outside_votes[0][selected], labels[selected]] - SM[base_decision[selected], labels[selected]]))  # 區外改動後的分數減基礎決策的分數
+    return region  # 交回本折的邊界區遮罩
+
+
+def print_vote_count_tables(tabR, tabO, nq):  # 依票數印出兩類改動的得失表
+    """main 的回報段：把推翻 ct44 改動與邊界區外改動兩類，依十個投票來源的同意票數分組，印出題數、改對與改錯比例及得失，沒有回傳值。"""
+    for title, tab in (("(a) changing a ct44-recipe answer, by the number of the ten voters preferring the same "  # 兩類改動各印一張表
+                "other answer", tabR),  # (a) 表標題的後半與推翻類的資料
+            ("(b) outside the boundary region, by the number of the ten voters making the same change", tabO)):  # (b) 區外改動類的標題與資料
+        c_ = np.concatenate([x[0] for x in tab])  # 合併各折每筆改動的票數
+        g_ = np.concatenate([x[1] for x in tab])  # 合併各折每筆改動的得失
+        print(f"  {title}:")  # 印出這張表的標題
+        for k in range(1, 11):  # 依票數 1-10 分組
+            selected = c_ == k  # 此票數的改動
+            if selected.sum():  # 有改動才印
+                print(f"      {k:2d} of 10: {int(selected.sum()):5d} ({selected.sum() / nq:.4f}); better "  # 改對、改錯比例與平均得失
+                    f"{float((g_[selected] > 0).mean()):.3f}, worse {float((g_[selected] < 0).mean()):.3f}; mean gain {float(g_[selected].mean()):+.3f}; total {float(g_[selected].sum()):+.1f}")  # 訊息後半：改對、改錯比例、平均與總得失
+
+
+def enumerate_public_readings(submission_path, c75u, fin, pub):  # 列舉新檔可行的 Public 讀數
+    """main 的帳本回測段：用 Public 帳本列舉新檔相對 ct75u 所有可行的讀數，依先驗成本估出各讀數的權重並印出；回傳與 ct75u 不同的 Public 題數 k 與可行讀數清單 rows。"""
+    ledger = json.load(open(led.LEDGER))  # 讀入 Public 帳本
+    upload_scores = {**led.KNOWN_SCORES, **ledger}  # 帳本建立前已知的分數與帳本合併成全部上傳
+    prior = led.prior_from_ct9()  # 以 ct9 的測試後驗當先驗
+    qs, cand, obs = led.build(upload_scores, prior)  # 由全部上傳建立聯合解碼的問題
+    ou = next(o for o in obs if o["name"] == "submission_rank_ct75u.csv")  # ct75u 那次上傳的觀測
+    ct75u_score = upload_scores["submission_rank_ct75u.csv"]  # ct75u 的 Public 分數
+    dnew = led.decisions(submission_path.name)  # 新檔的每題決策
+    k = int(((fin != c75u) & pub).sum())  # 新檔與 ct75u 不同的 Public 題數
+    rows = []  # 新檔可能的 Public 讀數清單
+    for a in range(-k, k + 1):  # 完全正確題數的淨變動
+        for bb in range(-k, k + 1):  # 差一級以內題數的淨變動
+            if abs(a - bb) > k:  # 不可能的組合
+                continue  # 略過
+            qs2, cand2, obs2 = led.build(upload_scores, prior, [(dnew, ou["X"] + a, ou["Y"] + bb)])  # 假設新檔得到此讀數，加進觀測重建問題
+            sol = led.solve(qs2, cand2, obs2, prior, time_limit=20)  # 求解，檢查此讀數與全部上傳是否相容
+            if sol is not None and sol != "timeout":  # 可行的讀數
+                rows.append({"a": a, "b": bb, "score": ct75u_score + ((1 - E1) * a + E1 * bb) / 400,  # 讀數、分數差與先驗成本
+                        "points": (1 - E1) * a + E1 * bb,  # 相對 ct75u 的得分點數
+                        "cost": float(sum(-math.log(max(prior[q][c], 1e-6)) for q, c in sol.items()))})  # 此解的先驗成本（負對數機率加總）
+    cmin = min(r["cost"] for r in rows)  # 可行讀數中最小的先驗成本，當作相減的基準
+    z = sum(math.exp(-(r["cost"] - cmin)) for r in rows)  # 正規化常數：各讀數未正規化權重的總和
+    for r in rows:  # 每個可行讀數
+        r["weight"] = math.exp(-(r["cost"] - cmin)) / z  # 粗估的可能性
+    rows.sort(key=lambda r: -r["score"])  # 可行讀數依分數由高到低排序
+    print(f"feasible Public readings of {NAME}: {len(rows)} ({k} Public questions differ from ct75u); rough "  # 印出可行讀數的個數與不低於 ct75u 的機率
+        f"probability of a reading not below ct75u: {sum(r['weight'] for r in rows if r['score'] >= ct75u_score - 1e-9):.2f}")  # 訊息後半：讀數不低於 ct75u 的權重和
+    for r in sorted(rows, key=lambda r: -r["weight"])[:10]:  # 可能性最高的 10 個讀數
+        print(f"    reading {r['score']:.7f}  exact {r['a']:+d}, within one {r['b']:+d} ({r['points']:+.2f} points vs "  # 讀數與對應的題數變動
+            f"ct75u)  weight {r['weight']:.3f}")  # 訊息後半：此讀數的權重
+    return k, rows  # 交回不同題數與可行讀數清單
+
+
+def main():  # 命令列進入點
+    args, fold_data, test_outputs, val_outputs = load_sources_and_fold_evidence()  # 解析參數、載入來源與各折證據
     half = (list(FOLDS[:2]), list(FOLDS[2:]))  # 交叉擬合的兩半折
     picks = None  # 各折採用的門檻，等第一組種子時才選
     pass_flags = []  # 各組種子是否通過
@@ -149,41 +230,11 @@ def main():  # 命令列進入點
         rule_scores = {}  # 各規則在各折的逐題分數
         tabR, tabO = [], []  # 兩類改動（推翻 ct44 的改動、區外改動）的得失表
         for fold in FOLDS:  # 逐一驗證折
-            labels, n_games, pid, recipe_evidence = fold_data[fold]  # 本折的標籤、局數、玩家與各配方的每題證據
-            base_proba = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 標準成員在本組種子的基礎機率平均
-                    for arm in s2.STD for s in seeds], axis=0)  # 走過各標準結構與本組種子，沿成員軸平均
-            region_decisions, global_decisions = {}, {}  # 各投票來源的邊界區決策與不受限決策
-            base_decision, _, d44, _, region = mb.decisions(base_proba, recipe_evidence["v44"], 0.5, 3.0, 0.6)  # 基礎決策、ct44 配方決策與邊界區
-            for name in TEN:  # 每個投票來源
-                _, global_decisions[name], region_decisions[name], _, _ = mb.decisions(base_proba,  # 不受限的決策與邊界區決策
-                    recipe_evidence[name], 0.5, 3.0, 0.6)  # 該來源的證據與 mass、rmax、tau 三個參數
-            keep, free, r75s, r75u, reversal_votes, outside_votes = rules(base_decision,  # 兩條參考規則的決策與投票規則族的材料
-                d44, region_decisions, global_decisions, region)  # ct44 決策、各來源的兩種決策與邊界區
-            rule_scores[("75s", fold)] = SM[r75s, labels]  # ct75s 規則在本折的逐題分數
-            rule_scores[("75u", fold)] = SM[r75u, labels]  # ct75u 規則在本折的逐題分數
-            for tr, to in itertools.product(GRID + (99,), repeat=2):  # 全部門檻組合（99 = 從不）
-                rule_scores[((tr, to), fold)] = SM[family(r75s, keep, free, reversal_votes, outside_votes, tr, to),  # 該組合的逐題分數
-                    labels]  # 分數表的欄索引：真實標籤
-            selected = keep & (reversal_votes[1] >= 1)  # ct44 改過、且至少一票偏好其他答案的題
-            tabR.append((reversal_votes[1][selected],  # 依票數記下推翻 ct44 改動相對 ct44 答案的得失
-                    SM[reversal_votes[0][selected], labels[selected]] - SM[d44[selected], labels[selected]]))  # 推翻後答案的分數減 ct44 答案的分數
-            selected = free & (outside_votes[1] >= 1)  # 可動的區外題中至少一票要改動的題
-            tabO.append((outside_votes[1][selected],  # 依票數記下區外改動相對基礎決策的得失
-                    SM[outside_votes[0][selected], labels[selected]] - SM[base_decision[selected], labels[selected]]))  # 區外改動後的分數減基礎決策的分數
+            region = score_fold_voter_rules(fold, fold_data, seeds, rule_scores, tabR, tabO)  # 算出本折各規則的分數
         all_labels, all_n_games, all_players = (np.concatenate([fold_data[v][k] for v in FOLDS]) for k in (0, 1, 2))  # 合併各折的標籤、局數與玩家
         nq = len(all_labels)  # 四折合計的題數
         print(f"seeds {seeds}: {nq} questions")  # 印出本組種子與題數
-        for title, tab in (("(a) changing a ct44-recipe answer, by the number of the ten voters preferring the same "  # 兩類改動各印一張表
-                    "other answer", tabR),  # (a) 表標題的後半與推翻類的資料
-                ("(b) outside the boundary region, by the number of the ten voters making the same change", tabO)):  # (b) 區外改動類的標題與資料
-            c_ = np.concatenate([x[0] for x in tab])  # 合併各折每筆改動的票數
-            g_ = np.concatenate([x[1] for x in tab])  # 合併各折每筆改動的得失
-            print(f"  {title}:")  # 印出這張表的標題
-            for k in range(1, 11):  # 依票數 1-10 分組
-                selected = c_ == k  # 此票數的改動
-                if selected.sum():  # 有改動才印
-                    print(f"      {k:2d} of 10: {int(selected.sum()):5d} ({selected.sum() / nq:.4f}); better "  # 改對、改錯比例與平均得失
-                        f"{float((g_[selected] > 0).mean()):.3f}, worse {float((g_[selected] < 0).mean()):.3f}; mean gain {float(g_[selected].mean()):+.3f}; total {float(g_[selected].sum()):+.1f}")  # 訊息後半：改對、改錯比例、平均與總得失
+        print_vote_count_tables(tabR, tabO, nq)  # 印出依票數分組的得失
         fold_index = {v: i for i, v in enumerate(FOLDS)}  # 折編號對應到陣列位置
         combos = list(itertools.product(GRID + (99,), repeat=2))  # 全部門檻組合（99 = 從不）
         fold_scores = {c: np.array([balanced_mean_over_n(rule_scores[(c, v)], fold_data[v][0],  # 每個門檻組合的各折類別平衡分數
@@ -270,35 +321,7 @@ def main():  # 命令列進入點
     md5 = hashlib.md5(raw).hexdigest()[:12]  # 計算 md5，取前 12 碼
     (ROOT / "upload_next" / submission_path.name).write_bytes(raw)  # 複製一份到待上傳資料夾 upload_next
     print(f"{submission_path.name} written, md5 {md5}; thresholds {final}")  # 回報檔名、md5 與採用的門檻
-    ledger = json.load(open(led.LEDGER))  # 讀入 Public 帳本
-    upload_scores = {**led.KNOWN_SCORES, **ledger}  # 帳本建立前已知的分數與帳本合併成全部上傳
-    prior = led.prior_from_ct9()  # 以 ct9 的測試後驗當先驗
-    qs, cand, obs = led.build(upload_scores, prior)  # 由全部上傳建立聯合解碼的問題
-    ou = next(o for o in obs if o["name"] == "submission_rank_ct75u.csv")  # ct75u 那次上傳的觀測
-    ct75u_score = upload_scores["submission_rank_ct75u.csv"]  # ct75u 的 Public 分數
-    dnew = led.decisions(submission_path.name)  # 新檔的每題決策
-    k = int(((fin != c75u) & pub).sum())  # 新檔與 ct75u 不同的 Public 題數
-    rows = []  # 新檔可能的 Public 讀數清單
-    for a in range(-k, k + 1):  # 完全正確題數的淨變動
-        for bb in range(-k, k + 1):  # 差一級以內題數的淨變動
-            if abs(a - bb) > k:  # 不可能的組合
-                continue  # 略過
-            qs2, cand2, obs2 = led.build(upload_scores, prior, [(dnew, ou["X"] + a, ou["Y"] + bb)])  # 假設新檔得到此讀數，加進觀測重建問題
-            sol = led.solve(qs2, cand2, obs2, prior, time_limit=20)  # 求解，檢查此讀數與全部上傳是否相容
-            if sol is not None and sol != "timeout":  # 可行的讀數
-                rows.append({"a": a, "b": bb, "score": ct75u_score + ((1 - E1) * a + E1 * bb) / 400,  # 讀數、分數差與先驗成本
-                        "points": (1 - E1) * a + E1 * bb,  # 相對 ct75u 的得分點數
-                        "cost": float(sum(-math.log(max(prior[q][c], 1e-6)) for q, c in sol.items()))})  # 此解的先驗成本（負對數機率加總）
-    cmin = min(r["cost"] for r in rows)  # 可行讀數中最小的先驗成本，當作相減的基準
-    z = sum(math.exp(-(r["cost"] - cmin)) for r in rows)  # 正規化常數：各讀數未正規化權重的總和
-    for r in rows:  # 每個可行讀數
-        r["weight"] = math.exp(-(r["cost"] - cmin)) / z  # 粗估的可能性
-    rows.sort(key=lambda r: -r["score"])  # 可行讀數依分數由高到低排序
-    print(f"feasible Public readings of {NAME}: {len(rows)} ({k} Public questions differ from ct75u); rough "  # 印出可行讀數的個數與不低於 ct75u 的機率
-        f"probability of a reading not below ct75u: {sum(r['weight'] for r in rows if r['score'] >= ct75u_score - 1e-9):.2f}")  # 訊息後半：讀數不低於 ct75u 的權重和
-    for r in sorted(rows, key=lambda r: -r["weight"])[:10]:  # 可能性最高的 10 個讀數
-        print(f"    reading {r['score']:.7f}  exact {r['a']:+d}, within one {r['b']:+d} ({r['points']:+.2f} points vs "  # 讀數與對應的題數變動
-            f"ct75u)  weight {r['weight']:.3f}")  # 訊息後半：此讀數的權重
+    k, rows = enumerate_public_readings(submission_path, c75u, fin, pub)  # 以帳本推估新檔可能的讀數
     L = [f"# `submission_rank_{NAME}.csv` 的 Public 讀數對照表（自動產生）", "", f"檔案 md5 `{md5}`：ct75s 的規則，加上十個配方中至少 {final[0]} "  # 解讀表的開頭
         f"個同意才改掉 ct44 的答案、至少 {final[1]} 個同意才動邊界區以外的題。與 ct75u 不同的 Public 題 {k} 題。ct75u 是 0.8101304。",  # 說明文字後半：兩個票數門檻、不同題數與 ct75u 分數
         "", "| Public 讀數 | 對 ct75u：完全正確 | 差一級以內 | 分數差 | 粗估可能性 |", "|---|---|---|---|---|"]  # 空行與表格的表頭、分隔列

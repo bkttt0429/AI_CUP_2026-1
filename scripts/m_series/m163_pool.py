@@ -33,7 +33,8 @@ m3, mf, la, b, s2, ES, FOLDS, REC, SM = mb7.m3, mb7.mf, mb7.la, mb7.b, mb7.s2, m
 NAMES, FIVE, STAT, W_FIN, CACHE = mb7.NAMES, mb7.FIVE, mb7.STAT, mb7.W_FIN, mb7.CACHE  # 沿用 M137b 的來源名稱、權重與快取位置
 
 
-def main():  # 主流程：交叉驗證的合併檢定與測試端建檔
+def parse_pool_arguments():  # 定義並解析命令列參數
+    """main 的開頭段：定義並解析命令列參數，並確認演練建檔時有指定專案外的輸出資料夾；回傳解析後的 args。"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 命令列參數
     ap.add_argument("--new", required=True)  # --new：主檢定的新識別器（必填）
     ap.add_argument("--also", nargs="*", default=[])  # --also：只報告的其他識別器
@@ -46,6 +47,11 @@ def main():  # 主流程：交叉驗證的合併檢定與測試端建檔
     ap.add_argument("--out-dir", default=None)  # --out-dir：演練建檔時唯一寫入的資料夾
     args = ap.parse_args()  # 解析命令列參數
     assert not args.build_anyway or args.out_dir, "--build-anyway writes outside the project only: give --out-dir"  # 演練建檔必須指定專案外的輸出資料夾
+    return args  # 交回解析後的參數
+
+
+def main():  # 主流程：交叉驗證的合併檢定與測試端建檔
+    args = parse_pool_arguments()  # 取得命令列參數
     out_json = ROOT / "results/r_variants" / (args.json or f"m163_pool_{args.new}.json")  # 報告檔路徑
     pj = json.load(open(ROOT / "results/r_variants/m129_bundle2.json"))  # 讀入 M129 的結果檔
     scale = pj["density_ratio"]  # M129 存下的密度比

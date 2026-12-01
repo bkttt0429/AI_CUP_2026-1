@@ -601,7 +601,8 @@ def predict_questions(questions, owner, per_task, rank_model, set_probs=None):  
     return rows, probs, fallback  # 回傳決策、機率與退路題
 
 
-def main(argv=None):  # 命令列進入點
+def parse_predict_arguments(argv):  # 定義、解析並檢查命令列參數
+    """main 的開頭段：定義並解析預測提交檔的全部命令列參數，並檢查集合模型、融合模型與分片選項之間是否相容；回傳解析後的 args。"""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明的第一行作為描述
     parser.add_argument("--inputs", nargs="+", default=DEFAULT_INPUTS, help="the test CSVs, public first")  # 測試 CSV（Public 在前）
     parser.add_argument("--model", default=str(ROOT / "results" / "models" / "rank_model.json"))  # L3/L4 題目層模型：預設由它決策，融合機率不是有限值時也退回它
@@ -658,6 +659,28 @@ def main(argv=None):  # 命令列進入點
         parser.error("--shard needs 0 <= shard < --nshards and excludes --merge")  # 停止
     if args.shard is None and not args.merge and args.nshards != 1:  # 多個分片卻沒有指定分片或合併
         parser.error("--nshards > 1 needs --shard i (one process per shard) or --merge")  # 停止
+    return args  # 交回檢查過的參數
+
+
+def warn_fallback_questions(fused_info, args, fallback, set_info):  # 對各類退路題印出警告
+    """main 的警告段：對退回 rank_model 機率、沒有可用棋局而填入預設等級、以及退回基準機率的題目，各在 stderr 印出警告，沒有回傳值。"""
+    if fused_info["fused_fallback_questions"]:  # 有題目退回 rank_model
+        print(f"WARNING: {len(fused_info['fused_fallback_questions'])} questions got {Path(args.model).name}'s "  # 警告哪些題用了 --model 的機率
+            f"probabilities because the "  # 訊息接續：改用該機率的原因開頭
+              f"fused model's were not finite: {fused_info['fused_fallback_questions'][:5]}",  # 列出前 5 題
+              file=sys.stderr, flush=True)  # 輸出到 stderr 並立即送出
+    if fallback:  # 有沒有可用棋局的題目
+        print(f"WARNING: {len(fallback)} questions had no usable game and were set to {FALLBACK}: {fallback[:5]}"  # 警告這些題被填入 FALLBACK
+              + ("" if args.allow_fallback else f" (exit {EXIT_FALLBACK}; pass --allow-fallback to accept)"),  # 並提示 --allow-fallback
+              file=sys.stderr, flush=True)  # 輸出到 stderr 並立即送出
+    if set_info["set_model_fallback_questions"]:  # 有題目退回基準的機率
+        print(f"WARNING: {len(set_info['set_model_fallback_questions'])} questions got the base's probabilities "  # 警告哪些題用了基準的機率
+            f"because the set "  # 訊息接續：原因的開頭（集合模型）
+              f"models' were not finite: {set_info['set_model_fallback_questions'][:5]}", file=sys.stderr, flush=True)  # 列出前 5 題
+
+
+def main(argv=None):  # 命令列進入點
+    args = parse_predict_arguments(argv)  # 解析並檢查命令列參數
     out = Path(args.out)  # 提交檔路徑
     report_path = Path(args.report) if args.report else out.with_name(out.stem + "_report.json")  # 報告路徑
     start_time = time.time()  # 計時起點
@@ -772,19 +795,7 @@ def main(argv=None):  # 命令列進入點
               "predicted_counts": dict(Counter(r for _, r in rows)), "problems": problems, "exit_code": code}  # 各等級的預測數、問題與結束碼
     report_path.write_text(json.dumps(report, indent=1, ensure_ascii=False))  # 寫出報告 JSON
     print(f"wrote {out} ({len(rows)} rows) and {report_path}; problems: {problems or 'none'}", flush=True)  # 回報輸出檔與驗證結果
-    if fused_info["fused_fallback_questions"]:  # 有題目退回 rank_model
-        print(f"WARNING: {len(fused_info['fused_fallback_questions'])} questions got {Path(args.model).name}'s "  # 警告哪些題用了 --model 的機率
-            f"probabilities because the "  # 訊息接續：改用該機率的原因開頭
-              f"fused model's were not finite: {fused_info['fused_fallback_questions'][:5]}",  # 列出前 5 題
-              file=sys.stderr, flush=True)  # 輸出到 stderr 並立即送出
-    if fallback:  # 有沒有可用棋局的題目
-        print(f"WARNING: {len(fallback)} questions had no usable game and were set to {FALLBACK}: {fallback[:5]}"  # 警告這些題被填入 FALLBACK
-              + ("" if args.allow_fallback else f" (exit {EXIT_FALLBACK}; pass --allow-fallback to accept)"),  # 並提示 --allow-fallback
-              file=sys.stderr, flush=True)  # 輸出到 stderr 並立即送出
-    if set_info["set_model_fallback_questions"]:  # 有題目退回基準的機率
-        print(f"WARNING: {len(set_info['set_model_fallback_questions'])} questions got the base's probabilities "  # 警告哪些題用了基準的機率
-            f"because the set "  # 訊息接續：原因的開頭（集合模型）
-              f"models' were not finite: {set_info['set_model_fallback_questions'][:5]}", file=sys.stderr, flush=True)  # 列出前 5 題
+    warn_fallback_questions(fused_info, args, fallback, set_info)  # 有退路題時在 stderr 提出警告
     if input_warnings and code == EXIT_INPUT_WARNINGS:  # 寬鬆讀入且未接受警告
         print(f"WARNING: {len(input_warnings)} questions were read leniently (exit {EXIT_INPUT_WARNINGS}; pass "  # 警告寬鬆讀入的題數
               f"--allow-input-warnings to accept)", file=sys.stderr, flush=True)  # 並提示 --allow-input-warnings

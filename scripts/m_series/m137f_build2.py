@@ -56,6 +56,37 @@ def guard2(d_new, ref):  # 修訂後的四條防護
     return d  # 回傳加防護後的決策
 
 
+def score_reference_and_pool_rules(fold_inputs, seeds, X012):  # 計算參考規則與 L0 合併的得分
+    """main 中每組種子的計分段：備妥各折的合併輸入、記下三個參考規則的逐題得分，再交叉擬合 L0 合併並記錄不加防護與加四條防護的得分；回傳留給測試端擬合的 X012 與各規則得分 rule_scores。"""
+    fold_pool_inputs, rule_scores = {}, {}  # 各折的合併輸入與各規則的逐題得分
+    for fold in FOLDS:  # 每個驗證折
+        f = fold_inputs[fold]  # 這一折先前準備好的輸入
+        P = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成機率：C、T 兩種結構乘三個種子的平均
+                for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
+        fold_pool_inputs[fold] = {"logp": np.log(np.maximum(P, 1e-12)),  # 合併的輸入：基礎對數機率、讀數、配方表 2（五個配方用 m15）的六個來源證據
+            "R": f["R"], **{k: f["Ls"][2][k] for k in NAMES}}  # 讀數與六個來源的證據
+        d0, du = mf.rule75u(P, f["Ls"][0])  # ct75u 規則的決策（用原設定配方表的證據）
+        _, db = mf.rule75u(la.pooled(P, f["R"], f["wq"]), f["Ls"][2])  # M129 規則的決策：加入長得像的人讀數並用 m15 版證據
+        f["du"] = du  # 存下 ct75u 規則的決策
+        f["dc"] = keep_old(db, du)  # ct104b 規則的答案，當防護的參考
+        for ref_name, d_ in (("m129_rule", db), ("ct104b_rule", keep_old(db, du)), ("ct75u_rule", du)):  # 三個參考規則
+            rule_scores.setdefault(ref_name, []).append(SM[d_, f["y"]])  # 記錄逐題得分
+    if seeds == (0, 1, 2):  # 提交用的種子組
+        X012 = fold_pool_inputs  # 留給測試端擬合
+    for var in VARIANTS:  # 每個版本（只有 L0）
+        for fold in FOLDS:  # 交叉擬合：輪流留出一折評估
+            tr = [u for u in FOLDS if u != fold]  # 其餘三折當訓練折
+            pool_inputs = {k: np.concatenate([fold_pool_inputs[u][k] for u in tr]) for k in fold_pool_inputs[fold]}  # 把三個訓練折的合併輸入接起來當訓練資料
+            coef = fit(pool_inputs, np.concatenate([fold_inputs[u]["y"] for u in tr]),  # 擬合係數
+                np.concatenate([fold_inputs[u]["n"] for u in tr]),  # 訓練折串接的每題局數
+                np.concatenate([fold_inputs[u]["cw"] for u in tr]), var)  # 訓練折串接的類別權重與變體名稱
+            ds = np.asarray(b.decide(apply(coef, fold_pool_inputs[fold], fold_inputs[fold]["n"])), int)  # 在留出折上以期望分數決策
+            rule_scores.setdefault(var, []).append(SM[ds, fold_inputs[fold]["y"]])  # 記錄不加防護的逐題得分
+            rule_scores.setdefault(var + "+guards",  # 記錄加四條防護後的逐題得分
+                []).append(SM[guard2(ds, fold_inputs[fold]["dc"]), fold_inputs[fold]["y"]])  # 以四條防護後的決策對真實等級查得分表
+    return X012, rule_scores  # 交回測試端用的輸入與各規則得分
+
+
 def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 建立參數解析器，說明取自檔頭第一行
     ap.add_argument("--name", default="ct106")  # 輸出檔名（預設 ct106）
@@ -128,32 +159,7 @@ def main():  # 主流程：交叉驗證、建檔規則、測試端建檔
     bal = lambda S_: float(np.mean([balanced_mean_over_n(x, yy, nn, sizes=SIZES)  # noqa: E731  四折類別平衡分數的平均
                 for x, yy, nn in zip(S_, fold_labels, fold_game_counts)]))  # 逐折配對得分、標籤與局數
     for seeds in ((0, 1, 2), (6, 7, 8)):  # 兩組種子各檢定一次
-        fold_pool_inputs, rule_scores = {}, {}  # 各折的合併輸入與各規則的逐題得分
-        for fold in FOLDS:  # 每個驗證折
-            f = fold_inputs[fold]  # 這一折先前準備好的輸入
-            P = np.mean([np.load(ES / f"val{fold}/{arm}_s{s}.npz")["proba"].astype(np.float64)  # 基礎集成機率：C、T 兩種結構乘三個種子的平均
-                    for arm in s2.STD for s in seeds], axis=0)  # 走遍標準成員與這組種子後取平均
-            fold_pool_inputs[fold] = {"logp": np.log(np.maximum(P, 1e-12)),  # 合併的輸入：基礎對數機率、讀數、配方表 2（五個配方用 m15）的六個來源證據
-                "R": f["R"], **{k: f["Ls"][2][k] for k in NAMES}}  # 讀數與六個來源的證據
-            d0, du = mf.rule75u(P, f["Ls"][0])  # ct75u 規則的決策（用原設定配方表的證據）
-            _, db = mf.rule75u(la.pooled(P, f["R"], f["wq"]), f["Ls"][2])  # M129 規則的決策：加入長得像的人讀數並用 m15 版證據
-            f["du"] = du  # 存下 ct75u 規則的決策
-            f["dc"] = keep_old(db, du)  # ct104b 規則的答案，當防護的參考
-            for ref_name, d_ in (("m129_rule", db), ("ct104b_rule", keep_old(db, du)), ("ct75u_rule", du)):  # 三個參考規則
-                rule_scores.setdefault(ref_name, []).append(SM[d_, f["y"]])  # 記錄逐題得分
-        if seeds == (0, 1, 2):  # 提交用的種子組
-            X012 = fold_pool_inputs  # 留給測試端擬合
-        for var in VARIANTS:  # 每個版本（只有 L0）
-            for fold in FOLDS:  # 交叉擬合：輪流留出一折評估
-                tr = [u for u in FOLDS if u != fold]  # 其餘三折當訓練折
-                pool_inputs = {k: np.concatenate([fold_pool_inputs[u][k] for u in tr]) for k in fold_pool_inputs[fold]}  # 把三個訓練折的合併輸入接起來當訓練資料
-                coef = fit(pool_inputs, np.concatenate([fold_inputs[u]["y"] for u in tr]),  # 擬合係數
-                    np.concatenate([fold_inputs[u]["n"] for u in tr]),  # 訓練折串接的每題局數
-                    np.concatenate([fold_inputs[u]["cw"] for u in tr]), var)  # 訓練折串接的類別權重與變體名稱
-                ds = np.asarray(b.decide(apply(coef, fold_pool_inputs[fold], fold_inputs[fold]["n"])), int)  # 在留出折上以期望分數決策
-                rule_scores.setdefault(var, []).append(SM[ds, fold_inputs[fold]["y"]])  # 記錄不加防護的逐題得分
-                rule_scores.setdefault(var + "+guards",  # 記錄加四條防護後的逐題得分
-                    []).append(SM[guard2(ds, fold_inputs[fold]["dc"]), fold_inputs[fold]["y"]])  # 以四條防護後的決策對真實等級查得分表
+        X012, rule_scores = score_reference_and_pool_rules(fold_inputs, seeds, X012)  # 算出這組種子各規則的逐題得分
         print(f"seeds {seeds}: ct75u rule {bal(rule_scores['ct75u_rule']):.4f}, M129 rule "  # 印出參考規則的分數
             f"{bal(rule_scores['m129_rule']):.4f}, ct104b rule (guards) {bal(rule_scores['ct104b_rule']):.4f}")  # M129 規則的分數與 ct104b 規則（含防護）的分數
         out = {}  # 這組種子的比較結果
