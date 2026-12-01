@@ -26,7 +26,9 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 
 import m88_seqid as base  # noqa: E402  載入器、模型與常數（torch 在該模組中延後匯入）
 from m112_idaug import sym_table  # noqa: E402  M112 的盤面對稱對照表
 
-OUT, VAR, CK = ROOT / "results/m120", "S4", Path("/work/u2507115/m120_ckpt")  # 輸出資料夾、變體名稱、檢查點資料夾
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
+OUT, VAR, CK = ROOT / "results/m120", "S4", WORK_ROOT / "m120_ckpt"  # 輸出資料夾、變體名稱、檢查點資料夾
 
 
 def train_one(v, seed, G, Tt, steps, sym, log, drop_open=0.0, mask=0.0):  # 訓練一個 (網路, 種子) 並寫出輸出
@@ -234,7 +236,7 @@ def main():  # 命令列進入點
         print("jobs: " + ", ".join(f"net {v} seed {s_}{' +opening' if opening[(v, s_)] else ''}{' +mask' if masking[(v, s_)] else ''}" for v, s_ in jobs))  # 印出解析後的工作清單
         return  # 只檢查清單，印出後結束
     if args.smoke:  # 冒煙測試不碰正式輸出
-        OUT, CK = ROOT / "results/m120_smoke", Path("/work/u2507115/m120_ckpt_smoke")  # 輸出與檢查點改用冒煙測試的資料夾
+        OUT, CK = ROOT / "results/m120_smoke", WORK_ROOT / "m120_ckpt_smoke"  # 輸出與檢查點改用冒煙測試的資料夾
         base.OUT = OUT  # m88 模組的輸出位置也跟著改
     gpus = [x for x in os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",") if x.strip()]  # 可用的 GPU 清單，取自 CUDA_VISIBLE_DEVICES
     assert len(gpus) >= len(jobs), f"{len(jobs)} trainers need as many GPUs, got {gpus}"  # 每個訓練器需要一張 GPU，不夠就中止

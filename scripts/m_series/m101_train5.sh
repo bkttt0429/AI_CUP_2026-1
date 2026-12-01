@@ -2,9 +2,10 @@
 # M101：M90 的序列身分模型改用較短的訓練排程，加入或不加入外部玩家（Fox Go dataset 的帳號；取自玩家辨識工作階段的
 # 逐手分段檔，唯讀），這個工作的每張 GPU 訓練一個交叉擬合網路。啟動腳本的邏輯同 m90_train5.sh。
 #   用法：sbatch --gres=gpu:5 -c 60 ... scripts/nano4/run.sbatch bash scripts/m_series/m101_train5.sh <seed> <ext-share|none> <steps> <out folder:VAR> [net ...]
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯；管線中任一段失敗即視為失敗
 SEED="$1"; SHARE="$2"; STEPS="$3"; OUT="$4"; shift 4  # 種子、外部帳號占比、訓練步數、輸出位置；其餘參數為網路編號
-EXT_PLY="${EXT_PLY:-/work/u2507115/ext_fox/pilot/ply}"; EXT_SEL="${EXT_SEL:-/work/u2507115/ext_fox/pilot/select.csv}"  # 外部帳號的逐手資料與選取清單（可由環境變數覆寫）
+EXT_PLY="${EXT_PLY:-${AICUP_WORK}/ext_fox/pilot/ply}"; EXT_SEL="${EXT_SEL:-${AICUP_WORK}/ext_fox/pilot/select.csv}"  # 外部帳號的逐手資料與選取清單（可由環境變數覆寫）
 if [ "$SHARE" = "none" ]; then EXT=(); else EXT=(--ext-ply "$EXT_PLY" --ext-select "$EXT_SEL" --ext-share "$SHARE"); fi  # none 為對照組，不加外部帳號
 if [ $# -gt 0 ]; then NETS=("$@"); else NETS=(1 2 3 4 -1); fi  # 未指定時訓練全部五個網路（折 1-4 與看過全部玩家的 -1）
 IFS=, read -r -a ALL <<< "${CUDA_VISIBLE_DEVICES}"  # 取得分配給這個工作的 GPU 清單

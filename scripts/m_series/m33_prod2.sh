@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # M33 正式產出，修正後的 mock 標準（決策全同、分數相同、max |dp| <= ct7 先例的 0.0040）：診斷既有 mock 執行裡
 # |dp| 最大的幾題，接著以 24 個 pc 成員產生 submission_rank_ct9.csv，最後比較 ct9 與 ct7。
+: "${AICUP1_ROOT:=/home/u2507115/BK_AICUP_2026-1}"  # 棋力預測儲存庫（AI_CUP_2026-1）在叢集上的位置；可用環境變數 AICUP1_ROOT 覆寫
 set -uo pipefail  # 未定義變數視為錯誤；管線中任一指令失敗即整體失敗
-cd /home/u2507115/BK_AICUP_2026-1  # 切到專案根目錄
+cd ${AICUP1_ROOT}  # 切到專案根目錄
 OUT=results/mock_fold1_100_pc  # 既有 mock 一致性檢查（折 1 的 100 題）的輸出資料夾
 python -I -c "
 import json, sys, numpy as np, pandas as pd
