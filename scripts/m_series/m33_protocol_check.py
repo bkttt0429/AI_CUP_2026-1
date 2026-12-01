@@ -19,7 +19,9 @@ for v in (1, 2, 3, 4):  # 四個驗證折
             fn, fc = ROOT / f"results/models/ct_cv_m33/val{v}_{arm}-pc-f0-x40-oh_s{s}.json", ROOT / f"results/models/ct_cv/val{v}_{arm}-f0-x40-oh_s{s}.json"  # M33 成員與其 ct7 雙胞胎的設定側檔
             npz = ROOT / f"results/trunk_seq/es/val{v}/{arm}-pc-f0-x40-oh_s{s}.npz"  # M33 成員的驗證機率檔
             if not fn.exists() or not npz.exists():  # 側檔或機率檔缺少
-                print(f"MISSING {fn.name if not fn.exists() else npz.name}"); bad = 1; continue  # 記為失敗並跳過
+                print(f"MISSING {fn.name if not fn.exists() else npz.name}")  # 印出缺少的是側檔還是機率檔
+                bad = 1  # 記為失敗
+                continue  # 跳過這個成員
             n, c = json.loads(fn.read_text()), json.loads(fc.read_text())  # 讀入兩邊的設定
             diff = {k: (n.get(k), c.get(k)) for k in KEYS if n.get(k) != c.get(k)}  # 不一致的欄位
             ok = not diff and n.get("player_contrast") == 0.1 and n.get("tag") == f"{arm}-pc-f0-x40-oh" and n["n_params"] == c["n_params"]  # 設定一致、對比損失 0.1、標籤正確且參數量相同

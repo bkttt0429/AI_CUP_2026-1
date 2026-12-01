@@ -22,13 +22,24 @@ nominal = np.diff(np.concatenate([[0.0], s2.QS, [1.0]]))  # 各分帶的名目�
 print(f"{'id':7s} held-out  mass(all)  even   HD1-B  HD1-W   >=q90   >=q98   top bands: same / within one   test: >=q90  >=q98")  # 表頭
 out = {}  # 收集各識別器的結果
 for x in used:  # 逐一識別器
-    z = V[x]; ones = np.ones(len(z["y"]), bool); edges, cal, band, g = s2.fit(z, ones); ok = g >= 0  # 以全部驗證查詢擬合分帶；只看有證據的組別
-    mass = {k: float(np.maximum(cal[k]["share"] - nominal, 0).sum()) for k in (0, 1, 2)}; w = np.array([(g == k).sum() for k in (0, 1, 2)], float); w /= w.sum()  # 各組超出名目占比的總量（真正認出的估計）與組別權重
-    top = ok & (band >= 5); d = (z["opp_lab"] - z["y"])[top & (g == 0)]  # 最高幾帶（>= q98）互先局的標籤差
-    t = T[x]; tb = np.where(~t["target_black"], np.searchsorted(edges[True], t["opp_m"]), np.searchsorted(edges[False], t["opp_m"])); tg = s2.group_of(t["hd"], t["target_black"]); tok = tg >= 0  # 測試端對手查詢的分帶與組別
-    ev = RV / f"m84_{x}_eval.json"; h = None  # 該識別器的評估檔
+    z = V[x]  # 這個識別器的驗證端輸出
+    ones = np.ones(len(z["y"]), bool)  # 全為真的遮罩，表示用全部驗證查詢來擬合
+    edges, cal, band, g = s2.fit(z, ones)  # 以全部驗證查詢擬合分帶，得到帶界、校準、各查詢的分帶與組別
+    ok = g >= 0  # 只看有證據的組別（組別編號不小於 0）
+    mass = {k: float(np.maximum(cal[k]["share"] - nominal, 0).sum()) for k in (0, 1, 2)}  # 各組超出名目占比的總量（真正認出的估計）
+    w = np.array([(g == k).sum() for k in (0, 1, 2)], float)  # 各組的查詢數，當作組別權重
+    w /= w.sum()  # 組別權重歸一化成總和 1
+    top = ok & (band >= 5)  # 有證據且落在最高幾帶（>= q98）的查詢
+    d = (z["opp_lab"] - z["y"])[top & (g == 0)]  # 最高幾帶中互先局的標籤差（認出的候選人減目標）
+    t = T[x]  # 這個識別器的測試端輸出
+    tb = np.where(~t["target_black"], np.searchsorted(edges[True], t["opp_m"]), np.searchsorted(edges[False], t["opp_m"]))  # 測試端對手查詢的分帶，依目標執色選用對應的帶界
+    tg = s2.group_of(t["hd"], t["target_black"])  # 測試端對手查詢的組別
+    tok = tg >= 0  # 測試端同樣只看有證據的組別
+    ev = RV / f"m84_{x}_eval.json"  # 該識別器的評估檔路徑
+    h = None  # 留出局的融合 top-1，沒有評估檔時維持 None
     if ev.exists():  # 有評估檔時
-        e = json.loads(ev.read_text()); h = (e.get("heldout", {}).get("fused") or e.get("heldout_fused") or {}).get("top1")  # 留出本人對局的融合 top-1（相容兩種欄位格式）
+        e = json.loads(ev.read_text())  # 讀入評估檔
+        h = (e.get("heldout", {}).get("fused") or e.get("heldout_fused") or {}).get("top1")  # 留出本人對局的融合 top-1（相容兩種欄位格式）
     row = {"heldout": h, "mass": float(sum(w[k] * mass[k] for k in (0, 1, 2))), "mass_by_group": mass, "q90": float((band[ok] >= 3).mean()), "q98": float((band[ok] >= 5).mean()), "top_same": float((d == 0).mean()), "top_within1": float((np.abs(d) <= 1).mean()),  # 驗證端：認出量、高分帶占比、最高帶的同級率
            "test_q90": float((tb[tok] >= 3).mean()), "test_q98": float((tb[tok] >= 5).mean())}  # 測試端落在高分帶的占比
     out[x] = row  # 存入結果

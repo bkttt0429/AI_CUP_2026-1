@@ -166,11 +166,15 @@ def ai_columns(ai, mover, game_row):  # 強網狀態檔轉成 8 個 token 欄
     """[plies, 8] from ai_state_extract's [plies, 6] (side to move): win, slog(lead), slog(point loss), win loss, log p played,
     log p played - best, entropy, agreement. The loss of a move = the mover's lead before it minus the mover's lead before the next
     ply of the same game (0 on a game's last ply); slog(x) = sign(x) log1p(|x|)."""
-    ai = ai.astype(np.float32); win, lead = ai[:, 4], ai[:, 5]  # 轉成 float32；第 4、5 欄是輪到下的一方的勝率與領先
-    nxt = np.zeros(len(win), bool); nxt[:-1] = game_row[1:] == game_row[:-1]  # 下一手是否屬於同一局
-    same = np.zeros(len(win), bool); same[:-1] = mover[1:] == mover[:-1]  # 下一手是否由同一方下
+    ai = ai.astype(np.float32)  # 狀態檔轉成 float32
+    win, lead = ai[:, 4], ai[:, 5]  # 第 4、5 欄是輪到下的一方的勝率與領先
+    nxt = np.zeros(len(win), bool)  # 「下一手同一局」的旗標，先全設為否
+    nxt[:-1] = game_row[1:] == game_row[:-1]  # 下一手是否屬於同一局，最後一列維持否
+    same = np.zeros(len(win), bool)  # 「下一手同一方」的旗標，先全設為否
+    same[:-1] = mover[1:] == mover[:-1]  # 下一手是否由同一方下，最後一列維持否
     lead_n, win_n = np.roll(lead, -1), np.roll(win, -1)  # 下一手之前的領先與勝率
-    pl = np.where(nxt, lead - np.where(same, lead_n, -lead_n), 0.0); wl = np.where(nxt, win - np.where(same, win_n, 1.0 - win_n), 0.0)  # 換成落子方視角後的目數損失與勝率損失；每局最後一手為 0
+    pl = np.where(nxt, lead - np.where(same, lead_n, -lead_n), 0.0)  # 換成落子方視角後的目數損失，每局最後一手為 0
+    wl = np.where(nxt, win - np.where(same, win_n, 1.0 - win_n), 0.0)  # 換成落子方視角後的勝率損失，每局最後一手為 0
     slog = lambda x: np.sign(x) * np.log1p(np.abs(x))  # noqa: E731  帶正負號的對數壓縮
     return np.stack([win, slog(lead), slog(pl), wl, ai[:, 0], ai[:, 3], ai[:, 2], ai[:, 1]], axis=1)  # 依說明的順序排成 8 欄
 HIDDEN = {"C": 110, "T": 64, "S": 192}  # 各臂的隱藏寬度；S（section 4M M21，2026-11-05）：對一局各手的 4 層 pre-norm transformer，全注意力
@@ -299,7 +303,9 @@ def ext_build(a):  # build --ext：外部集合的分數陣列、索引與棋局
         sc[tt, 11:N_SCORES], sc[to, 11:N_SCORES] = centred(hsl[key][1]), centred(ohsl[key][1])  # Human SL：兩側都填（-oh 的配置）
         fl = np.zeros(n, bool)  # 每手是否為本人手
         fl[tt] = True  # 標記本人手
-        blocks.append(sc.astype(np.float16)); flags.append(fl); lens.append(n)  # 收集分數、旗標與手數
+        blocks.append(sc.astype(np.float16))  # 收集這一局的分數區塊，轉成 float16
+        flags.append(fl)  # 收集這一局的本人手旗標
+        lens.append(n)  # 收集這一局的手數
     if bad:  # 有對不上的局
         raise ValueError(f"external set {a.ext}: {len(bad)} of {len(keys)} games whose scored moves do not line up, e.g. {bad[:3]}")  # 停止並列出範例
     arr, lens = np.concatenate(blocks), np.asarray(lens, dtype=np.int64)  # 整份分數陣列與各局手數
@@ -776,7 +782,8 @@ class Model(torch.nn.Module):  # R0、C、T、S 四個臂共用的網路；基�
         z = self.drop(zq)  # 題目向量的 dropout
         out = self.mlp(torch.cat([r, z], dim=1))  # R 特徵接上題目向量後進 MLP，得到 10 級 logits
         if self.pool == "sumll":  # M134 的對數概似相加通道
-            owner = game_of[:, 0]; ll = self.game_ll(v)  # 每局所屬的題目；每局的 10 級對數概似
+            owner = game_of[:, 0]  # 每局所屬的題目
+            ll = self.game_ll(v)  # 每局的 10 級對數概似
             n = torch.zeros(r.shape[0], device=v.device).index_add_(0, owner, torch.ones(owner.shape[0], device=v.device)).clamp(min=1.0)  # 每題的局數
             mean_ll = torch.zeros(r.shape[0], 10, device=v.device, dtype=ll.dtype).index_add_(0, owner, ll) / n[:, None]  # 每題各局對數概似的平均
             out = out + torch.exp(self.ll_log_a) * n[:, None] ** torch.sigmoid(self.ll_b) * mean_ll  # logits 加上 a × n^b × 平均
@@ -965,7 +972,8 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
         zx = np.load(a.r_extra_npz.format(v=a.val_fold))  # 這個驗證折的欄位檔
         if zx["X_tr"].shape[0] != X_tr.shape[0] or zx["X_va"].shape[0] != X_va.shape[0]:  # 列數必須與 R 相同
             raise SystemExit(f"--r-extra-npz rows {zx['X_tr'].shape[0]} / {zx['X_va'].shape[0]} do not match R {X_tr.shape[0]} / {X_va.shape[0]}")  # 不同就停止
-        X_tr = np.hstack([X_tr, zx["X_tr"]]).astype(X_tr.dtype); X_va = np.hstack([X_va, zx["X_va"]]).astype(X_va.dtype)  # 訓練題與驗證題各自接上
+        X_tr = np.hstack([X_tr, zx["X_tr"]]).astype(X_tr.dtype)  # 訓練題的 R 接上預先算好的欄位
+        X_va = np.hstack([X_va, zx["X_va"]]).astype(X_va.dtype)  # 驗證題的 R 接上預先算好的欄位
         print(f"r-extra-npz: R {X_tr.shape[1]} columns", flush=True)  # 回報欄數
     y_all = y_tr.copy()  # 保留完整的訓練標籤（之後會切掉留出玩家）
     held = set()  # inner 留出的玩家
@@ -1040,7 +1048,8 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
             Xv, offsets_v, _ = load_tokens([a.val_fold], a.cache, device, stats, drop=a.drop, vec_dir=a.vec_dir, l1b_set=l1b_set_of(a), opp_hsl=opp_hsl_level(a) > 0)  # 驗證折的 token，用訓練端的統計
         print(f"tokens loaded: {X.shape[0]} + {0 if is_all else Xv.shape[0]} plies ({time.time() - t0:.0f} s)", flush=True)  # 回報手數與耗時
     if a.arm == "S":  # section 4M M21b：可調整的寬度與深度
-        HIDDEN["S"] = int(a.s_dim); globals()["S_LAYERS"] = int(a.s_layers)  # 依參數改寫 S 臂的寬度與層數
+        HIDDEN["S"] = int(a.s_dim)  # 依參數改寫 S 臂的寬度
+        globals()["S_LAYERS"] = int(a.s_layers)  # 依參數改寫 S 臂的層數（模組層級的 S_LAYERS）
     if a.width_mult != 1.0 and a.arm in ("C", "T"):  # section 4M M134：加寬區塊
         HIDDEN[a.arm] = int(round(HIDDEN[a.arm] * a.width_mult))  # 區塊寬度乘上倍數
     model = Model(a.arm, R_tr.shape[1], a.dropout, pool=a.pooling, token_enc=a.token_enc).to(device)  # 建立模型
@@ -1082,7 +1091,8 @@ def train(a):  # train 子命令：訓練並評估一個模型（一個臂、一
         ext_head = torch.nn.Linear(32, len(ext_ranks)).to(device)  # 外部段位的輸出頭，接在 MLP 的 32 維隱藏層之後
         ext = {"R": torch.as_tensor(Re, device=device), "y": torch.as_tensor(ye, device=device).long(), "keys": keys_e, "tr": tr_e, "held": he_e, "head": ext_head, "ranks": ext_ranks,  # 外部題的資料、輸出頭與段位
                "w": torch.as_tensor(class_weights(ye[tr_e], len(ext_ranks)), device=device, dtype=torch.float32), "rng": np.random.RandomState(1000 + a.seed), "run": 0.0, "n": 0}  # 類別平衡權重、抽批次的亂數與累計損失
-        ext["w_full"] = torch.zeros(len(ye), device=device); ext["w_full"][torch.as_tensor(tr_e, device=device)] = ext["w"]  # 依題號索引的權重表（非訓練題為 0）
+        ext["w_full"] = torch.zeros(len(ye), device=device)  # 依題號索引的權重表，先全設為 0
+        ext["w_full"][torch.as_tensor(tr_e, device=device)] = ext["w"]  # 訓練題填入類別平衡權重，非訓練題維持 0
         print(f"external set: {len(units)} units ({len(held_e)} held out for the report), {len(tr_e)} training questions, {len(ext_ranks)} ranks {ext_ranks[0]}..{ext_ranks[-1]}, weight {a.ext_weight:g}, "  # 回報外部集合的規模與設定
               f"batch {a.ext_batch}; tokens now {0 if X is None else X.shape[0]} plies ({time.time() - t0:.0f} s)", flush=True)  # 以及目前的 token 手數與耗時
 
@@ -1311,7 +1321,9 @@ def compare(a):  # compare 子命令：比較各臂
         _, _, _, y, _, q = r_features(base, v)  # 驗證題的標籤與題目表
         d = Path(a.out) / f"val{v}"  # train 寫出這個驗證折各臂結果的目錄
         pid, n = q["player_id"].to_numpy(dtype=str), q["n_games"].to_numpy()  # 驗證題的玩家與局數
-        ys.append(y); pids.append(pid); ns.append(n)  # 收集
+        ys.append(y)  # 收集這一折驗證題的標籤
+        pids.append(pid)  # 收集這一折驗證題的玩家
+        ns.append(n)  # 收集這一折驗證題的局數
         for arm in arms:  # 逐臂
             files = [f for f in sorted(d.glob(f"{arm}_s*.npz")) if a.seeds is None or int(f.stem.rsplit("_s", 1)[1]) in a.seeds]  # 這個臂各種子的結果檔（可限定種子）
             if not files:  # 沒有結果

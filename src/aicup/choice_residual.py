@@ -56,7 +56,8 @@ def check_data(d):  # 檢查一個分段的資料是否自洽
     if not np.isin(d["MOV"], [0, 1]).all() or ((d["POS"] < 0) | (d["POS"] > 361)).any():  # 行棋方須為 0 或 1，落點須在 0-361
         raise ValueError("invalid mover or position")  # 拒絕
     for i in range(n):  # 逐局檢查手數對齊
-        sl = slice(off[i], off[i + 1]); t = d["T"][sl]  # 這一局的手及其原始手數
+        sl = slice(off[i], off[i + 1])  # 這一局的手在逐手陣列中的範圍
+        t = d["T"][sl]  # 這一局各手的原始手數
         if ((t < 0) | (t >= d["LEN"][i])).any() or (np.diff(t) <= 0).any():  # 原始手數須在局長內且嚴格遞增
             raise ValueError("invalid original ply alignment")  # 拒絕
         if d["BOTH"][i]:  # 存雙方落子的局
@@ -88,7 +89,8 @@ def save_part(path, data, run_id, input_id, reserve_bytes=3 * 2**30):  # 原子�
     try:  # 確保暫存檔最後會被清掉
         with tmp.open("wb") as f:  # 先寫入暫存檔
             np.savez(f, **data, run_id=np.array(run_id), input_id=np.array(input_id))  # 連同來源識別一起存
-            f.flush(); os.fsync(f.fileno())  # 確實寫到磁碟
+            f.flush()  # 把緩衝區的資料送到作業系統
+            os.fsync(f.fileno())  # 要求作業系統確實寫到磁碟
         if not valid_part(tmp, data["key"], run_id, input_id):  # 讀回驗證
             raise ValueError("written part failed validation")  # 驗證失敗就不改名
         os.replace(tmp, path)  # 原子改名成正式檔

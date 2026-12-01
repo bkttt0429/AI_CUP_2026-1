@@ -32,24 +32,33 @@ def fit(z, tr):  # 以訓練查詢校準證據模型
     edges = {True: np.quantile(z["imp_m"][tr & z["target_black"]], QS), False: np.quantile(z["imp_m"][tr & ~z["target_black"]], QS)}  # 依模型顏色取冒充者分位當帶界
     nominal = np.diff(np.concatenate([[0.0], QS, [1.0]]))  # 各帶的名目占比
     band = np.where(z["target_black"], np.searchsorted(edges[False], z["opp_m"]), np.searchsorted(edges[True], z["opp_m"]))  # 對手執另一色
-    g = group_of(z["hd"], z["target_black"]); d = z["opp_lab"] - z["y"]; cal = {}  # 分組與標籤差 d
+    g = group_of(z["hd"], z["target_black"])  # 每個查詢的分組
+    d = z["opp_lab"] - z["y"]  # 標籤差 d = 候選人標籤減本人標籤
+    cal = {}  # 各分組的校準表
     for k in (0, 1, 2):  # 逐分組校準
-        s = tr & (g == k); nb = len(QS) + 1  # 本組的訓練查詢；帶數
+        s = tr & (g == k)  # 本組的訓練查詢
+        nb = len(QS) + 1  # 帶數（帶界數加 1）
         share = np.array([(s & (band == b)).sum() for b in range(nb)]) / max(s.sum(), 1)  # 對手查詢落在各帶的占比
         a = np.clip(1 - nominal / np.maximum(share, 1e-9), 0, 0.98)  # a_b = 1 - 冒充者占比 / 對手占比
         hist = lambda m: (np.array([(d[m] == x).sum() for x in D]) + 1.0) / (m.sum() + len(D))  # noqa: E731  加 1 平滑的標籤差分布
-        P0 = hist(s & (band <= 1)); top = s & (band >= 5); a_top = float(np.clip(1 - nominal[5:].sum() / max(top.sum() / max(s.sum(), 1), 1e-9), 0, 0.98))  # 背景 P0（<= q80）；> q98 合併帶的權重
-        K = np.clip(hist(top) - (1 - a_top) * P0, 0, None); K = K / K.sum()  # 尖峰核 K：扣除背景、截 0 後正規化
+        P0 = hist(s & (band <= 1))  # 背景 P0：<= q80 各帶的標籤差分布
+        top = s & (band >= 5)  # > q98 的合併帶
+        a_top = float(np.clip(1 - nominal[5:].sum() / max(top.sum() / max(s.sum(), 1), 1e-9), 0, 0.98))  # 合併帶的權重：1 - 冒充者占比 / 對手占比，截在 [0, 0.98]
+        K = np.clip(hist(top) - (1 - a_top) * P0, 0, None)  # 尖峰核 K：合併帶的分布扣除背景後截 0
+        K = K / K.sum()  # 正規化成總和為 1 的分布
         cal[k] = {"a": a, "ratio": np.minimum(K / P0, 30.0), "share": share, "a_top": a_top, "K": K, "P0": P0}  # 存下本組的校準
     return edges, cal, band, g  # 回傳帶界、校準表、帶與分組
 
 
 def evidence_per_query(z, v):  # 第 v 折各查詢的對數證據
     """log e_g(c) [Q, 10] for the queries of fold v, calibrated on the other folds."""
-    tr = z["fold"] != v; edges, cal, _, _ = fit(z, tr)  # 只用其餘三折校準
-    te = np.flatnonzero(z["fold"] == v); out = np.zeros((len(te), 10))  # 本折的查詢與輸出陣列
+    tr = z["fold"] != v  # 其餘三折的查詢
+    edges, cal, _, _ = fit(z, tr)  # 只用其餘三折校準出帶界與校準表
+    te = np.flatnonzero(z["fold"] == v)  # 本折的查詢索引
+    out = np.zeros((len(te), 10))  # 輸出陣列：每個查詢對 10 個等級的對數證據
     band = np.where(z["target_black"][te], np.searchsorted(edges[False], z["opp_m"][te]), np.searchsorted(edges[True], z["opp_m"][te]))  # 對手查詢的帶
-    g = group_of(z["hd"][te], z["target_black"][te]); lab = z["opp_lab"][te]  # 分組與配對到的候選人標籤
+    g = group_of(z["hd"][te], z["target_black"][te])  # 本折查詢的分組
+    lab = z["opp_lab"][te]  # 配對到的候選人標籤
     for k in (0, 1, 2):  # 逐分組
         s = g == k  # 本組的查詢
         dd = lab[s][:, None] - np.arange(10)[None, :]  # 候選人標籤 - c
@@ -62,17 +71,26 @@ def run(name, seeds, z, rep):  # 以一組種子做交叉擬合評估
     for v in FOLDS:  # 逐一驗證折
         y, n, pid, q = load_fold(v)  # 本折的真值、局數、玩家與題目表
         P = np.mean([np.load(ES / f"val{v}/{arm}_s{s}.npz")["proba"].astype(np.float64) for arm in STD for s in seeds], axis=0)  # 標準成員的折外機率平均
-        te, logE, cal = evidence_per_query(z, v); key_row = {k: i for i, k in enumerate(z["key"][te])}  # 本折查詢的證據；棋局鍵對應列
+        te, logE, cal = evidence_per_query(z, v)  # 本折查詢的對數證據與校準
+        key_row = {k: i for i, k in enumerate(z["key"][te])}  # 棋局鍵對應到證據的列
         L = np.zeros_like(P)  # 每題的對數證據
         for i, gk in enumerate(q["game_keys"]):  # 逐題
             rows = [key_row[k] for k in gk if k in key_row]  # 這題中有查詢的局
             if rows:  # 有錨點證據
                 L[i] = logE[rows].sum(axis=0)  # 各局證據相乘（對數相加）
-        Pf = P * np.exp(L - L.max(axis=1, keepdims=True)); Pf = Pf / Pf.sum(axis=1, keepdims=True)  # 題目後驗 = 集成後驗 × 證據
+        Pf = P * np.exp(L - L.max(axis=1, keepdims=True))  # 集成後驗乘上證據（先減最大值避免溢位）
+        Pf = Pf / Pf.sum(axis=1, keepdims=True)  # 正規化成題目後驗
         so, sn = evaluate(P, y, q, sizes=SIZES)[1], evaluate(Pf, y, q, sizes=SIZES)[1]  # 加證據前後的逐題得分
-        changed += int((np.abs(sn - so) > 1e-12).sum()); total += len(y)  # 統計得分改變的題數
-        S_new.append(sn); S_old.append(so); ys.append(y); ns.append(n); pids.append(pid); pf.append(balanced_mean_over_n(sn, y, n, sizes=SIZES) - balanced_mean_over_n(so, y, n, sizes=SIZES))  # 收集結果與本折的差
-    y, n, pid = np.concatenate(ys), np.concatenate(ns), np.concatenate(pids); sn, so = np.concatenate(S_new), np.concatenate(S_old)  # 合併四折
+        changed += int((np.abs(sn - so) > 1e-12).sum())  # 累計得分改變的題數
+        total += len(y)  # 累計全部題數
+        S_new.append(sn)  # 收集加證據後的逐題得分
+        S_old.append(so)  # 收集加證據前的逐題得分
+        ys.append(y)  # 收集本折的真值
+        ns.append(n)  # 收集本折的局數
+        pids.append(pid)  # 收集本折的玩家
+        pf.append(balanced_mean_over_n(sn, y, n, sizes=SIZES) - balanced_mean_over_n(so, y, n, sizes=SIZES))  # 本折加證據前後的類別平衡分數差
+    y, n, pid = np.concatenate(ys), np.concatenate(ns), np.concatenate(pids)  # 合併四折的真值、局數與玩家
+    sn, so = np.concatenate(S_new), np.concatenate(S_old)  # 合併四折加證據前後的逐題得分
     d = paired_diff(sn, so, y, pid, n, sizes=SIZES, n=5000)  # 玩家層配對 bootstrap
     cond = {"1_ci_lower_gt_0": bool(d["ci95"][0] > 0), "2_folds_3of4": bool(sum(e > 0 for e in pf) >= 3), "3_diff_ge_0.0025": bool(d["diff"] >= 0.0025)}  # M37 規則的三個條件
     rep[name] = {**d, "per_fold": pf, "base": float(balanced_mean_over_n(so, y, n, sizes=SIZES)), "questions_with_changed_score": changed, "questions": total, "conditions": cond, "pass": all(cond.values())}  # 記錄結果
@@ -82,15 +100,20 @@ def run(name, seeds, z, rep):  # 以一組種子做交叉擬合評估
 
 
 def main():  # 命令列進入點
-    z = dict(np.load(ROOT / "results/r_variants/m71_queries.npz", allow_pickle=False)); rep = {}  # 第 1 步的查詢表
+    z = dict(np.load(ROOT / "results/r_variants/m71_queries.npz", allow_pickle=False))  # 讀入第 1 步的查詢表
+    rep = {}  # 收集校準表與評估結果的報告
     _, cal, _, _ = fit(z, np.ones(len(z["y"]), bool))  # 以全部四折校準（只供報告）
     for k, nm in ((0, "HD0"), (1, "HD1 target Black"), (2, "HD1 target White")):  # 逐分組列出校準表
-        c = cal[k]; print(f"{nm}: a by band " + " ".join(f"{x:.2f}" for x in c["a"]) + f" | a_top {c['a_top']:.2f} | K(d=-2..2) " + " ".join(f"{c['K'][9 + x]:.2f}" for x in (-2, -1, 0, 1, 2))  # 印出各帶 a、a_top 與 K
+        c = cal[k]  # 取出這個變體的校準結果
+        print(f"{nm}: a by band " + " ".join(f"{x:.2f}" for x in c["a"]) + f" | a_top {c['a_top']:.2f} | K(d=-2..2) " + " ".join(f"{c['K'][9 + x]:.2f}" for x in (-2, -1, 0, 1, 2))  # 印出各帶 a、a_top 與 K
                           + " | P0(d=-2..2) " + " ".join(f"{c['P0'][9 + x]:.2f}" for x in (-2, -1, 0, 1, 2)) + " | K/P0 " + " ".join(f"{c['ratio'][9 + x]:.1f}" for x in (-2, -1, 0, 1, 2)))  # 再印 P0 與 K/P0
         rep[f"cal_{nm}"] = {"a": c["a"].tolist(), "a_top": c["a_top"], "K": c["K"].tolist(), "P0": c["P0"].tolist()}  # 記錄校準表
-    p1 = run("base seeds 0-2", (0, 1, 2), z, rep); p2 = run("replication seeds 6-8", (6, 7, 8), z, rep)  # 基準組（種子 0-2）與複製組（種子 6-8）
-    rep["adopt"] = bool(p1 and p2); print(f"ADOPT: {'YES' if p1 and p2 else 'NO'}")  # 兩組都通過才採用
-    Path(ROOT / "results/r_variants/m71_step2.json").write_text(json.dumps(rep, indent=1, default=float)); print("written")  # 寫出 JSON 報告
+    p1 = run("base seeds 0-2", (0, 1, 2), z, rep)  # 基準組（種子 0-2）是否通過
+    p2 = run("replication seeds 6-8", (6, 7, 8), z, rep)  # 複製組（種子 6-8）是否通過
+    rep["adopt"] = bool(p1 and p2)  # 兩組都通過才採用，寫入報告
+    print(f"ADOPT: {'YES' if p1 and p2 else 'NO'}")  # 印出是否採用的判定
+    Path(ROOT / "results/r_variants/m71_step2.json").write_text(json.dumps(rep, indent=1, default=float))  # 寫出 JSON 報告
+    print("written")  # 印出完成訊息
 
 
 if __name__ == "__main__":  # 直接執行時

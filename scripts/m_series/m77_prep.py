@@ -23,9 +23,11 @@ RANK = {lv: i for i, lv in enumerate(LEVELS)}  # 等級名稱轉成索引
 
 def arr(sgf):  # 一局棋譜轉成落點與顏色陣列
     m = parse_moves(sgf)[:T]  # 只取前 T 手
-    pos = np.full(T, 362, np.uint16); col = np.full(T, 2, np.uint8)  # 預設全為 padding
+    pos = np.full(T, 362, np.uint16)  # 落點陣列，預設全為 padding（362）
+    col = np.full(T, 2, np.uint8)  # 顏色陣列，預設全為 padding（2）
     for t, (c, x, y) in enumerate(m):  # 逐手填入
-        pos[t] = 361 if x is None else y * 19 + x; col[t] = 0 if c == "B" else 1  # pass 記為 361；黑 0、白 1
+        pos[t] = 361 if x is None else y * 19 + x  # 落點：pass 記為 361，否則為 y * 19 + x
+        col[t] = 0 if c == "B" else 1  # 顏色：黑 0、白 1
     h = re.search(r"HD\[(\d+)\]", sgf)  # 讓子數標記
     return pos, col, len(m), int(h.group(1)) if h else 0  # 落點、顏色、手數、HD
 
@@ -39,10 +41,12 @@ def pack(sgfs):  # 平行轉換多局並堆疊
 def main():  # 主流程
     t0 = time.time()  # 開始時間
     rows = pd.concat([pd.read_csv(p, usecols=["player_id", "game_id", "rank", "color", "sgf_content"], dtype=str) for p in sorted((ROOT / "data/training").glob("train_*.csv"))], ignore_index=True)  # 讀入全部訓練列
-    players = np.array(sorted(rows.player_id.unique())); pidx = {p: i for i, p in enumerate(players)}  # 玩家清單與索引
+    players = np.array(sorted(rows.player_id.unique()))  # 排序後的玩家清單
+    pidx = {p: i for i, p in enumerate(players)}  # 玩家代號對應到索引
     plab = rows.drop_duplicates("player_id").set_index("player_id")["rank"].reindex(players).map(RANK).to_numpy()  # 每位玩家的等級標籤
     folds = pd.read_csv(ROOT / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 玩家所屬的折
-    POS, COL, LEN, HD = pack(rows.sgf_content.tolist()); print(f"training games packed: {POS.shape} ({time.time() - t0:.0f} s)", flush=True)  # 轉換全部訓練局
+    POS, COL, LEN, HD = pack(rows.sgf_content.tolist())  # 轉換全部訓練局
+    print(f"training games packed: {POS.shape} ({time.time() - t0:.0f} s)", flush=True)  # 印出訓練局的陣列大小與耗時
     recs = []  # 測試局的（題號, 棋譜, 執色）
     for h in ("public", "private"):  # Public 與 Private 測試檔
         df = pd.read_csv(ROOT / f"data/tests/rank_prediction_test_{h}.csv", dtype=str, keep_default_na=False)  # 讀入測試題
