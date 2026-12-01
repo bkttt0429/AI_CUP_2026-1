@@ -191,13 +191,13 @@ def stage_train(v, smoke):  # 訓練一個交叉擬合網路
     log(f"net {v}: GPU {torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 1e9:.0f} GB")  # 記錄 GPU 型號與記憶體
     G, Tt = load_games(smoke, log); q = np.load(CACHE / "queries.npz"); players = q["players"]; pidx = {p: i for i, p in enumerate(players)}; C = len(players); held = set(json.load(open(M82 / "held_keys.json")))  # 載入對局、查詢表、候選人與留出局
     ext_p = sorted(set(p for p in G["pid"] if p.startswith("x:"))); pidx.update({p: C + i for i, p in enumerate(ext_p)}); CT = C + len(ext_p)  # 外部玩家的索引排在競賽玩家之後；原型與查詢仍只有競賽玩家
-    owner = np.array([pidx[p] for p in G["pid"]]); is_held = np.array([k in held for k in G["key"]]); gidx = {k: i for i, k in enumerate(G["key"])}; n_g = len(owner)  # 每局的主人、是否留出、局鍵→列
+    owner = np.array([pidx[p] for p in G["pid"]]); is_held = np.array([k in held for k in G["key"]]); gidx = {k: i for i, k in enumerate(G["key"])}  # 每局的主人、是否留出、局鍵→列
     use = ~is_held & (G["fold"] != v); cnt = np.bincount(owner[use], minlength=CT); tp = np.flatnonzero(cnt >= MIN_GAMES); W = int(cnt.max()); tp_ext, tp_own = tp[tp >= C], tp[tp < C]; n_ext = 0 if EXT_SHARE is None or not len(tp_ext) else min(int(round(P_EP * EXT_SHARE)), len(tp_ext))  # 排除留出局與折 v；局數夠的玩家參與訓練；每回合的外部玩家數
     if len(ext_p):  # 有外部玩家時
         log(f"external players: {len(tp_ext)} with {int((use & (owner >= C)).sum())} games" + ("" if EXT_SHARE is None else f", {n_ext} of the {P_EP} players of every episode"))  # 記錄外部玩家數、局數與配額
     idx = np.flatnonzero(use); o = owner[idx]; order = np.argsort(o, kind="stable"); idx, o = idx[order], o[order]; pos_ = np.arange(len(o)) - np.searchsorted(o, o, side="left"); tab = np.full((CT, W), -1, np.int64); tab[o, pos_] = idx  # 玩家 × 局的索引表（-1＝空）
     rng = np.random.default_rng(880 + v + 1000 * SEED); torch.manual_seed(880 + v + 1000 * SEED); net = build_model().to(dev)  # 依網路與種子固定亂數並建立網路
-    sample = G["GL"][rng.choice(np.flatnonzero(use), min(4000, int(use.sum())), replace=False)].astype(np.float32); lens = G["LEN"][:1]  # noqa: F841  抽 4,000 局估計標準化參數
+    sample = G["GL"][rng.choice(np.flatnonzero(use), min(4000, int(use.sum())), replace=False)].astype(np.float32)  # 抽 4,000 局估計標準化參數
     flat = sample.reshape(-1, 128); flat = flat[np.abs(flat).sum(1) > 0]; net.mu.copy_(torch.as_tensor(flat.mean(0))); net.sd.copy_(torch.as_tensor(flat.std(0) + 1e-6)); del sample, flat  # 去掉填充手後的平均與標準差寫進網路
     opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=WD); sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / WARM) * 0.5 * (1 + math.cos(math.pi * min(s, steps) / steps)))  # AdamW；線性暖身後 cosine 衰減
     ck = OUT / f"ckpt_{tag}.pt"; start = 0; best = {"top1": -1.0, "step": -1}; best_state = None  # 檢查點路徑與最佳狀態
@@ -232,7 +232,7 @@ def stage_train(v, smoke):  # 訓練一個交叉擬合網路
     net.load_state_dict(best_state); log(f"net {v}: best held-out top-1 {best['top1']:.3f} at step {best['step']}")  # 換回留出局最佳的狀態
     if not len(hk):  # 在子集上的冒煙測試可能沒有任何留出局：用一組假查詢讓程式路徑能跑完
         hk = np.flatnonzero(~is_held)[:8]; h_truth = owner[hk]; seen = np.ones(len(hk), bool)  # 取 8 局當假的留出局
-    res, Pm = evaluate(best["step"]); Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"]); j = NETS.index(v); mine = np.flatnonzero(q["net"] == j); qv = np.zeros((len(mine), D_OUT), np.float32)  # 最佳狀態的原型；由這個網路負責的查詢
+    res, Pm = evaluate(best["step"]); j = NETS.index(v); mine = np.flatnonzero(q["net"] == j); qv = np.zeros((len(mine), D_OUT), np.float32)  # 最佳狀態的原型；由這個網路負責的查詢
     tr = mine[q["qtest"][mine] < 0]; ok = np.array([k in gidx for k in q["qkey"][tr]]); rows = np.array([gidx[k] for k in q["qkey"][tr][ok]], dtype=np.int64); subj = np.where(q["side"][tr][ok] == 1, 1 - G["SUBJ"][rows], G["SUBJ"][rows])  # 非測試查詢（驗證或留出局）：對手側時 SUBJECT 取另一個顏色
     loc = {g_: i for i, g_ in enumerate(mine)}  # 查詢編號→輸出列
     if len(rows):  # 有找得到對局的查詢

@@ -55,7 +55,6 @@ from aicup.opphsl import N_OPP_HSL, opp_hsl_features, question_features as opp_h
 from aicup.metric import LEVELS, expected_score_decision, score  # noqa: E402  等級、期望分數決策與官方逐題分數
 from aicup.qeval import balanced_mean_over_n  # noqa: E402  逐題官方分數的類別平衡平均（各題目大小分別計算再平均）
 from aicup.scoring import completed_parts, part_paths, resume_plan  # noqa: E402  分段檔的列舉、路徑與續跑
-from aicup.setmodel_io import file_sha256  # noqa: E402  計算檔案 sha256 的函式（本檔沒有直接呼叫）
 from aicup.submission import validate_submission, write_submission  # noqa: E402  提交檔的寫出與驗證
 import predict_submission as ps  # noqa: E402  主流程：讀題、任務清單與分片檔
 import trunk_seq_check as ts  # noqa: E402  主幹 + TCN 的訓練器：token、檢查點與預測

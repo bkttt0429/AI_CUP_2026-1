@@ -76,7 +76,7 @@ def table(title, key, gain, bins, names):  # 依某項特徵分組印出改動�
 def main():  # 命令列進入點
     V, T, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"]); assert all(x[0] in V for x in REC.values()), used; Fd = {}  # 讀入六個識別器（另含編碼器）的驗證與測試輸出，確認配方用到的都在
     for v in FOLDS:  # 逐一驗證折準備證據
-        y, n, pid, q = load_fold(v); gk = list(q["game_keys"]); nq = len(y); Tn = np.array([b.TN[int(m)] for m in n])[:, None]; Ls = {}; G5 = None  # 題目、每題的對局鍵與依局數的溫度
+        y, n, pid, q = load_fold(v); gk = list(q["game_keys"]); Tn = np.array([b.TN[int(m)] for m in n])[:, None]; Ls = {}; G5 = None  # 題目、每題的對局鍵與依局數的溫度
         for name, (idn, enc, cc, temp, pi0, bmin, scale) in REC.items():  # 逐一配方
             ev = evidence(V[idn], v, cc, pi0, bmin, scale); ee = evidence(V["enc"], v, 0, pi0, bmin, R_ENC) if enc else {}  # 主識別器與編碼器（選用）的每局證據
             G = [np.array([ev.get(k, Z10) + b.U_ENC * ee.get(k, Z10) for k in g_]) if len(g_) else np.zeros((0, 10)) for g_ in gk]; L = np.stack([g_.sum(0) if len(g_) else Z10 for g_ in G]); Ls[name] = L * Tn if temp else L  # 每題每局的證據、題目總證據與溫度縮放
@@ -118,7 +118,7 @@ def main():  # 命令列進入點
     # 測試端：對參考配方的新改動計算同樣的特徵
     pr = pd.read_csv(ROOT / "submission_rank_ct9_proba.csv", dtype={"question_id": str}); qids = pr.question_id.to_numpy(); P9 = pr[[f"p_{lv}" for lv in LEVELS]].to_numpy(float); lev = np.array(LEVELS); rk = np.vectorize(b.RANK.get)  # 測試端的基礎機率（ct9）與等級轉換
     sub = lambda k: pd.read_csv(ROOT / f"submission_rank_{k}.csv", dtype=str).set_index("question_id").pred_rank.reindex(qids).to_numpy()  # noqa: E731  依題號讀取某個提交檔的答案
-    c9, c28, c44, c73, c75n, c75s = (sub(k) for k in ("ct9", "ct28", "ct44", "ct73", "ct75n", "ct75s")); locked = c28 != c9; nq_t = pd.Series(T["5e"]["qid"]).value_counts().reindex(qids).to_numpy(); Tq = np.array([b.TN[int(m)] for m in nq_t])[:, None]; qpos = {q: i for i, q in enumerate(qids)}  # 歷次提交檔；ct28 的推移鎖定；每題局數與溫度
+    c9, c28, c44, c73, c75n, c75s = (sub(k) for k in ("ct9", "ct28", "ct44", "ct73", "ct75n", "ct75s")); locked = c28 != c9; nq_t = pd.Series(T["5e"]["qid"]).value_counts().reindex(qids).to_numpy(); Tq = np.array([b.TN[int(m)] for m in nq_t])[:, None]  # 歷次提交檔；ct28 的推移鎖定；每題局數與溫度
     Le = test_evidence(V, T, "enc", 0, 1, R_ENC, 1); Leq = pd.DataFrame(Le).groupby(T["enc"]["qid"]).sum().reindex(qids).fillna(0.0).to_numpy(); tdec = {}; G5t = {}; L5 = None; same_order = bool(np.array_equal(T["SP2e"]["qid"], T["enc"]["qid"]))  # 編碼器的測試證據（每題加總）；確認與 SP2e 的對局順序一致
     for name, (idn, enc, cc, temp, pi0, bmin, scale) in REC.items():  # 逐一配方在測試端重建決策
         if name == "v44":  # ct44 配方直接用 ct44 檔

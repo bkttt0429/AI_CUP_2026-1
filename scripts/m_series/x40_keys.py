@@ -8,7 +8,6 @@ import json  # 寫出報告 JSON
 import sys  # 設定匯入路徑
 from pathlib import Path  # 路徑處理
 
-import numpy as np  # 數值套件（本程式沒有直接用到）
 import pandas as pd  # 讀取分折表、寫出鍵清單
 
 ROOT = Path.cwd()  # 專案根目錄（須在根目錄執行）

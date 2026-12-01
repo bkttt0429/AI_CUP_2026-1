@@ -17,7 +17,7 @@ import numpy as np  # 陣列運算
 
 ROOT = Path.cwd()  # 以目前目錄當專案根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄模組可匯入
-from aicup.qeval import SIZES, balanced_mean_over_n, paired_diff  # noqa: E402  題目局數清單與配對 bootstrap
+from aicup.qeval import SIZES, paired_diff  # noqa: E402  題目局數清單與配對 bootstrap
 import m71_cv_density as cd  # noqa: E402  錨點稀疏化，模擬測試密度
 import m71_step2 as s2  # noqa: E402  錨點證據的校準
 from ens_compare import ES, FOLDS, load_fold  # noqa: E402  折外機率與驗證折

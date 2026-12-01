@@ -34,7 +34,7 @@ KS = (3, 4, 5, 7, 10, 20)  # m1k 統計量的 k 值
 
 def fuse(tag):  # 一個識別器的融合分數讀出（--stage fuse，需 GPU）
     import torch  # 只有這個階段需要 torch
-    t0 = time.time(); dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"]); C = len(players); src = []  # 查詢檔：候選人、標籤、每個查詢要排除的玩家與負責的網路
+    t0 = time.time(); dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, H = int(q["Q"]), int(q["H"]); C = len(players); src = []  # 查詢檔：候選人、標籤、每個查詢要排除的玩家與負責的網路
     for var, members in mv.MULTI[tag]:  # 此識別器的各個向量來源
         V = np.load(CACHE / f"var_{var}.npz"); members = [m_ for m_ in members if m_ < len(V["protos"])]; src.append((torch.as_tensor(V["protos"][members], device=dev), V["qvec"][members]))  # 原型放到 GPU，查詢向量留在 CPU
     w = np.array(json.loads((RV / f"m84_{tag}_eval.json").read_text())["weights"]); n_src = len(src) + 1  # 評估時擬合的融合權重；來源數含五成分區塊

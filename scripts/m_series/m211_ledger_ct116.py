@@ -39,7 +39,7 @@ def main():  # 主流程：把探測與 ct116 的讀數、組成併進帳本聯�
     m2, c2 = solve(pub, cand2, obs1, prior, counts); print("with the composition as well (all 400 Public questions): " + ("INFEASIBLE or timeout: " + str(m2) if not isinstance(m2, dict) else f"cost {c2:.2f}"), flush=True)  # 加上組成等式，對全部 400 題求解
     if not isinstance(m2, dict):  # 受約束題目的候選集合（答過的答案上下兩級內）可能太窄，湊不出精確的組成
         cand2 = {q: list(range(10)) for q in pub}; m2, c2 = solve(pub, cand2, obs1, prior, counts); print("  retried with every level as a candidate everywhere: " + (str(m2) if not isinstance(m2, dict) else f"cost {c2:.2f}"), flush=True)  # 所有題目都以全部等級當候選重試
-    pa = led.decisions("upload_probe/probe_A2B.csv"); pl = led.decisions("upload_probe/probe_4D5D_locked.csv"); c9, c28 = led.decisions("submission_rank_ct9.csv"), led.decisions("submission_rank_ct28.csv")  # 兩個探測檔與 ct9、ct28 的答案
+    pa = led.decisions("upload_probe/probe_A2B.csv"); pl = led.decisions("upload_probe/probe_4D5D_locked.csv")  # 兩個探測檔的答案
     groups = {"A -> B probe (7)": [q for q in pub if pa[q] != c112[q]], "4D -> 5D push, pool disagrees (3)": [q for q in pub if pl[q] != c112[q]]}  # 要剖析的題組：A→B 探測與合併層不同意的 4D→5D 推移
 
     def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重

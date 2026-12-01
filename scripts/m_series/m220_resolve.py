@@ -76,7 +76,7 @@ def main():  # 主流程：重解帳本並依登錄的規則建出 ct118
 
     def show(q, note=""):  # 產生一題的說明行
         w = wv(q); es = S @ w; cur = int(ref[q]); top = np.argsort(-w)[:3]  # 權重、各答案的期望分數、ct116 的答案與前三個真值
-        return f"  {q}: ct116 {LEV[cur]:>2}; weights " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} ({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(q, 0)}" + (f"; M210 weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(old[q].items(), key=lambda t_: -t_[1])[:2]) if q in old else "") + note  # 權重、最佳答案與增益、支持數與 M210 的舊權重
+        return f"  {q}: ct116 {LEV[cur]:>2}; weights " + " ".join(f"{LEV[c]} {w[c]:.2f}" for c in top if w[c] >= 0.005) + f"; best answer {LEV[int(es.argmax())]} ({es.max() - es[cur]:+.3f} against ct116's); recorded uploads that changed it {n_obs.get(q, 0)}" + ("; M210 weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(old[q].items(), key=lambda t_: -t_[1])[:2]) if q in old else "") + note  # 權重、最佳答案與增益、支持數與 M210 的舊權重
 
     rd = lambda f: {r["question_id"]: r["pred_rank"] for r in csv.DictReader(open(ROOT / f))}  # noqa: E731  讀成題號對答案的字典
     a116, a117 = rd(REF_FILE), rd("submission_rank_ct117.csv"); e117 = [q for q in a116 if a116[q] != a117[q]]; out = dict(a116); why = {}  # ct116 與 ct117 的答案、ct117 改過的題；從 ct116 出發並記錄改動理由

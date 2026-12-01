@@ -16,9 +16,7 @@ must reproduce the files ct44 and ct75u), the reading's distribution on test aga
 import argparse  # 解析命令列參數
 import csv  # 寫出提交檔
 import hashlib  # 計算提交檔的 md5
-import itertools  # 本檔未使用，維持原有的匯入
 import json  # 寫出報告
-import math  # 本檔未使用（E1 已註解掉），維持原有的匯入
 import sys  # 調整模組搜尋路徑與錯誤結束
 from pathlib import Path  # 路徑處理
 
@@ -50,7 +48,7 @@ def pooled(P, lr, w):  # 把讀數以權重 w 併入基礎機率
 
 def main():  # 命令列進入點
     ap = argparse.ArgumentParser(); ap.add_argument("--build", action="store_true"); a_ = ap.parse_args()  # --build 即使沒過也建檔
-    V, T, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"]); z = V["5e"]; row = {k: i for i, k in enumerate(z["key"])}; q = np.load(CACHE / "queries.npz"); Q, H = int(q["Q"]), int(q["H"]); assert np.array_equal(q["qkey"][:Q].astype(str), z["key"])  # 讀入識別器輸出與查詢檔，確認兩者的對局順序一致
+    V, T, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"]); z = V["5e"]; row = {k: i for i, k in enumerate(z["key"])}; q = np.load(CACHE / "queries.npz"); Q = int(q["Q"]); assert np.array_equal(q["qkey"][:Q].astype(str), z["key"])  # 讀入識別器輸出與查詢檔，確認兩者的對局順序一致
     players = q["players"].astype(str); plab = q["plab"]; pfold = pd.read_csv(ROOT / "splits/player_folds.csv", dtype=str).set_index("player_id").fold.astype(int).reindex(players).to_numpy(); v_ = np.load(CACHE / f"var_{VAR}.npz"); QV, PR = v_["qvec"], v_["protos"]; NM = QV.shape[0]  # 訓練玩家的標籤與所屬折；var_S4e 的查詢向量、原型與成員數
     Fd = {}; val_stats = []  # 各折資料與驗證端讀數的統計
     for v in FOLDS:  # 逐一驗證折
