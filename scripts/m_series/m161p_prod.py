@@ -28,7 +28,9 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 
 import m88_seqid as base  # noqa: E402  M88 的資料載入、序列模型與常數
 from m112_idaug import sym_table  # noqa: E402  八種盤面對稱的座標對照表
 
-OUT, CK = ROOT / "results/m161p", Path("/work/u2507115/m161p_ckpt")  # 輸出資料夾與檢查點資料夾
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
+OUT, CK = ROOT / "results/m161p", WORK_ROOT / "m161p_ckpt"  # 輸出資料夾與檢查點資料夾
 BANDS = [(1, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]  # 玩家局數的分帶區間，用來分帶報告 top-1
 EMA = 0.95  # 原型記憶庫的 EMA 係數
 
@@ -287,7 +289,7 @@ def main():  # 進入點：每張 GPU 分叉一個訓練子程序
     assert nets and len(set(nets)) == len(nets) and all(v in base.NETS for v in nets) and args.seed > 0, args.jobs  # 檢查網路不重複、都在清單內，且種子大於 0
     train_kwargs = dict(gamma=args.gamma, bank_kind=args.bank, margin=args.margin, mask=args.mask, warm_b=args.warm_b, ramp_b=args.ramp_b, refresh=args.refresh)  # 傳給訓練函式的超參數
     if args.smoke:  # 試跑絕不碰正式輸出
-        OUT, CK = ROOT / "results/m161p_smoke", Path("/work/u2507115/m161p_ckpt_smoke")  # 改用試跑的輸出資料夾與檢查點資料夾
+        OUT, CK = ROOT / "results/m161p_smoke", WORK_ROOT / "m161p_ckpt_smoke"  # 改用試跑的輸出資料夾與檢查點資料夾
         base.OUT = OUT  # m88 載入器的輸出位置也改成試跑資料夾
         base.EVAL_EVERY = 40  # 評估間隔縮短為 40 步
         train_kwargs.update(warm_b=20, ramp_b=20, refresh=20)  # 暖身、爬升與原型重算間隔都縮短為 20 步

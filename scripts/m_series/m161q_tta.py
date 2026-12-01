@@ -16,9 +16,12 @@ import numpy as np  # 讀寫 npz 與陣列運算
 ROOT = Path.cwd()  # 以目前目錄為 repo 根目錄
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 套件與同目錄的實驗模組可匯入
 import m124_tta_queries as t  # noqa: E402  M124 的八向平均查詢程式
+import os  # 讀取環境變數（叢集路徑的覆寫）
+
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
 
 base = t.base  # M124 使用的 m88 模組（模型結構與常數）
-t.OUT, t.CK, t.TMP = ROOT / "results/m161q", Path("/work/u2507115/m161q_ckpt"), ROOT / "results/m161q_tta"  # 改讀 M161q 的網路與檢查點，中間分段檔放到 results/m161q_tta
+t.OUT, t.CK, t.TMP = ROOT / "results/m161q", WORK_ROOT / "m161q_ckpt", ROOT / "results/m161q_tta"  # 改讀 M161q 的網路與檢查點，中間分段檔放到 results/m161q_tta
 base.D, base.FFN = 512, 2048  # M161q 是加寬的網路：寬度 512、前饋 2,048
 
 if __name__ == "__main__":  # 直接執行時

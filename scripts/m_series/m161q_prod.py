@@ -29,7 +29,9 @@ import m88_seqid as base  # noqa: E402  M88 的資料載入、序列模型與常
 from m112_idaug import sym_table  # noqa: E402  八種盤面對稱的座標對照表
 import m161p_prod as m61p  # noqa: E402  M161p 的分帶彙整函式 band_summary（本檔沿用）
 
-OUT, CK = ROOT / "results/m161q", Path("/work/u2507115/m161q_ckpt")  # 輸出資料夾與檢查點資料夾
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
+OUT, CK = ROOT / "results/m161q", WORK_ROOT / "m161q_ckpt"  # 輸出資料夾與檢查點資料夾
 BANDS = [(1, 30), (30, 100), (100, 300), (300, 1000), (1000, 10 ** 9)]  # 依玩家局數分帶報告 top-1
 
 
@@ -296,7 +298,7 @@ def main():  # 進入點：每張 GPU 分叉一個訓練子程序
     if args.out:  # 先導試驗用的子資料夾
         OUT, CK = OUT / args.out, CK / args.out  # 輸出與檢查點都放進子資料夾
     if args.smoke:  # 試跑絕不碰正式輸出
-        OUT, CK = ROOT / "results/m161q_smoke", Path("/work/u2507115/m161q_ckpt_smoke")  # 改用試跑的輸出與檢查點資料夾
+        OUT, CK = ROOT / "results/m161q_smoke", WORK_ROOT / "m161q_ckpt_smoke"  # 改用試跑的輸出與檢查點資料夾
         base.EVAL_EVERY = 40  # 評估間隔縮短為 40 步
         train_kwargs.update(warm_b=20, ramp_b=20)  # 中心的暖身與爬升步數都縮短為 20
     base.OUT = OUT  # 讓 m88 也使用同一個輸出位置

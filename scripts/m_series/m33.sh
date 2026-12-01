@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # M33：玩家對比式輔助損失（--player-contrast 0.1，臂標 -pc）對 ct7 的 M22 成員。第 0 階段冒煙測試；第 1 階段 24 個成員
 # （3 個 8 卡包）；第 2 階段成員協定檢查（FAIL 就停止）；第 3 階段單臂比較＋6 對 6 集成。
+: "${AICUP1_ROOT:=/home/u2507115/BK_AICUP_2026-1}"  # 棋力預測儲存庫（AI_CUP_2026-1）在叢集上的位置；可用環境變數 AICUP1_ROOT 覆寫
+: "${AICUP_HOME:=/home/u2507115}"  # 叢集上的家目錄；可用環境變數 AICUP_HOME 覆寫
 set -uo pipefail  # 未定義變數視為錯誤；管線中任一指令失敗即整體失敗
-cd /home/u2507115/BK_AICUP_2026-1  # 切到專案根目錄
+cd ${AICUP1_ROOT}  # 切到專案根目錄
 EX='--exclude=25a-hgpn[001,003,004,005,006,007,008,009,010,039,062,155]'  # 排除已知有問題的節點
-A=/home/u2507115/.cache/report_audit; TR="python -I scripts/trunk_seq_check.py"  # 指令清單、冒煙輸出與 pack8.sh 所在的資料夾；訓練程式
+A=${AICUP_HOME}/.cache/report_audit; TR="python -I scripts/trunk_seq_check.py"  # 指令清單、冒煙輸出與 pack8.sh 所在的資料夾；訓練程式
 REC="--inner-frac 0.1 --with-fold0 --extra-games 40 --opp-hsl --player-contrast 0.1"  # ct7 的配方再加玩家對比損失
 state() { sacct -n -X -j "$1" -o State | head -1 | tr -d ' '; }  # 查詢工作的狀態
 wait_jobs() { for id in ${1//,/ }; do [ -z "$id" ] && continue; until state "$id" | grep -qE "COMPLETED|FAILED|TIMEOUT|CANCELLED|OUT_OF_MEMORY|NODE_FAIL"; do sleep 60; done; done; }  # 等逗號分隔的每個工作都進入結束狀態

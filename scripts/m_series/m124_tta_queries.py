@@ -27,7 +27,9 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/m_series")]  # 讓 aicup 
 import m88_seqid as base  # noqa: E402  匯入前須先設定 sys.path；序列身分網路的載入器與模型
 from m112_idaug import sym_table  # noqa: E402  八種盤面對稱的對照表
 
-OUT, CK, TMP = ROOT / "results/m120", Path("/work/u2507115/m120_ckpt"), ROOT / "results/m124_parts"  # M120 的輸出與檢查點、本程式的中間檔資料夾
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
+OUT, CK, TMP = ROOT / "results/m120", WORK_ROOT / "m120_ckpt", ROOT / "results/m124_parts"  # M120 的輸出與檢查點、本程式的中間檔資料夾
 
 
 def one(net_name, seed, games, test_games, log):  # 一個網路的查詢在八個方位下重新嵌入並平均

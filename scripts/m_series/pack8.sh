@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 在同一個 8 張 GPU 的配置內平行執行 $1 列出的指令（每行一個，至多 8 個），各占一張 GPU；任何一個失敗就以非 0 結束。
-cd /home/u2507115/BK_AICUP_2026-1  # 切到專案根目錄
+: "${AICUP1_ROOT:=/home/u2507115/BK_AICUP_2026-1}"  # 棋力預測儲存庫（AI_CUP_2026-1）在叢集上的位置；可用環境變數 AICUP1_ROOT 覆寫
+cd ${AICUP1_ROOT}  # 切到專案根目錄
 IFS=, read -r -a GPUS <<< "${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"  # 本工作的 GPU 清單（未設定時用 0–7）
 i=0; pids=(); names=()  # 槽位序號、背景行程編號與紀錄檔
 while IFS= read -r cmd; do  # 逐行讀入指令

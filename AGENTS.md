@@ -82,7 +82,7 @@ bash tools/run_checks.sh --all
 ## 9. 專案慣例
 
 - 環境：clone 後依 README 第 2 節，先取得 KataGo 的 Python 套件與 Human SL 網路，再在登入節點執行 `bash scripts/nano4/setup.sh`（只下載與安裝），最後轉換 Human SL 檢查點（在國網以 `sbatch scripts/nano4/run.sbatch` 送到計算節點執行）。`setup.sh` 以 uv 建立 `.venv`（Python 3.12、torch 2.14.1、`requirements.txt` 的固定版本與 `requirements-dev.txt` 的檢查工具），並以 `.pth` 加入 KataGo 的 Python 套件（`repo/KataGo/python`）與並排的競賽一套件（`../AI_CUP_2026-2/src`）。沒有 `.venv` 時，`tools/run_checks.sh` 以結束碼 2 回報未完成。
-- 計算：國網 nano4 的所有計算（含 pytest、分析與語法樹比對）一律以 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；登入節點只做編輯、送件與查詢。
+- 計算：國網 nano4 的所有計算（含 pytest、分析與語法樹比對）一律以 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；登入節點只做編輯、送件與查詢。`scripts/m_series/` 少數程式與啟動腳本的預設路徑是本隊叢集上的位置；每個檔只在開頭定義一次，在其他環境執行時用環境變數覆寫：`AICUP_WORK`（檢查點等大型檔案的根目錄，預設 `/work/u2507115`）、`AICUP1_ROOT`（本儲存庫，預設 `/home/u2507115/BK_AICUP_2026-1`）。新程式不要再把叢集的絕對路徑寫在程式中間。
 - 目錄：
   - `src/aicup/`：共用套件（SGF 解析、評分、等級頭、序列模型等），兩個競賽共用。
   - `scripts/`：第一段「基礎集成」的程式與核對入口（`verify_final_chain.py`）。
