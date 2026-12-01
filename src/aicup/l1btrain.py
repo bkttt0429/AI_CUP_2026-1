@@ -124,12 +124,12 @@ def _dist():  # 取得分散式訓練的 rank 與 world size
     return 0, 1  # 單一行程
 
 
-def _all_reduce_(t):  # 跨行程加總
+def _all_reduce_(tensor):  # 跨行程加總
     """Sum a tensor across ranks in place (no-op in a single process)."""
     if _dist()[1] > 1:  # 多個行程才需要
         import torch.distributed as dist  # 用到時才匯入
-        dist.all_reduce(t)  # 預設的運算為加總
-    return t  # 回傳同一個張量
+        dist.all_reduce(tensor)  # 預設的運算為加總
+    return tensor  # 回傳同一個張量
 
 
 def _barrier():  # 跨行程同步
@@ -217,13 +217,13 @@ def _true_head_logp(model, heads, bins, globs, legal, target, rank, color, rows,
     return lp[torch.arange(len(target), device=lp.device), rank]  # 取各自等級的那一欄
 
 
-def position_losses(lp, rank, disc_weight):  # 逐局面的損失
+def position_losses(head_logps, rank, disc_weight):  # 逐局面的損失
     """Per-position (generative NLL of the true head, rank cross-entropy, total = NLL + disc_weight x CE) from the
     heads' log p [B, n_ranks]: the CE treats the 10 log p of the played move as logits over the ranks (a uniform
     prior), so it rewards heads whose differences point at the player's rank."""
-    i = torch.arange(len(rank), device=lp.device)  # 批次內的索引
-    gen = -lp[i, rank]  # 真實等級之頭的 NLL
-    disc = -torch.log_softmax(lp, dim=1)[i, rank]  # 把 10 個 log p 當作 logits 的等級交叉熵
+    i = torch.arange(len(rank), device=head_logps.device)  # 批次內的索引
+    gen = -head_logps[i, rank]  # 真實等級之頭的 NLL
+    disc = -torch.log_softmax(head_logps, dim=1)[i, rank]  # 把 10 個 log p 當作 logits 的等級交叉熵
     return gen, disc, gen + disc_weight * disc if disc_weight > 0 else gen  # 未啟用鑑別項時總損失即為 NLL
 
 
@@ -291,8 +291,8 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
     (folds_csv), so the sidecar's train_folds is the caches' union minus them. See the module docstring; under
     torch.distributed only rank 0 logs and writes, and every rank returns the same heads."""
     t_start = time.time()  # 計時起點
-    me, world = _dist()  # 本行程的編號與總行程數
-    if me != 0:  # 不是 rank 0
+    process_index, world = _dist()  # 本行程的編號與總行程數
+    if process_index != 0:  # 不是 rank 0
         log = lambda *a, **k: None  # noqa: E731  只有 rank 0 輸出 log
     dirs = cache_dirs_of(cache_dir)  # 快取資料夾清單
     cache_meta = caches_meta(dirs, exclude_folds)  # 合併並核對快取的 meta
@@ -362,7 +362,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         log(f"resumed from {ckpt_path} at step {resumed_from} (epoch {resumed_from / steps_per_epoch:.2f})", flush=True)  # 記錄續跑
 
     def save_ckpt():  # 寫入檢查點
-        if me == 0:  # 只有 rank 0 寫檔
+        if process_index == 0:  # 只有 rank 0 寫檔
             ck = {"cfg_key": _cfg_key(cfg), "steps_per_epoch": steps_per_epoch, "train_folds": cache_meta["folds"],  # 續跑時比對用的設定
                   "heads": heads.state_dict(), "opt": opt.state_dict(), "state": state}  # 權重、最佳化器與訓練狀態
             if train_trunk:  # 第二階段
@@ -398,7 +398,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
         epoch_i, pos_in_epoch = divmod(step, steps_per_epoch)  # 目前的 epoch 與 epoch 內的位置
         order = train_idx[np.random.RandomState(cfg.seed + epoch_i).permutation(len(train_idx))]  # 每個 epoch 以固定種子打亂，續跑時順序相同
         for k in range(pos_in_epoch, steps_per_epoch):  # 從中斷處繼續這個 epoch
-            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][me::world])  # 本行程在全域批次中分到的局面
+            sel = np.sort(order[k * global_batch:(k + 1) * global_batch][process_index::world])  # 本行程在全域批次中分到的局面
             opt.zero_grad(set_to_none=True)  # 清除梯度
             if len(sel):  # 這個行程有局面
                 bins, globs, legal, target, rank, color = _to_tensors(arrays, sel, device)  # 解壓成張量
@@ -467,7 +467,7 @@ def train_heads(model, cache_dir, cfg, out_pt, log=print, resume=True, extra_met
             "cache_dirs": [str(d) for d in dirs], "excluded_folds": sorted({int(f) for f in exclude_folds}), "cache_meta": cache_meta,  # 快取清單、排除的折與合併後的 meta
             "n_games": int(len(games)), "n_players": int(games["player_id"].nunique()),  # 局數與玩家數
             "head_init": "humanv0_policy_head", **(extra_meta or {})}  # 等級頭起點的標記與呼叫端附加的資訊
-    if me == 0:  # 只有 rank 0 寫檔
+    if process_index == 0:  # 只有 rank 0 寫檔
         meta = save_heads(heads, out_pt, meta, model_state=model.state_dict() if train_trunk else None)  # 儲存等級頭與側檔；第二階段另存微調後的主幹
     _barrier()  # 等所有行程
     return heads, meta  # 回傳等級頭與 meta

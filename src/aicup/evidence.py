@@ -11,18 +11,18 @@ from aicup.metric import score  # 官方的單題計分
 HARD_BINS = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11], [12], [13], [14], [15], [16], [17]]  # D、C、B、A 各三個級位，段位一對一
 
 
-def class_scores_hard_bins(L):  # 硬分箱的類別分數
+def class_scores_hard_bins(profile_loglik):  # 硬分箱的類別分數
     """[..., 18] log-likelihoods -> [..., 10]: each class scored by its best profile."""
-    L = np.asarray(L, dtype=float)  # 轉成浮點陣列
-    return np.stack([L[..., b].max(axis=-1) for b in HARD_BINS], axis=-1)  # 每個類別取所屬剖面的最大值
+    profile_loglik = np.asarray(profile_loglik, dtype=float)  # 轉成浮點陣列
+    return np.stack([profile_loglik[..., b].max(axis=-1) for b in HARD_BINS], axis=-1)  # 每個類別取所屬剖面的最大值
 
 
-def posterior_mean_index(L):  # 後驗平均剖面索引（pmi）
-    """Mean profile index under softmax(L) along the last axis (uniform prior over profiles)."""
-    L = np.asarray(L, dtype=float)  # 轉成浮點陣列
-    p = np.exp(L - L.max(axis=-1, keepdims=True))  # 減去最大值以免溢位
+def posterior_mean_index(profile_loglik):  # 後驗平均剖面索引（pmi）
+    """Mean profile index under softmax(profile_loglik) along the last axis (uniform prior over profiles)."""
+    profile_loglik = np.asarray(profile_loglik, dtype=float)  # 轉成浮點陣列
+    p = np.exp(profile_loglik - profile_loglik.max(axis=-1, keepdims=True))  # 減去最大值以免溢位
     p /= p.sum(axis=-1, keepdims=True)  # 正規化成後驗機率
-    return (p * np.arange(L.shape[-1])).sum(axis=-1)  # 索引的期望值
+    return (p * np.arange(profile_loglik.shape[-1])).sum(axis=-1)  # 索引的期望值
 
 
 def auc(pos, neg):  # 兩組分數的 AUC
@@ -31,47 +31,47 @@ def auc(pos, neg):  # 兩組分數的 AUC
     return float((pos > neg).mean() + 0.5 * (pos == neg).mean())  # 平手算一半
 
 
-def fit_thresholds(s, y, n_classes=10, weights=None):  # 以動態規劃擬合單調門檻
-    """Monotone cut points on statistic s maximising the (weighted) mean official score (exact DP).
+def fit_thresholds(statistic, true_classes, n_classes=10, weights=None):  # 以動態規劃擬合單調門檻
+    """Monotone cut points on `statistic` maximising the (weighted) mean official score (exact DP).
 
-    Equal s values always land in the same class. Returns cuts [n_classes - 1] with
-    class = number of cuts strictly below s (see apply_thresholds); unused classes get
+    Equal statistic values always land in the same class. Returns cuts [n_classes - 1] with
+    class = number of cuts strictly below statistic (see apply_thresholds); unused classes get
     collapsed cuts (+inf above the highest used class, -inf below the lowest).
     """
-    s, y = np.asarray(s, dtype=float), np.asarray(y, dtype=int)  # 統計量與真實類別
-    w = np.ones(len(y)) if weights is None else np.asarray(weights, dtype=float)  # 未給權重時每題權重為 1
-    values, inverse = np.unique(s, return_inverse=True)  # 不重複的 s 值與每題對應的位置
-    gain = np.zeros((len(values), n_classes))  # 每個 s 值判成每一類時的總得分
-    for c in range(n_classes):  # 逐類計算
-        gain[:, c] = np.bincount(inverse, weights=[score(c, t) * wi for t, wi in zip(y, w)], minlength=len(values))  # 同一 s 值之題目的加權得分加總
-    best = np.empty_like(gain)  # best[b, c]：第 b 個值判成 c 時，前 b + 1 個值的最佳總分
+    statistic, true_classes = np.asarray(statistic, dtype=float), np.asarray(true_classes, dtype=int)  # 統計量與真實類別
+    w = np.ones(len(true_classes)) if weights is None else np.asarray(weights, dtype=float)  # 未給權重時每題權重為 1
+    values, inverse = np.unique(statistic, return_inverse=True)  # 不重複的 statistic 值與每題對應的位置
+    gain = np.zeros((len(values), n_classes))  # 每個 statistic 值判成每一類時的總得分
+    for class_idx in range(n_classes):  # 逐類計算
+        gain[:, class_idx] = np.bincount(inverse, weights=[score(class_idx, t) * wi for t, wi in zip(true_classes, w)], minlength=len(values))  # 同一 statistic 值之題目的加權得分加總
+    best = np.empty_like(gain)  # best[value_idx, class_idx]：第 value_idx 個值判成 class_idx 時，前 value_idx + 1 個值的最佳總分
     back = np.zeros(gain.shape, dtype=int)  # 回溯用：前一個值的類別
     best[0] = gain[0]  # 第一個值可判成任一類
-    for b in range(1, len(values)):  # 依 s 由小到大推進
-        run_arg = 0  # 前一個值在類別 <= c 中的最佳類別
-        for c in range(n_classes):  # 逐類更新
-            if best[b - 1, c] > best[b - 1, run_arg]:  # 類別 c 更好
-                run_arg = c  # 更新最佳類別
-            back[b, c] = run_arg  # 記下回溯來源
-            best[b, c] = best[b - 1, run_arg] + gain[b, c]  # 類別不遞減限制下的最佳總分
-    cls = np.empty(len(values), dtype=int)  # 每個 s 值的類別
+    for value_idx in range(1, len(values)):  # 依 statistic 由小到大推進
+        run_arg = 0  # 前一個值在類別 <= class_idx 中的最佳類別
+        for class_idx in range(n_classes):  # 逐類更新
+            if best[value_idx - 1, class_idx] > best[value_idx - 1, run_arg]:  # 類別 class_idx 更好
+                run_arg = class_idx  # 更新最佳類別
+            back[value_idx, class_idx] = run_arg  # 記下回溯來源
+            best[value_idx, class_idx] = best[value_idx - 1, run_arg] + gain[value_idx, class_idx]  # 類別不遞減限制下的最佳總分
+    cls = np.empty(len(values), dtype=int)  # 每個 statistic 值的類別
     cls[-1] = int(np.argmax(best[-1]))  # 最後一個值取最佳類別
-    for b in range(len(values) - 1, 0, -1):  # 由後往前回溯
-        cls[b - 1] = back[b, cls[b]]  # 前一個值的類別
+    for value_idx in range(len(values) - 1, 0, -1):  # 由後往前回溯
+        cls[value_idx - 1] = back[value_idx, cls[value_idx]]  # 前一個值的類別
     cuts = np.empty(n_classes - 1)  # 切點
     for j in range(1, n_classes):  # 第 j 個切點分開類別 < j 與 >= j
-        below, above = values[cls < j], values[cls >= j]  # 切點兩側的 s 值
+        below, above = values[cls < j], values[cls >= j]  # 切點兩側的 statistic 值
         if len(above) == 0:  # 沒有值屬於 >= j 的類別
-            cuts[j - 1] = np.inf  # 沒有值判成 >= j 的類別：切點放在 +inf，任何 s 都不會越過
+            cuts[j - 1] = np.inf  # 沒有值判成 >= j 的類別：切點放在 +inf，任何 statistic 都不會越過
         elif len(below) == 0:  # 沒有值屬於 < j 的類別
-            cuts[j - 1] = -np.inf  # 沒有值判成 < j 的類別：切點放在 -inf，任何有限的 s 都會越過
+            cuts[j - 1] = -np.inf  # 沒有值判成 < j 的類別：切點放在 -inf，任何有限的 statistic 都會越過
         else:  # 兩側都有值
             cuts[j - 1] = (below.max() + above.min()) / 2  # 取兩側相鄰值的中點
     return cuts  # 回傳切點
 
 
-def apply_thresholds(s, cuts):  # 依切點把統計量轉成類別
-    return (np.asarray(s, dtype=float)[:, None] > np.asarray(cuts)[None, :]).sum(axis=1)  # 類別 = 嚴格小於 s 的切點個數
+def apply_thresholds(statistic, cuts):  # 依切點把統計量轉成類別
+    return (np.asarray(statistic, dtype=float)[:, None] > np.asarray(cuts)[None, :]).sum(axis=1)  # 類別 = 嚴格小於 statistic 的切點個數
 
 
 def bootstrap_ci(scores, players, ranks, n=1000, seed=42, alpha=0.05, balanced=False):  # 以玩家重抽樣的信賴區間

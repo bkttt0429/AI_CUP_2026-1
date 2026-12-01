@@ -23,23 +23,23 @@ def main(argv=None):  # 命令列進入點
     ap.add_argument("--out", required=True, help="the HD table (CSV)")  # HD 表的輸出路徑
     ap.add_argument("--keys-out", default=None, help="also write the game keys with HD >= --min-hd (a CSV with game_key, color, hd) for --game-keys")  # 另寫重新評分用的局清單
     ap.add_argument("--min-hd", type=int, default=2)  # 列入局清單的最小 HD 值
-    a = ap.parse_args(argv)  # 解析參數
+    args = ap.parse_args(argv)  # 解析參數
     t0 = time.time()  # 開始計時
     try:  # 讀不到訓練資料時改為回報錯誤
-        t = hd_table(a.train_dir)  # 從每局 SGF 讀出 HD 值
+        handicap_table = hd_table(args.train_dir)  # 從每局 SGF 讀出 HD 值
     except FileNotFoundError as e:  # 資料夾裡沒有 train_*.csv
         print(e, file=sys.stderr)  # 印出錯誤訊息
         return 2  # 結束碼 2 表示缺少輸入
-    s = hd_summary(t)  # 各 HD 值的局數，以及 HD>=1、HD>=2 的比例
+    s = hd_summary(handicap_table)  # 各 HD 值的局數，以及 HD>=1、HD>=2 的比例
     print(f"{s['games']} games; HD {s['hd']}; share HD>=1 {s['share_hd1']:.4f}, HD>=2 {s['share_hd2']:.4f} ({time.time() - t0:.0f} s)")  # 印出覆蓋率摘要
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
-    t.to_csv(a.out, index=False)  # 寫出 HD 表
-    print(f"wrote {a.out}")  # 回報輸出位置
-    if a.keys_out:  # 需要局清單時
-        sel = t[t["hd"] >= a.min_hd][["game_key", "color", "hd"]]  # 選出 HD >= --min-hd 的局
-        Path(a.keys_out).parent.mkdir(parents=True, exist_ok=True)  # 建立清單的資料夾
-        sel.to_csv(a.keys_out, index=False)  # 寫出局清單
-        print(f"wrote {a.keys_out}: {len(sel)} games with HD >= {a.min_hd}")  # 回報清單局數
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
+    handicap_table.to_csv(args.out, index=False)  # 寫出 HD 表
+    print(f"wrote {args.out}")  # 回報輸出位置
+    if args.keys_out:  # 需要局清單時
+        sel = handicap_table[handicap_table["hd"] >= args.min_hd][["game_key", "color", "hd"]]  # 選出 HD >= --min-hd 的局
+        Path(args.keys_out).parent.mkdir(parents=True, exist_ok=True)  # 建立清單的資料夾
+        sel.to_csv(args.keys_out, index=False)  # 寫出局清單
+        print(f"wrote {args.keys_out}: {len(sel)} games with HD >= {args.min_hd}")  # 回報清單局數
     return 0  # 正常結束
 
 

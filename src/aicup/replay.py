@@ -26,9 +26,9 @@ DEFAULT_BOARDS = 50  # 預設的棋盤數
 MAX_WINDOWS = 40  # 獨立視窗數的實測上限
 
 
-def check_board_count(n, force=False):  # 檢查一頁的棋盤數
-    if n > MAX_BOARDS and not force:  # 超過上限且未強制
-        raise ValueError(f"{n} boards on one page; the measured comfortable limit is {MAX_BOARDS} "  # 拒絕並說明實測依據
+def check_board_count(n_boards, force=False):  # 檢查一頁的棋盤數
+    if n_boards > MAX_BOARDS and not force:  # 超過上限且未強制
+        raise ValueError(f"{n_boards} boards on one page; the measured comfortable limit is {MAX_BOARDS} "  # 拒絕並說明實測依據
                          f"(P95 54 ms at 100, 105 ms at 200). Use fewer boards, separate windows, or force.")  # 建議的替代做法
 
 
@@ -38,12 +38,12 @@ def evidence_series(logp):  # 逐手累積的等級證據
     return {"pmi": [round(float(v), 3) for v in posterior_mean_index(cum)], "best": [int(i) for i in cum.argmax(axis=1)]}  # 每手的 pmi（取三位小數）與最佳剖面
 
 
-def class_bands(best_profile_counts, lo=0.1, hi=0.9):  # 各類別的最佳剖面區帶
+def class_bands(best_profile_counts, low_fraction=0.1, high_fraction=0.9):  # 各類別的最佳剖面區帶
     """{class: [low, high]} profile indices covering the middle of each class's best-profile counts."""
     out = {}  # 類別到區帶的字典
     for cls, counts in best_profile_counts.items():  # 逐類別處理
         cum = np.cumsum(counts) / max(sum(counts), 1)  # 累積比例
-        out[cls] = [int(np.searchsorted(cum, lo - 1e-12)), int(np.searchsorted(cum, hi - 1e-12))]  # 累積比例到達 lo 與 hi 的剖面索引
+        out[cls] = [int(np.searchsorted(cum, low_fraction - 1e-12)), int(np.searchsorted(cum, high_fraction - 1e-12))]  # 累積比例到達 low_fraction 與 high_fraction 的剖面索引
     return out  # {類別: [low, high]}
 
 

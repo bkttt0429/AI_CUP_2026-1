@@ -17,18 +17,18 @@ SE_FEATURE_NAMES = ["se_mean", "se_between_std", "se_within_std", "se_q10", "se_
 STAGES = ((0, 40), (40, 100), (100, 10 ** 9))  # 三個階段的手數區間（左閉右開）
 
 
-def game_stats(s, t):  # 計算一局的強度統計量
-    """SE_STATS of one game from its per-move scores s [n] and move indices t [n] (zeros for a game without moves)."""
-    s, t = np.asarray(s, dtype=np.float64), np.asarray(t)  # 轉成陣列，分數用雙精度
-    if len(s) == 0:  # 這一局沒有評到的手
+def game_stats(move_scores, move_indices):  # 計算一局的強度統計量
+    """SE_STATS of one game from its per-move scores move_scores [n] and move indices move_indices [n] (zeros for a game without moves)."""
+    move_scores, move_indices = np.asarray(move_scores, dtype=np.float64), np.asarray(move_indices)  # 轉成陣列，分數用雙精度
+    if len(move_scores) == 0:  # 這一局沒有評到的手
         return dict.fromkeys(SE_STATS, 0.0)  # 全部填 0
-    mean = float(s.mean())  # 整局平均
-    q10, q50, q90 = (float(v) for v in np.quantile(s, [0.1, 0.5, 0.9]))  # 三個分位數
+    mean = float(move_scores.mean())  # 整局平均
+    q10, q50, q90 = (float(v) for v in np.quantile(move_scores, [0.1, 0.5, 0.9]))  # 三個分位數
     stages = []  # 各階段的平均
     for lo, hi in STAGES:  # 逐一處理三個階段
-        m = (t >= lo) & (t < hi)  # 落在這個階段的手
-        stages.append(float(s[m].mean()) if m.any() else mean)  # 沒有手時改用整局平均
-    return {"se_mean": mean, "se_std": float(s.std()), "se_q10": q10, "se_q50": q50, "se_q90": q90,  # 整局的平均、標準差與分位數
+        m = (move_indices >= lo) & (move_indices < hi)  # 落在這個階段的手
+        stages.append(float(move_scores[m].mean()) if m.any() else mean)  # 沒有手時改用整局平均
+    return {"se_mean": mean, "se_std": float(move_scores.std()), "se_q10": q10, "se_q50": q50, "se_q90": q90,  # 整局的平均、標準差與分位數
             "se_s1": stages[0], "se_s2": stages[1], "se_s3": stages[2]}  # 三個階段的平均
 
 

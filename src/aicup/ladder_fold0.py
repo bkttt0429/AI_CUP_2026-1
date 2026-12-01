@@ -160,14 +160,14 @@ def production_frame(doc, vec, val_q):  # 當時提交模型在第 0 折題目�
 
 # ---------------------------------------------------------------- 評估
 
-def paired(a, b, what, n_boot=N_BOOT):  # 兩個結果的成對比較
-    """qeval.paired_diff of a's scores minus b's (frames with KEY_COLS and score) with its n_boot. The
+def paired(frame_a, frame_b, what, n_boot=N_BOOT):  # 兩個結果的成對比較
+    """qeval.paired_diff of frame_a's scores minus frame_b's (frames with KEY_COLS and score) with its n_boot. The
     frames must hold identical questions in the same order -- question_id equal in content and order,
     and so every key column -- else ValueError (ladder._same_keys)."""
-    _same_keys(a, b, what)  # 題目必須完全相同且同序
-    y, n = a["y"].to_numpy(dtype=np.int64), a["n_games"].to_numpy(dtype=np.int64)  # 標籤與局數
-    d = paired_diff(a["score"].to_numpy(dtype=float), b["score"].to_numpy(dtype=float), y,  # 逐題分數的成對差
-                    a["player_id"].to_numpy(dtype=str), n, n=n_boot)  # 以玩家為單位 bootstrap
+    _same_keys(frame_a, frame_b, what)  # 題目必須完全相同且同序
+    y, n = frame_a["y"].to_numpy(dtype=np.int64), frame_a["n_games"].to_numpy(dtype=np.int64)  # 標籤與局數
+    d = paired_diff(frame_a["score"].to_numpy(dtype=float), frame_b["score"].to_numpy(dtype=float), y,  # 逐題分數的成對差
+                    frame_a["player_id"].to_numpy(dtype=str), n, n=n_boot)  # 以玩家為單位 bootstrap
     return {**d, "n_boot": n_boot}  # 附上重抽次數
 
 

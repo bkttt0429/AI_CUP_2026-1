@@ -41,7 +41,7 @@ def count_cols(rep):  # 局長消融要歸零的 token 欄
 def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 把題目打包成集合模型的輸入
     """Questions -> padded game sets over the vectors in `vec` (see the module docstring).
 
-    Returns tokens float32 [Q, max_games, D + 1] (the game's `rep` vector, D = 300 staged or 75
+    Returns tokens float32 [Q, max_games, vector_dim + 1] (the game's `rep` vector, vector_dim = 300 staged or 75
     whole, then log1p(n_moves_g); padding rows are 0), mask bool [Q, max_games] (True = a game),
     qglob float32 [Q, 6] aligned with QGLOB_NAMES (log m, log n and log1p of each stage's total
     target moves, always from the staged n_eff), y int64 [Q] (-1 without a rank), idx (per question
@@ -51,9 +51,9 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
     if rep not in REPS:  # 不認得的表示
         raise ValueError(f"rep must be one of {list(REPS)}, got {rep!r}")  # 拒絕
     feats = vec[rep]  # 每局的向量
-    D = len(vec_names(REPS[rep]))  # 向量維度
-    if feats.shape[1] != D:  # 向量檔與欄名定義不一致
-        raise ValueError(f"vec[{rep!r}] has {feats.shape[1]} columns, expected {D}")  # 拒絕
+    vector_dim = len(vec_names(REPS[rep]))  # 向量維度
+    if feats.shape[1] != vector_dim:  # 向量檔與欄名定義不一致
+        raise ValueError(f"vec[{rep!r}] has {feats.shape[1]} columns, expected {vector_dim}")  # 拒絕
     keys = vec["game_key"].tolist()  # 向量檔中各局的鍵
     row = {k: i for i, k in enumerate(keys)}  # 棋局鍵轉列號
     if len(row) != len(keys):  # 有重複的鍵
@@ -71,13 +71,13 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
         raise ValueError("n_games column differs from the number of game_keys")  # 拒絕
 
     n_moves, seg = vec["n_moves"], vec["staged"][:, SEG_N_EFF].astype(np.float64)  # 每局目標手數與各段手數
-    tokens = np.zeros((len(idx), max_games, D + 1), dtype=np.float32)  # 補齊到 max_games 的 token
+    tokens = np.zeros((len(idx), max_games, vector_dim + 1), dtype=np.float32)  # 補齊到 max_games 的 token
     mask = np.zeros((len(idx), max_games), dtype=bool)  # 哪些位置是真的棋局
     qglob = np.zeros((len(idx), len(QGLOB_NAMES)))  # 題目層全域輸入
     for q, ix in enumerate(idx):  # 逐題填入
         m = len(ix)  # 該題局數
-        tokens[q, :m, :D] = feats[ix]  # 前 D 欄放每局向量
-        tokens[q, :m, D] = np.log1p(n_moves[ix])  # 最後一欄放 log1p(手數)
+        tokens[q, :m, :vector_dim] = feats[ix]  # 前 vector_dim 欄放每局向量
+        tokens[q, :m, vector_dim] = np.log1p(n_moves[ix])  # 最後一欄放 log1p(手數)
         mask[q, :m] = True  # 標記有效的局
         qglob[q] = [np.log(m), np.log(max(n_moves[ix].sum(), 1)), *np.log1p(seg[ix].sum(axis=0))]  # log m、log n 與各段總手數的 log1p
     if not counts:  # 局長消融
@@ -92,21 +92,21 @@ def pack_questions(questions, vec, rep="staged", counts=True, max_games=20):  # 
             "question_id": questions["question_id"].to_numpy(dtype=str)}  # 題號
 
 
-def _profile_shape(vec, ix):  # 每局曲線在剖面間的形狀
+def _profile_shape(vec, game_rows):  # 每局曲線在剖面間的形狀
     """r_g = c_g - mean_r c_g [m, 18] with c_g = sums_g / n_g (float64)."""
-    c = vec["sums"][ix].astype(np.float64) / np.maximum(vec["n_moves"][ix].astype(np.float64), 1.0)[:, None]  # 逐手平均曲線 c_g
+    c = vec["sums"][game_rows].astype(np.float64) / np.maximum(vec["n_moves"][game_rows].astype(np.float64), 1.0)[:, None]  # 逐手平均曲線 c_g
     return c - c.mean(axis=1, keepdims=True)  # 減去剖面平均，只留形狀
 
 
-def _evidence(vec, ix, counts):  # 證據量欄
+def _evidence(vec, game_rows, counts):  # 證據量欄
     """[log m, log n], or [log m] when counts=False."""
-    m, n = len(ix), max(float(vec["n_moves"][ix].sum()), 1.0)  # 局數與總手數（至少 1）
+    m, n = len(game_rows), max(float(vec["n_moves"][game_rows].sum()), 1.0)  # 局數與總手數（至少 1）
     return [np.log(m), np.log(n)] if counts else [np.log(m)]  # 局長消融時拿掉 log n
 
 
-def _robust(vec, ix, kind, clip_k):  # 梯級 (1) 的穩健平均
+def _robust(vec, game_rows, kind, clip_k):  # 梯級 (1) 的穩健平均
     """18 robust per-profile means of r_g: clipped around the median ("clip") or 20% trimmed ("trim")."""
-    r = _profile_shape(vec, ix)  # 每局的形狀 r_g
+    r = _profile_shape(vec, game_rows)  # 每局的形狀 r_g
     if kind == "clip":  # 以中位數為中心截斷
         med = np.median(r, axis=0)  # 各剖面的中位數
         return med + np.clip(r - med, -clip_k, clip_k).mean(axis=0)  # 偏差截在 ±k 後平均，再加回中位數
@@ -114,10 +114,10 @@ def _robust(vec, ix, kind, clip_k):  # 梯級 (1) 的穩健平均
     return np.sort(r, axis=0)[cut:len(r) - cut].mean(axis=0)  # 各剖面排序後取截尾平均
 
 
-def _sum(vec, ix):  # 梯級 (0) 的加總特徵
+def _sum(vec, game_rows):  # 梯級 (0) 的加總特徵
     """The calibrated-sum form of §2.3, linearised: (L - mean_r L) / sqrt(n) and / n."""
-    L = vec["sums"][ix].astype(np.float64).sum(axis=0)  # 全題各剖面的 log p 總和 L
-    n = max(float(vec["n_moves"][ix].sum()), 1.0)  # 總手數（至少 1）
+    L = vec["sums"][game_rows].astype(np.float64).sum(axis=0)  # 全題各剖面的 log p 總和 L
+    n = max(float(vec["n_moves"][game_rows].sum()), 1.0)  # 總手數（至少 1）
     d = L - L.mean()  # 減去剖面平均
     return np.concatenate([d / np.sqrt(n), d / n])  # 兩種縮放並列
 
@@ -145,12 +145,12 @@ def _pooled(packed, vec, counts):  # 梯級 (2) 的平均 token 特徵
     return np.hstack([mean, qglob, _q24(packed, vec, counts)])  # 平均 token、qglob 與 q24 並列
 
 
-def _length(vec, ix):  # 只有局長的對照特徵
+def _length(vec, game_rows):  # 只有局長的對照特徵
     """Game-length statistics only (§2.6): log m, log n, mean and std (ddof=0) of n_g, per-stage
     fraction of games with the stage present and mean n_eff."""
-    n_g = vec["n_moves"][ix].astype(np.float64)  # 每局目標手數
-    st = vec["staged"][ix].astype(np.float64)  # 每局的分段向量
-    return np.concatenate([_evidence(vec, ix, True), [n_g.mean(), n_g.std()], st[:, SEG_PRESENT].mean(axis=0),  # log m、log n、手數平均與標準差、各段出現比例
+    n_g = vec["n_moves"][game_rows].astype(np.float64)  # 每局目標手數
+    st = vec["staged"][game_rows].astype(np.float64)  # 每局的分段向量
+    return np.concatenate([_evidence(vec, game_rows, True), [n_g.mean(), n_g.std()], st[:, SEG_PRESENT].mean(axis=0),  # log m、log n、手數平均與標準差、各段出現比例
                            st[:, SEG_N_EFF].mean(axis=0)])  # 各段平均手數
 
 

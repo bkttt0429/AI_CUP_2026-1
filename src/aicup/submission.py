@@ -34,19 +34,19 @@ def _read_test(path):  # 讀取測試檔並列出格式問題
     is not in 1..MAX_GAMES or whose non-empty columns are not exactly the first num_games."""
     df = pd.read_csv(path, dtype=str, keep_default_na=False)  # 全部以字串讀入，空欄位保持為空字串（不轉成 NaN）
     out, bad = [], []  # 題目清單與問題清單
-    for r in df.to_dict("records"):  # 逐題處理
-        qid = r["question_id"]  # 題號
-        raw = str(r["num_games"]).strip()  # 宣告的局數（原始文字）
+    for row in df.to_dict("records"):  # 逐題處理
+        qid = row["question_id"]  # 題號
+        raw = str(row["num_games"]).strip()  # 宣告的局數（原始文字）
         try:  # 局數可能不是數字
             declared = int(float(raw)) if raw else 0  # 轉成整數，空白視為 0
         except ValueError:  # 不是數字
             declared = -1  # 標成無效
-        filled = [i for i in range(1, MAX_GAMES + 1) if str(r.get(f"sgf_{i}", "")).strip()]  # 非空 sgf 欄位的編號
+        filled = [i for i in range(1, MAX_GAMES + 1) if str(row.get(f"sgf_{i}", "")).strip()]  # 非空 sgf 欄位的編號
         if not 1 <= declared <= MAX_GAMES:  # 局數超出範圍
             bad.append(f"{qid}: num_games {raw!r} is not in 1..{MAX_GAMES}")  # 記下問題
         elif filled != list(range(1, declared + 1)):  # 非空欄位不是恰好前 num_games 欄
             bad.append(f"{qid}: num_games {declared} but the non-empty sgf columns are {filled}")  # 記下問題
-        games = [(str(r[f"sgf_{i}"]).strip(), str(r.get(f"color_{i}", "")).strip().upper()) for i in filled]  # 從非空欄位讀出棋譜與顏色
+        games = [(str(row[f"sgf_{i}"]).strip(), str(row.get(f"color_{i}", "")).strip().upper()) for i in filled]  # 從非空欄位讀出棋譜與顏色
         out.append({"question_id": qid, "declared_games": max(declared, 0), "games": games})  # 加入這一題（局數不是數字或小於 0 時記為 0，其餘照宣告值）
     return out, bad  # 回傳題目與問題
 
@@ -89,23 +89,23 @@ def check_game(sgf, color):  # 檢查一局是否可用
         return False, info  # 不可用
     try:  # 讓子數可能不在表中
         stones, moves = setup_and_moves(sgf)  # 讓子石與實際顏色的著手
-    except ValueError as e:  # 不支援的讓子數
-        info["error"] = str(e)  # 記下錯誤
+    except ValueError as err:  # 不支援的讓子數
+        info["error"] = str(err)  # 記下錯誤
         return False, info  # 不可用
     info["moves"] = len(moves)  # 總手數
-    gs = start_state(stones)  # 擺好讓子石的起始局面
+    game_state = start_state(stones)  # 擺好讓子石的起始局面
     expected = "W" if stones else "B"  # 讓子局由白方先下，否則黑方先下
-    for t, (c, x, y) in enumerate(moves):  # 依序重播每一手
+    for move_idx, (c, x, y) in enumerate(moves):  # 依序重播每一手
         if c != expected:  # 顏色沒有輪流
-            info["error"] = f"move {t}: {c} played but {expected} to move"  # 記下錯誤
+            info["error"] = f"move {move_idx}: {c} played but {expected} to move"  # 記下錯誤
             return False, info  # 不可用
         expected = "W" if c == "B" else "B"  # 下一手換對方
         info["passes"] += x is None  # 累計虛手
         info["target_moves"] += c == color  # 累計目標顏色的手數
         try:  # 重播可能失敗
-            gs.play(Board.BLACK if c == "B" else Board.WHITE, Board.PASS_LOC if x is None else gs.board.loc(x, y))  # 在棋盤上下這一手
-        except Exception as e:  # IllegalMoveError 或其他重播無法處理的情況
-            info["error"] = f"move {t}: {e}"  # 記下錯誤
+            game_state.play(Board.BLACK if c == "B" else Board.WHITE, Board.PASS_LOC if x is None else game_state.board.loc(x, y))  # 在棋盤上下這一手
+        except Exception as err:  # IllegalMoveError 或其他重播無法處理的情況
+            info["error"] = f"move {move_idx}: {err}"  # 記下錯誤
             return False, info  # 不可用
     if info["target_moves"] == 0:  # 目標顏色一手都沒有下
         info["error"] = "no moves by the target colour"  # 記下錯誤

@@ -250,39 +250,39 @@ def _check_players(players, vec, fold_of, folds):  # 核對向量與玩家選擇
                              f"(missing {len(want - have)}, extra {len(have - want)})")  # 缺少與多出的局數
 
 
-def training_questions(players, v, folds, per_player):  # 切分 v 的訓練題目
-    """Training questions of split v (fit_rank_model.train_set): one RandomState(42 + v), then
+def training_questions(players, val_fold, folds, per_player):  # 切分 val_fold 的訓練題目
+    """Training questions of split val_fold (fit_rank_model.train_set): one RandomState(42 + val_fold), then
     sample_questions per training fold in ascending order; a `fold` column records the fold."""
-    rng = np.random.RandomState(TRAIN_SEED + v)  # 整個切分共用一個亂數器
-    return pd.concat([sample_questions(players[f], per_player, rng).assign(fold=f) for f in sorted(folds) if f != v],  # 依折號由小到大抽樣，略過驗證折
+    rng = np.random.RandomState(TRAIN_SEED + val_fold)  # 整個切分共用一個亂數器
+    return pd.concat([sample_questions(players[f], per_player, rng).assign(fold=f) for f in sorted(folds) if f != val_fold],  # 依折號由小到大抽樣，略過驗證折
                      ignore_index=True)  # 重新編號
 
 
-def validation_questions(players, v):  # 切分 v 的驗證題目
-    return pilot_questions(players[v]).assign(fold=v)  # 驗證折玩家的巢狀題目
+def validation_questions(players, val_fold):  # 切分 val_fold 的驗證題目
+    return pilot_questions(players[val_fold]).assign(fold=val_fold)  # 驗證折玩家的巢狀題目
 
 
-def _labels(qs):  # 題目的類別索引
-    y = qs["rank"].map(RANK_TO_IDX)  # 等級轉索引
+def _labels(questions):  # 題目的類別索引
+    y = questions["rank"].map(RANK_TO_IDX)  # 等級轉索引
     if y.isna().any():  # 有不認得的等級
         raise ValueError(f"{int(y.isna().sum())} questions without a known rank")  # 拒絕
     return y.to_numpy(dtype=np.int64)  # 整數陣列
 
 
-def _chunks(qs, vec, rep, counts):  # 分批打包題目
-    for i in range(0, len(qs), CHUNK):  # 每批 CHUNK 題
-        yield pack_questions(qs.iloc[i:i + CHUNK], vec, rep, counts)  # 打包這一批
+def _chunks(questions, vec, rep, counts):  # 分批打包題目
+    for i in range(0, len(questions), CHUNK):  # 每批 CHUNK 題
+        yield pack_questions(questions.iloc[i:i + CHUNK], vec, rep, counts)  # 打包這一批
 
 
-def _features(qs, vec, kind, rep, counts, clip_k=None):  # 分批計算靜態特徵
+def _features(questions, vec, kind, rep, counts, clip_k=None):  # 分批計算靜態特徵
     """static_features of the questions, packed CHUNK at a time to bound memory; every kind is a
     function of each question alone, so the rows equal those of one packing of all questions."""
-    return np.vstack([static_features(p, vec, kind, counts, clip_k) for p in _chunks(qs, vec, rep, counts)])  # 逐批計算後堆疊
+    return np.vstack([static_features(p, vec, kind, counts, clip_k) for p in _chunks(questions, vec, rep, counts)])  # 逐批計算後堆疊
 
 
-def _game_rows(qs, vec, rep, counts):  # fit_clip_k 需要的打包結果
+def _game_rows(questions, vec, rep, counts):  # fit_clip_k 需要的打包結果
     """{"idx": per question its vec rows}: the part of a packing that fit_clip_k reads."""
-    return {"idx": [ix for p in _chunks(qs, vec, rep, counts) for ix in p["idx"]]}  # 只保留各批的 idx
+    return {"idx": [ix for p in _chunks(questions, vec, rep, counts) for ix in p["idx"]]}  # 只保留各批的 idx
 
 
 def _fit_predict(make, X_tr, y_tr, X_val):  # 擬合靜態模型並預測
@@ -320,8 +320,8 @@ def _weighted_ce(logits, y):  # 類別平衡交叉熵
     return float((w * -logp[np.arange(len(y)), y]).sum() / w.sum())  # 加權平均的負對數機率
 
 
-def split_base(v, vec, train_q, val_q, counts=True, per_player=DEFAULT_PER_PLAYER, cache=None):  # 切分 v 的基準 logits
-    """Base logits of split v for the set rungs: (train [N_train, 10], val [N_val, 10], info).
+def split_base(val_fold, vec, train_q, val_q, counts=True, per_player=DEFAULT_PER_PLAYER, cache=None):  # 切分 val_fold 的基準 logits
+    """Base logits of split val_fold for the set rungs: (train [N_train, 10], val [N_val, 10], info).
 
     Training rows: cross-fitted (each training fold from r2_mlp24 fitted on the other training folds);
     validation rows: r2_mlp24 fitted on all training folds, stacked ascending. The validation base must
@@ -329,11 +329,11 @@ def split_base(v, vec, train_q, val_q, counts=True, per_player=DEFAULT_PER_PLAYE
     whose static probabilities are all >= 1e-9 (below that the log clip of the base moves them); the
     max deviation over every row is recorded. info: class-balanced CE of the base on the training
     (cross-fitted) and validation questions, the deviations and the counts. With `cache` (a directory)
-    the result is stored as base_v{v}[_pp{N}][_nocounts].npz and reused; a file made for other
+    the result is stored as base_v{val_fold}[_pp{N}][_nocounts].npz and reused; a file made for other
     questions is refused.
     """
     sha = _questions_sha(train_q, val_q)  # 這批題目的雜湊
-    path = None if cache is None else Path(cache) / f"base_v{v}{_suffix(per_player, counts)}.npz"  # 快取檔路徑
+    path = None if cache is None else Path(cache) / f"base_v{val_fold}{_suffix(per_player, counts)}.npz"  # 快取檔路徑
     if path is not None and path.exists():  # 已有快取
         with np.load(path, allow_pickle=False) as z:  # 讀取快取
             d = dict(z)  # 所有陣列
@@ -343,27 +343,27 @@ def split_base(v, vec, train_q, val_q, counts=True, per_player=DEFAULT_PER_PLAYE
 
     kind, rep, make = STATIC_RUNGS[BASE_RUNG]  # r2_mlp24 的特徵與模型
     X, X_val = _features(train_q, vec, kind, rep, counts), _features(val_q, vec, kind, rep, counts)  # 訓練與驗證的 q24 特徵
-    y, y_val = _labels(train_q), _labels(val_q)  # 訓練與驗證的標籤
+    y_train, y_val = _labels(train_q), _labels(val_q)  # 訓練與驗證的標籤
     fold = train_q["fold"].to_numpy()  # 每個訓練題所屬的折
     if np.any(np.diff(fold) < 0):  # 折沒有依序排列
         raise ValueError("training questions must be in ascending fold order")  # 交叉擬合需要依折排序
     tr_folds = sorted(set(fold.tolist()))  # 訓練折
-    by_fold, base_val = crossfit_base_logits(make, {f: X[fold == f] for f in tr_folds}, {f: y[fold == f] for f in tr_folds},  # 每個訓練折的交叉擬合 logits
+    by_fold, base_val = crossfit_base_logits(make, {f: X[fold == f] for f in tr_folds}, {f: y_train[fold == f] for f in tr_folds},  # 每個訓練折的交叉擬合 logits
                                              X_val)  # 以及驗證題的 logits
     base = np.concatenate([by_fold[f] for f in tr_folds])  # 依折序串接訓練列
-    p_static = _fit_predict(make, X, y, X_val)  # 這個切分的靜態梯級
+    p_static = _fit_predict(make, X, y_train, X_val)  # 這個切分的靜態梯級
     dev = np.abs(_softmax(base_val) - p_static)  # 驗證基準與靜態梯級機率的差
     unclipped = p_static.min(axis=1) >= BASE_CLIP  # 沒有受 log 截斷影響的列
-    info = {"ce_train": _weighted_ce(base, y), "ce_val": _weighted_ce(base_val, y_val), "max_dev": float(dev.max()),  # 基準的 CE 與最大偏差
+    info = {"ce_train": _weighted_ce(base, y_train), "ce_val": _weighted_ce(base_val, y_val), "max_dev": float(dev.max()),  # 基準的 CE 與最大偏差
             "max_dev_unclipped": float(dev[unclipped].max()) if unclipped.any() else 0.0,  # 未截斷列的最大偏差
-            "n_clipped_rows": int((~unclipped).sum()), "n_train": len(y), "n_val": len(y_val)}  # 截斷列數與題數
+            "n_clipped_rows": int((~unclipped).sum()), "n_train": len(y_train), "n_val": len(y_val)}  # 截斷列數與題數
     if info["max_dev_unclipped"] > BASE_TOL:  # 驗證基準與靜態梯級不一致
-        raise AssertionError(f"split {v}: validation base differs from the {BASE_RUNG} static proba by "  # 停止：基準必須就是 r2_mlp24
+        raise AssertionError(f"split {val_fold}: validation base differs from the {BASE_RUNG} static proba by "  # 停止：基準必須就是 r2_mlp24
                              f"{info['max_dev_unclipped']:.3g} > {BASE_TOL}")  # 訊息續行
     if path is not None:  # 需要寫快取
         path.parent.mkdir(parents=True, exist_ok=True)  # 確保資料夾存在
         tmp = path.with_name(path.stem + ".tmp.npz")  # 先寫暫存檔
-        np.savez_compressed(tmp, train=base, val=base_val, y_train=y, y_val=y_val, questions_sha256=np.asarray(sha),  # 基準、標籤與題目雜湊
+        np.savez_compressed(tmp, train=base, val=base_val, y_train=y_train, y_val=y_val, questions_sha256=np.asarray(sha),  # 基準、標籤與題目雜湊
                             **{k: np.asarray(val) for k, val in info.items()})  # 診斷資訊
         os.replace(tmp, path)  # 原子地換成正式檔名
     return base, base_val, info  # 訓練基準、驗證基準與診斷
@@ -419,10 +419,10 @@ def _set_split(rung, v, vec, train_q, val_q, counts, per_player, seed, device, c
                  "n_inner_players": fitted.n_inner_players}  # 內層驗證玩家數
 
 
-def _frame(val_q, v, probas):  # 整理驗證結果資料表
+def _frame(val_q, val_fold, probas):  # 整理驗證結果資料表
     """Validation frame: KEY_COLS, then p0..p9 and score per prediction ("" first, then each extra X as @X)."""
     y = _labels(val_q)  # 驗證題的標籤
-    cols = {"question_id": val_q["question_id"].to_numpy(dtype=str), "fold": np.full(len(val_q), v, dtype=np.int64),  # 題號與折
+    cols = {"question_id": val_q["question_id"].to_numpy(dtype=str), "fold": np.full(len(val_q), val_fold, dtype=np.int64),  # 題號與折
             "player_id": val_q["player_id"].to_numpy(dtype=str), "y": y, "n_games": val_q["n_games"].to_numpy(dtype=np.int64)}  # 玩家、標籤與局數
     for name, P in probas.items():  # 逐個預測
         sfx = f"@{name}" if name else ""  # 額外預測的欄名後綴
@@ -479,34 +479,34 @@ def run_rung_cv(rung, vectors_dir, folds=CV_FOLDS, seed=0, per_player=DEFAULT_PE
 
 # ---------------------------------------------------------------- 檔案
 
-def _plain(x):  # 轉成可寫入 JSON 的純 Python 物件
+def _plain(obj):  # 轉成可寫入 JSON 的純 Python 物件
     """JSON-able copy: numpy scalars and arrays to Python, dict keys to str, non-finite floats to None."""
-    if isinstance(x, dict):  # 字典
-        return {str(k): _plain(v) for k, v in x.items()}  # 鍵轉字串，值遞迴處理
-    if isinstance(x, (list, tuple)):  # 清單或 tuple
-        return [_plain(v) for v in x]  # 逐項遞迴處理
-    if isinstance(x, np.ndarray):  # numpy 陣列
-        return _plain(x.tolist())  # 轉成清單再處理
-    if isinstance(x, (bool, np.bool_)):  # 布林值（要在整數之前判斷）
-        return bool(x)  # 轉成 Python bool
-    if isinstance(x, (int, np.integer)):  # 整數
-        return int(x)  # 轉成 Python int
-    if isinstance(x, (float, np.floating)):  # 浮點數
-        return float(x) if math.isfinite(x) else None  # NaN 與 inf 轉成 None
-    return x  # 其他型別原樣保留
+    if isinstance(obj, dict):  # 字典
+        return {str(k): _plain(v) for k, v in obj.items()}  # 鍵轉字串，值遞迴處理
+    if isinstance(obj, (list, tuple)):  # 清單或 tuple
+        return [_plain(v) for v in obj]  # 逐項遞迴處理
+    if isinstance(obj, np.ndarray):  # numpy 陣列
+        return _plain(obj.tolist())  # 轉成清單再處理
+    if isinstance(obj, (bool, np.bool_)):  # 布林值（要在整數之前判斷）
+        return bool(obj)  # 轉成 Python bool
+    if isinstance(obj, (int, np.integer)):  # 整數
+        return int(obj)  # 轉成 Python int
+    if isinstance(obj, (float, np.floating)):  # 浮點數
+        return float(obj) if math.isfinite(obj) else None  # NaN 與 inf 轉成 None
+    return obj  # 其他型別原樣保留
 
 
-def to_json(obj, **kw):  # 嚴格 JSON 輸出（最終流程與競賽一的腳本也使用）
+def to_json(obj, **json_kwargs):  # 嚴格 JSON 輸出（最終流程與競賽一的腳本也使用）
     """Strict JSON (allow_nan=False) of obj after _plain, so NaN / inf become null."""
-    return json.dumps(_plain(obj), allow_nan=False, **kw)  # 不允許寫出 NaN，確保輸出是標準 JSON
+    return json.dumps(_plain(obj), allow_nan=False, **json_kwargs)  # 不允許寫出 NaN，確保輸出是標準 JSON
 
 
-def save_cv(df, path):  # 寫出一次 CV 的結果
+def save_cv(cv_frame, path):  # 寫出一次 CV 的結果
     """Write a run_rung_cv frame and its attrs (as a JSON string) to an npz, atomically. String columns
     are fixed-width unicode, so np.load(path, allow_pickle=False) reads it back (see load_cv)."""
-    arrays = {c: df[c].to_numpy() if pd.api.types.is_numeric_dtype(df[c]) else df[c].to_numpy(dtype=str)  # 數值欄原樣，其他欄轉成固定寬度字串
-              for c in df.columns}  # 逐欄處理
-    arrays["__meta__"] = np.asarray(to_json({**df.attrs, "columns": list(df.columns)}))  # attrs 與欄位順序存成 JSON 字串
+    arrays = {c: cv_frame[c].to_numpy() if pd.api.types.is_numeric_dtype(cv_frame[c]) else cv_frame[c].to_numpy(dtype=str)  # 數值欄原樣，其他欄轉成固定寬度字串
+              for c in cv_frame.columns}  # 逐欄處理
+    arrays["__meta__"] = np.asarray(to_json({**cv_frame.attrs, "columns": list(cv_frame.columns)}))  # attrs 與欄位順序存成 JSON 字串
     path = Path(path)  # 轉成 Path
     path.parent.mkdir(parents=True, exist_ok=True)  # 確保資料夾存在
     tmp = path.with_name(path.stem + ".tmp.npz")  # 先寫暫存檔
@@ -555,17 +555,17 @@ def build_ensemble(cv_dir, members=ENSEMBLE_MEMBERS, rung=ENSEMBLE_RUNG, seeds=(
         if out.exists() and not overwrite:  # 已存在且未允許覆蓋
             raise FileExistsError(f"{out} exists (pass overwrite=True / --overwrite to rebuild it)")  # 拒絕
         frames, metas = [], []  # 各成員的資料表與中繼資料
-        for m in members:  # 逐個成員
-            path = cv_dir / cv_filename(m, seed, per_player, counts)  # 成員在該種子的 CV 檔
+        for member in members:  # 逐個成員
+            path = cv_dir / cv_filename(member, seed, per_player, counts)  # 成員在該種子的 CV 檔
             if not path.exists():  # 還沒跑
-                raise FileNotFoundError(f"{path} is missing: member {m} seed {seed} of {rung} has no CV results yet")  # 拒絕
+                raise FileNotFoundError(f"{path} is missing: member {member} seed {seed} of {rung} has no CV results yet")  # 拒絕
             df, meta = load_cv(path)  # 讀取成員結果
-            if meta["rung"] != m or int(meta["seed"]) != seed:  # 檔案內容與檔名不符
-                raise ValueError(f"{path}: holds {meta['rung']} seed {meta['seed']}, not {m} seed {seed}")  # 拒絕
+            if meta["rung"] != member or int(meta["seed"]) != seed:  # 檔案內容與檔名不符
+                raise ValueError(f"{path}: holds {meta['rung']} seed {meta['seed']}, not {member} seed {seed}")  # 拒絕
             frames.append(df)  # 保存資料表
             metas.append(meta)  # 保存中繼資料
-        for m, df in zip(members[1:], frames[1:]):  # 其他成員逐一比對
-            _same_keys(frames[0], df, f"{rung} seed {seed}: {members[0]} vs {m}")  # 驗證題目必須完全相同
+        for member, df in zip(members[1:], frames[1:]):  # 其他成員逐一比對
+            _same_keys(frames[0], df, f"{rung} seed {seed}: {members[0]} vs {member}")  # 驗證題目必須完全相同
         P = np.mean([df[pcols].to_numpy(dtype=float) for df in frames], axis=0)  # 成員機率平均
         ens = frames[0][KEY_COLS].reset_index(drop=True).copy()  # 以第一個成員的鍵欄為底
         _, s = evaluate(P, ens["y"].to_numpy(dtype=np.int64), ens)  # 以平均機率重新決策並評分
@@ -612,9 +612,9 @@ def _label(rung, per_player, counts, extra=None):  # 摘要中的標籤
             + (f"@{extra}" if extra else ""))  # 額外預測的後綴
 
 
-def _same_keys(a, b, what):  # 確認兩個結果的題目相同
+def _same_keys(keys_a, keys_b, what):  # 確認兩個結果的題目相同
     for c in KEY_COLS:  # 逐個鍵欄
-        if not np.array_equal(np.asarray(a[c]).astype(str), np.asarray(b[c]).astype(str)):  # 內容或順序不同
+        if not np.array_equal(np.asarray(keys_a[c]).astype(str), np.asarray(keys_b[c]).astype(str)):  # 內容或順序不同
             raise ValueError(f"{what}: the validation questions differ (column {c}); paired results need identical questions")  # 成對比較需要相同的題目
 
 
@@ -648,23 +648,23 @@ def _arrays(keys):  # 取出標籤、局數與折
     return keys["y"].to_numpy(dtype=np.int64), keys["n_games"].to_numpy(dtype=np.int64), keys["fold"].to_numpy(dtype=np.int64)  # 三個整數陣列
 
 
-def _per_fold(s, y, n, fold):  # 各驗證折的標題分數
-    return {int(f): balanced_mean_over_n(s[fold == f], y[fold == f], n[fold == f]) for f in np.unique(fold)}  # 每折分別計算
+def _per_fold(scores, y, n_games, fold):  # 各驗證折的標題分數
+    return {int(f): balanced_mean_over_n(scores[fold == f], y[fold == f], n_games[fold == f]) for f in np.unique(fold)}  # 每折分別計算
 
 
 def _rung_summary(run):  # 一個標籤的摘要
-    y, n, fold = _arrays(run["keys"])  # 標籤、局數與折
+    y_true, n, fold = _arrays(run["keys"])  # 標籤、局數與折
     s = run["mean"]  # 逐題分數的種子平均
-    per_seed = {seed: balanced_mean_over_n(run["scores"][seed], y, n) for seed in run["seeds"]}  # 各種子的標題分數
+    per_seed = {seed: balanced_mean_over_n(run["scores"][seed], y_true, n) for seed in run["seeds"]}  # 各種子的標題分數
     # 每題先對種子平均 qeval.nll_brier（與 evaluate 的定義相同），再做類別平衡
-    nll, brier = (np.mean(v, axis=0) for v in zip(*(nll_brier(run["proba"][seed], y) for seed in run["seeds"])))  # 逐題 NLL 與 Brier 的種子平均
+    nll, brier = (np.mean(v, axis=0) for v in zip(*(nll_brier(run["proba"][seed], y_true) for seed in run["seeds"])))  # 逐題 NLL 與 Brier 的種子平均
     out = {"rung": run["rung"], "kind": run["kind"], "per_player": run["per_player"], "counts": run["counts"],  # 設定
-           "extra": run["extra"], "report_only": run["extra"] is not None, "seeds": run["seeds"], "n_questions": len(y),  # 額外預測只報告
-           "balanced_mean_over_n": balanced_mean_over_n(s, y, n),  # 合併的標題分數
-           "balanced_by_n": {m: balanced_mean_over_n(s, y, n, sizes=(m,)) if (n == m).any() else None for m in SIZES},  # 各題目大小的分數
-           "per_fold": _per_fold(s, y, n, fold),  # 各驗證折的分數
-           "per_class": {LEVELS[k]: float(s[y == k].mean()) if (y == k).any() else None for k in range(N_CLASSES)},  # 各等級的平均分數
-           "nll_balanced": balanced(nll, y), "brier": balanced(brier, y),  # 類別平衡 NLL 與 Brier
+           "extra": run["extra"], "report_only": run["extra"] is not None, "seeds": run["seeds"], "n_questions": len(y_true),  # 額外預測只報告
+           "balanced_mean_over_n": balanced_mean_over_n(s, y_true, n),  # 合併的標題分數
+           "balanced_by_n": {m: balanced_mean_over_n(s, y_true, n, sizes=(m,)) if (n == m).any() else None for m in SIZES},  # 各題目大小的分數
+           "per_fold": _per_fold(s, y_true, n, fold),  # 各驗證折的分數
+           "per_class": {LEVELS[k]: float(s[y_true == k].mean()) if (y_true == k).any() else None for k in range(N_CLASSES)},  # 各等級的平均分數
+           "nll_balanced": balanced(nll, y_true), "brier": balanced(brier, y_true),  # 類別平衡 NLL 與 Brier
            "per_seed": per_seed, "seed_sd": float(np.std(list(per_seed.values()), ddof=1)) if len(per_seed) > 1 else None}  # 各種子分數與標準差
     # 各種子訓練時所用的程式版本（None：開始記錄來源紀錄之前的檔案）；
     # 超過一個時會醒目地報告（summarize、experiments/ladder_cv.py），但不會讓任何門檻失敗
@@ -681,37 +681,37 @@ def _rung_summary(run):  # 一個標籤的摘要
     return out  # 該標籤的摘要
 
 
-def _seed_pairs(A, B):  # 比較雙方的種子組合
+def _seed_pairs(run_a, run_b):  # 比較雙方的種子組合
     """Per-seed pairs (key, seed of a, seed of b). Only a static side (deterministic, seed 0) is reused
     against every seed of the other side; two set rungs pair the seeds both have, so a set rung that
     has run fewer seeds yields fewer pairs (and check_comparison counts each side's seeds)."""
-    sa, sb = A["seeds"], B["seeds"]  # 雙方的種子
-    if A["kind"] == "static" and B["kind"] == "static":  # 兩個都是靜態梯級
+    sa, sb = run_a["seeds"], run_b["seeds"]  # 雙方的種子
+    if run_a["kind"] == "static" and run_b["kind"] == "static":  # 兩個都是靜態梯級
         return [(sa[0], sa[0], sb[0])]  # 只有一個差值
-    if B["kind"] == "static":  # 只有 b 是靜態
+    if run_b["kind"] == "static":  # 只有 b 是靜態
         return [(s, s, sb[0]) for s in sa]  # a 的每個種子對 b 的唯一結果
-    if A["kind"] == "static":  # 只有 a 是靜態
+    if run_a["kind"] == "static":  # 只有 a 是靜態
         return [(s, sa[0], s) for s in sb]  # b 的每個種子對 a 的唯一結果
     return [(s, s, s) for s in sorted(set(sa) & set(sb))]  # 兩個集合梯級：雙方共有的種子
 
 
-def _compare(a, b, A, B, n_boot):  # 一組成對比較
-    """Paired comparison a - b on the pooled questions: the seed-mean point difference with its player
+def _compare(label_a, label_b, run_a, run_b, n_boot):  # 一組成對比較
+    """Paired comparison label_a - label_b on the pooled questions: the seed-mean point difference with its player
     bootstrap CI (qeval.paired_diff), the Nadeau-Bengio interval (the CI's distances from the point
     difference scaled by sqrt(2.33), i.e. variance x 2.33), per-fold and per-seed point differences."""
-    _same_keys(A["keys"], B["keys"], f"{a} vs {b}")  # 兩者必須是同一批題目
-    y, n, fold = _arrays(A["keys"])  # 標籤、局數與折
-    pid = A["keys"]["player_id"].to_numpy(dtype=str)  # 玩家 id（bootstrap 的單位）
-    d = paired_diff(A["mean"], B["mean"], y, pid, n, n=n_boot)  # 種子平均分數的成對差與信賴區間
+    _same_keys(run_a["keys"], run_b["keys"], f"{label_a} vs {label_b}")  # 兩者必須是同一批題目
+    y, n, fold = _arrays(run_a["keys"])  # 標籤、局數與折
+    pid = run_a["keys"]["player_id"].to_numpy(dtype=str)  # 玩家 id（bootstrap 的單位）
+    d = paired_diff(run_a["mean"], run_b["mean"], y, pid, n, n=n_boot)  # 種子平均分數的成對差與信賴區間
     diff, (lo, hi) = d["diff"], d["ci95"]  # 點差與區間
     k = math.sqrt(NB_VARIANCE)  # 區間寬度的放大倍數
-    fa, fb = _per_fold(A["mean"], y, n, fold), _per_fold(B["mean"], y, n, fold)  # 雙方各折的分數
-    per_seed = {key: balanced_mean_over_n(A["scores"][s1], y, n) - balanced_mean_over_n(B["scores"][s2], y, n)  # 各種子組合的點差
-                for key, s1, s2 in _seed_pairs(A, B)}  # 依 _seed_pairs 的組合
-    return {"a": a, "b": b, "diff": diff, "ci95": [lo, hi], "by_n": d["by_n"],  # 點差、信賴區間與各題目大小的差
+    fa, fb = _per_fold(run_a["mean"], y, n, fold), _per_fold(run_b["mean"], y, n, fold)  # 雙方各折的分數
+    per_seed = {key: balanced_mean_over_n(run_a["scores"][s1], y, n) - balanced_mean_over_n(run_b["scores"][s2], y, n)  # 各種子組合的點差
+                for key, s1, s2 in _seed_pairs(run_a, run_b)}  # 依 _seed_pairs 的組合
+    return {"a": label_a, "b": label_b, "diff": diff, "ci95": [lo, hi], "by_n": d["by_n"],  # 點差、信賴區間與各題目大小的差
             "nb_ci95": [diff - k * (diff - lo), diff + k * (hi - diff)],  # Nadeau-Bengio 保守區間
             "per_fold": {f: fa[f] - fb[f] for f in fa}, "per_seed": per_seed,  # 各折與各種子的點差
-            "kind_a": A["kind"], "kind_b": B["kind"], "seeds_a": A["seeds"], "seeds_b": B["seeds"], "n_boot": n_boot}  # 判定條件需要的資訊
+            "kind_a": run_a["kind"], "kind_b": run_b["kind"], "seeds_a": run_a["seeds"], "seeds_b": run_b["seeds"], "n_boot": n_boot}  # 判定條件需要的資訊
 
 
 def comparison_pairs(labels):  # 列出要做的比較
@@ -751,41 +751,41 @@ def summarize(cv_dir, n_boot=N_BOOT):  # 產生 CV 摘要
 
 # ---------------------------------------------------------------- 門檻
 
-def _gt(x, t):  # 缺值視為不通過的大於比較
-    return x is not None and x > t  # None 時為 False
+def _gt(x, threshold):  # 缺值視為不通過的大於比較
+    return x is not None and x > threshold  # None 時為 False
 
 
-def check_comparison(c):  # 判定一組比較的四個條件
+def check_comparison(comparison):  # 判定一組比較的四個條件
     """The four conditions of one comparison: (1) the seed-mean paired CI lower bound > 0, (2) every
     per-seed point difference > 0, where each set-rung side must have run >= 3 seeds (a static side is
     deterministic, seed 0, and is compared with each seed of the other side; two static rungs give
     one difference) and two set rungs need >= 3 seeds in common, (3) >= 3 of the 4 validation folds'
     point differences > 0, (4) the point difference >= 0.005. The comparison passes only with all
     four and a CI from >= N_BOOT bootstrap replicates (a summary made with fewer cannot decide)."""
-    per_seed, per_fold = list(c["per_seed"].values()), list(c["per_fold"].values())  # 各種子與各折的點差
-    sides = [(side, c[f"kind_{side}"], len(c[f"seeds_{side}"])) for side in ("a", "b")]  # 雙方的種類與種子數
+    per_seed, per_fold = list(comparison["per_seed"].values()), list(comparison["per_fold"].values())  # 各種子與各折的點差
+    sides = [(side, comparison[f"kind_{side}"], len(comparison[f"seeds_{side}"])) for side in ("a", "b")]  # 雙方的種類與種子數
     short = [f"{side} is a set rung with {k} seed{'s' if k != 1 else ''}" for side, kind, k in sides  # 種子不足的集合梯級
              if kind != "static" and k < N_SEEDS]  # 靜態梯級不受種子數限制
     need = N_SEEDS if any(kind != "static" for _, kind, _ in sides) else 1  # 需要的種子差值數
-    cond = {"ci_lo_gt_0": _gt(c["ci95"][0], 0.0),  # (1) 信賴區間下界 > 0
+    cond = {"ci_lo_gt_0": _gt(comparison["ci95"][0], 0.0),  # (1) 信賴區間下界 > 0
             "every_seed_gt_0": not short and len(per_seed) >= need and all(_gt(d, 0.0) for d in per_seed),  # (2) 每個種子的點差 > 0
             "folds_gt_0_3of4": len(per_fold) == len(CV_FOLDS) and sum(_gt(d, 0.0) for d in per_fold) >= MIN_POSITIVE_FOLDS,  # (3) 至少 3/4 折為正
-            "diff_ge_0.005": c["diff"] is not None and c["diff"] >= MIN_DIFF}  # (4) 點差 >= 0.005
-    boot_ok = (c.get("n_boot") or 0) >= N_BOOT  # bootstrap 次數足夠
+            "diff_ge_0.005": comparison["diff"] is not None and comparison["diff"] >= MIN_DIFF}  # (4) 點差 >= 0.005
+    boot_ok = (comparison.get("n_boot") or 0) >= N_BOOT  # bootstrap 次數足夠
     reasons = []  # 沒過的原因
     if not cond["ci_lo_gt_0"]:  # 條件 (1) 不成立
-        reasons.append(f"CI lower bound {c['ci95'][0]} <= 0")  # 記錄原因
+        reasons.append(f"CI lower bound {comparison['ci95'][0]} <= 0")  # 記錄原因
     if not cond["every_seed_gt_0"]:  # 條件 (2) 不成立
         reasons.append(f"per-seed differences {per_seed} (need {need} seeds per set rung, all > 0"  # 記錄各種子點差
                        + (f"; {', '.join(short)}" if short else "") + ")")  # 以及種子不足的一方
     if not cond["folds_gt_0_3of4"]:  # 條件 (3) 不成立
         reasons.append(f"per-fold differences {per_fold} (need {MIN_POSITIVE_FOLDS} of {len(CV_FOLDS)} > 0)")  # 記錄各折點差
     if not cond["diff_ge_0.005"]:  # 條件 (4) 不成立
-        reasons.append(f"difference {c['diff']} < {MIN_DIFF}")  # 記錄點差
+        reasons.append(f"difference {comparison['diff']} < {MIN_DIFF}")  # 記錄點差
     if not boot_ok:  # 重抽次數不足
-        reasons.append(f"CI from n_boot {c.get('n_boot')} < {N_BOOT} replicates: this summary cannot decide gates")  # 這份摘要不能判定門檻
+        reasons.append(f"CI from n_boot {comparison.get('n_boot')} < {N_BOOT} replicates: this summary cannot decide gates")  # 這份摘要不能判定門檻
     return {"pass": all(cond.values()) and boot_ok, "missing": False, "conditions": cond, "n_boot_ok": boot_ok,  # 判定結果與各條件
-            "reasons": reasons, "diff": c["diff"], "ci95": c["ci95"]}  # 原因、點差與區間
+            "reasons": reasons, "diff": comparison["diff"], "ci95": comparison["ci95"]}  # 原因、點差與區間
 
 
 def gates(summary):  # 判定所有門檻

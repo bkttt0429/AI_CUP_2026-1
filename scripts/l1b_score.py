@@ -93,25 +93,25 @@ def score_fold(fold, players, out, shard, nshards, part_size, pool, scorer, meta
     pending = sum(len(keys) for _, keys in plan)  # 待評分的局數
     log(f"fold {fold}: {len(players)} players, {len(games)} games in this shard, {len(games) - pending} already done, "  # 回報這一折的進度
         f"{pending} to score in {len(plan)} parts", flush=True)  # 以及待評的局數與分段數
-    t0, n_pos = time.time(), 0  # 計時與局面計數
+    start_time, n_pos = time.time(), 0  # 計時與局面計數
     if plan:  # 還有待評分的分段
         data = load_games([k for _, keys in plan for k in keys])  # 讀入待評棋局的 SGF 與顏色
-        for j, (k, keys) in enumerate(plan):  # 逐一處理每個分段
+        for pending_index, (part_index, keys) in enumerate(plan):  # 逐一處理每個分段
             side = {key: (("W" if data[key][1] == "B" else "B") if opponent else data[key][1]) for key in keys}  # 要評分的顏色：對手模式取另一色
             tasks = [(i, data[key][0], side[key]) for i, key in enumerate(keys)]  # 每局的 (序號, SGF, 顏色)
-            per_task, arrays, n, wall = score_stream(pool, None, tasks, None, log_every=10**9, scorer=scorer)  # CPU 抽特徵、GPU 以等級頭評分
+            per_task, arrays, part_positions, wall = score_stream(pool, None, tasks, None, log_every=10**9, scorer=scorer)  # CPU 抽特徵、GPU 以等級頭評分
             logp, task_idx, ts = arrays if arrays is not None else (np.zeros((0, len(LEVELS)), np.float32), np.zeros(0, np.int32), np.zeros(0, np.int16))  # 沒有任何局面時用空陣列
             recs = [{"game_key": key, "player_id": info[key][1], "rank": info[key][0], "color": side[key], "n_moves": per_task[i][0],  # 每局一列：鍵、玩家、等級、顏色、手數
                      **{f"sum_{lv}": float(s) for lv, s in zip(LEVELS, per_task[i][1])}} for i, key in enumerate(keys)]  # 以及 10 個等級頭的 log p 總和
-            csv_path, npz_path = part_paths(fold_dir, shard, k)  # 這個分段的正式檔名
+            csv_path, npz_path = part_paths(fold_dir, shard, part_index)  # 這個分段的正式檔名
             tmp_csv, tmp_npz = csv_path.with_suffix(".tmp.csv"), npz_path.with_name(npz_path.stem + ".tmp.npz")  # 先寫到暫存檔名
             np.savez_compressed(tmp_npz, logp=logp.astype(np.float32), game_row=task_idx, t=ts)  # 寫出逐手 log p
             pd.DataFrame(recs).to_csv(tmp_csv, index=False)  # 寫出逐局總和表
             os.replace(tmp_npz, npz_path)  # 先改名 npz
             os.replace(tmp_csv, csv_path)  # 再改名 csv，兩個檔都在才算完成
-            n_pos += n  # 累計局面數
-            log(f"  fold {fold} part {j + 1}/{len(plan)} (index {k}): {len(keys)} games, {n} positions, {n / max(wall, 1e-9):.0f} positions/s", flush=True)  # 回報這個分段的速度
-    secs = time.time() - t0  # 評分耗時
+            n_pos += part_positions  # 累計局面數
+            log(f"  fold {fold} part {pending_index + 1}/{len(plan)} (index {part_index}): {len(keys)} games, {part_positions} positions, {part_positions / max(wall, 1e-9):.0f} positions/s", flush=True)  # 回報這個分段的速度
+    secs = time.time() - start_time  # 評分耗時
     meta = {"fold": fold, "shard": shard, "nshards": nshards, "part_size": part_size, "games": len(games), "positions": int(n_pos),  # 本分片的設定與計數
             "scoring_wall_s": secs, "levels": list(LEVELS), "heads": meta_heads, "side": "opponent" if opponent else "target", "finished": datetime.now().isoformat(timespec="seconds"),  # 耗時、等級頭摘要與評分端
             **environment("cpu")}  # 執行環境
@@ -120,51 +120,51 @@ def score_fold(fold, players, out, shard, nshards, part_size, pool, scorer, meta
 
 
 def main(argv=None):  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
-    ap.add_argument("--heads", required=True)  # 等級頭權重（.pt，旁邊要有側檔）
-    ap.add_argument("--folds", type=int, nargs="+", required=True)  # 要評分的折
-    ap.add_argument("--out", required=True)  # 輸出資料夾
-    ap.add_argument("--max-games", type=int, default=20)  # 每位玩家最多評幾局
-    ap.add_argument("--min-games", type=int, default=5)  # 局數不足的玩家略過
-    ap.add_argument("--workers", type=int, default=10)  # CPU 特徵行程數
-    ap.add_argument("--shard", type=int, default=0)  # 本行程的分片編號
-    ap.add_argument("--nshards", type=int, default=1)  # 分片總數
-    ap.add_argument("--part-size", type=int, default=100)  # 每個分段的局數
-    ap.add_argument("--ckpt", default=str(CKPT))  # 主幹的檢查點（Human SL）
-    ap.add_argument("--model-config", default=None, help="random KataGo config instead of --ckpt (tests)")  # 測試用的隨機模型設定
-    ap.add_argument("--device", default="cuda")  # 評分用的裝置
-    ap.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
-    ap.add_argument("--allow-seen", action="store_true")  # 允許評等級頭看過的折（僅供診斷）
-    ap.add_argument("--opponent", action="store_true", help="score the opponent's moves (the other colour) instead of the target player's")  # 改評對手的落子
-    ap.add_argument("--game-keys", default=None, help="score only these games of each fold's selection (a CSV with a game_key column or one key "  # 只重評清單中的棋局
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以說明的第一行當描述
+    parser.add_argument("--heads", required=True)  # 等級頭權重（.pt，旁邊要有側檔）
+    parser.add_argument("--folds", type=int, nargs="+", required=True)  # 要評分的折
+    parser.add_argument("--out", required=True)  # 輸出資料夾
+    parser.add_argument("--max-games", type=int, default=20)  # 每位玩家最多評幾局
+    parser.add_argument("--min-games", type=int, default=5)  # 局數不足的玩家略過
+    parser.add_argument("--workers", type=int, default=10)  # CPU 特徵行程數
+    parser.add_argument("--shard", type=int, default=0)  # 本行程的分片編號
+    parser.add_argument("--nshards", type=int, default=1)  # 分片總數
+    parser.add_argument("--part-size", type=int, default=100)  # 每個分段的局數
+    parser.add_argument("--ckpt", default=str(CKPT))  # 主幹的檢查點（Human SL）
+    parser.add_argument("--model-config", default=None, help="random KataGo config instead of --ckpt (tests)")  # 測試用的隨機模型設定
+    parser.add_argument("--device", default="cuda")  # 評分用的裝置
+    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 分折表
+    parser.add_argument("--allow-seen", action="store_true")  # 允許評等級頭看過的折（僅供診斷）
+    parser.add_argument("--opponent", action="store_true", help="score the opponent's moves (the other colour) instead of the target player's")  # 改評對手的落子
+    parser.add_argument("--game-keys", default=None, help="score only these games of each fold's selection (a CSV with a game_key column or one key "  # 只重評清單中的棋局
                     "per line), e.g. the HD >= 2 games again into a patch directory that scripts/patch_scored.py merges (issue #42)")  # 例如 HD >= 2 的讓子局
-    a = ap.parse_args(argv)  # 解析參數
-    model = load_trunk(a.ckpt, a.model_config, "cpu")  # 先放在 CPU，等行程池 fork 之後才搬到 GPU
+    args = parser.parse_args(argv)  # 解析參數
+    model = load_trunk(args.ckpt, args.model_config, "cpu")  # 先放在 CPU，等行程池 fork 之後才搬到 GPU
     try:  # 等級頭或側檔有問題時改為回報錯誤
-        heads, meta, warnings = load_heads(a.heads, model, "cpu")  # 載入等級頭（第二階段的檔也載入微調的主幹）
-        check_unseen(meta, a.folds, a.allow_seen, a.out)  # 確認是折外評分
-        check_side(meta, a.opponent)  # 確認評分端相符
+        heads, meta, warnings = load_heads(args.heads, model, "cpu")  # 載入等級頭（第二階段的檔也載入微調的主幹）
+        check_unseen(meta, args.folds, args.allow_seen, args.out)  # 確認是折外評分
+        check_side(meta, args.opponent)  # 確認評分端相符
     except ValueError as e:  # 檢查不通過
         print(e, file=sys.stderr)  # 印出錯誤訊息
         return 2  # 結束碼 2 表示拒絕執行
     for w in warnings:  # 例如訓練程式碼版本不同
         print(f"WARNING: {w}", file=sys.stderr, flush=True)  # 印出警告
-    meta_heads = {"path": str(a.heads), **{k: meta.get(k) for k in HEADS_SUMMARY}}  # 要寫進評分紀錄的等級頭摘要
-    all_games, folds_df = player_games(), pd.read_csv(a.folds_csv)  # 訓練集所有棋局與分折表
-    pool = make_pool(a.workers, model.config)  # 在碰 CUDA 之前先 fork 行程池
-    model = model.to(a.device)  # 主幹搬到 GPU
-    heads = heads.to(a.device)  # 等級頭搬到 GPU
+    meta_heads = {"path": str(args.heads), **{k: meta.get(k) for k in HEADS_SUMMARY}}  # 要寫進評分紀錄的等級頭摘要
+    all_games, folds_df = player_games(), pd.read_csv(args.folds_csv)  # 訓練集所有棋局與分折表
+    pool = make_pool(args.workers, model.config)  # 在碰 CUDA 之前先 fork 行程池
+    model = model.to(args.device)  # 主幹搬到 GPU
+    heads = heads.to(args.device)  # 等級頭搬到 GPU
 
     def scorer(bins, globs, legal, target, colors, rows):  # 給 score_stream 的評分函式
         return score_positions(model, heads, bins, globs, legal, target, colors)  # 每手在 10 個等級頭下的 log p
 
     try:  # 不論成功與否都要關閉行程池
-        only = read_game_keys(a.game_keys) if a.game_keys else None  # 只重評的棋局清單
-        for fold in a.folds:  # 逐折評分
-            players = fold_players(all_games, folds_df, fold, max_games=a.max_games, min_games=a.min_games)  # 預設參數下與 results/scores 相同的選局
+        only = read_game_keys(args.game_keys) if args.game_keys else None  # 只重評的棋局清單
+        for fold in args.folds:  # 逐折評分
+            players = fold_players(all_games, folds_df, fold, max_games=args.max_games, min_games=args.min_games)  # 預設參數下與 results/scores 相同的選局
             if only is not None:  # 有指定清單時
                 players = restrict_players(players, only)  # 只留清單中的棋局
-            n_games, n_pos, secs = score_fold(fold, players, a.out, a.shard, a.nshards, a.part_size, pool, scorer, meta_heads, opponent=a.opponent)  # 評分這一折
+            n_games, n_pos, secs = score_fold(fold, players, args.out, args.shard, args.nshards, args.part_size, pool, scorer, meta_heads, opponent=args.opponent)  # 評分這一折
             print(f"fold {fold} done: {n_games} games, {n_pos} positions scored, {secs / 60:.1f} min", flush=True)  # 回報這一折完成
     finally:  # 收尾
         pool.close()  # 不再接受新工作

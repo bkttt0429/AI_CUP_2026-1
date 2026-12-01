@@ -70,12 +70,12 @@ STEPS = [  # 從 ct112 到最終檔的每一步，依時間順序
 FAILED = []  # 失敗的檢查；最後依它決定結束碼
 
 
-def check(ok, what, show=True):  # 記錄並印出一項檢查
-    if show or not ok:  # 要顯示或失敗時才印
-        print(f"  [{'ok' if ok else 'FAIL'}] {what}")  # 印出結果與說明
-    if not ok:  # 檢查失敗
+def check(passed, what, show=True):  # 記錄並印出一項檢查
+    if show or not passed:  # 要顯示或失敗時才印
+        print(f"  [{'ok' if passed else 'FAIL'}] {what}")  # 印出結果與說明
+    if not passed:  # 檢查失敗
         FAILED.append(what)  # 記下，最後決定結束碼
-    return ok  # 回傳結果，方便串接
+    return passed  # 回傳結果，方便串接
 
 
 def md5_ok(name, digest):  # md5 是否符合登記值
@@ -119,8 +119,8 @@ def apply(rows, edits, forward, label):  # 套用或還原一個步驟的改動
 
 
 def report(name, raw, write_dir):  # 核對一個檔的 md5，需要時寫出
-    d = hashlib.md5(raw).hexdigest()  # 算 md5
-    check(md5_ok(name, d), f"{name}: md5 {d} {'matches' if md5_ok(name, d) else 'DIFFERS FROM'} the registered {MD5[name]}"  # md5 必須符合登記值
+    md5_hex = hashlib.md5(raw).hexdigest()  # 算 md5
+    check(md5_ok(name, md5_hex), f"{name}: md5 {md5_hex} {'matches' if md5_ok(name, md5_hex) else 'DIFFERS FROM'} the registered {MD5[name]}"  # md5 必須符合登記值
           f" (Public {PUBLIC[name]})")  # 附上 Public 讀數
     if write_dir:  # 要寫出中間檔
         f = write_dir / f"submission_rank_{name}.csv"  # 輸出檔名
@@ -129,7 +129,7 @@ def report(name, raw, write_dir):  # 核對一個檔的 md5，需要時寫出
         else:  # 還不存在
             f.write_bytes(raw)  # 寫出
             print(f"    written {f}")  # 回報
-    return d  # 回傳 md5
+    return md5_hex  # 回傳 md5
 
 
 def main():  # 命令列進入點
@@ -138,12 +138,12 @@ def main():  # 命令列進入點
     for name in ("ct112", "ct116", "ct117", "ct118d", "ct118e"):  # 每個中間檔都可以另給一份
         ap.add_argument(f"--{name}", type=Path, default=None, help=f"a stored or rebuilt copy of {name} to compare")  # 保存或重建的副本
     ap.add_argument("--write", type=Path, default=None, help="write the rebuilt intermediate files here (never overwrites)")  # 寫出重建的中間檔
-    a = ap.parse_args()  # 解析參數
-    if a.write:  # 要寫出中間檔
-        a.write.mkdir(parents=True, exist_ok=True)  # 先建立目錄
+    args = ap.parse_args()  # 解析參數
+    if args.write:  # 要寫出中間檔
+        args.write.mkdir(parents=True, exist_ok=True)  # 先建立目錄
 
-    print(f"== the final file {a.final}")  # 第一段：最終檔本身
-    raw = Path(a.final).read_bytes()  # 讀原始位元組
+    print(f"== the final file {args.final}")  # 第一段：最終檔本身
+    raw = Path(args.final).read_bytes()  # 讀原始位元組
     final = parse(raw, "final file")  # 檢查格式並解析
     check(render(final) == raw, "final file: rewriting its rows gives the same bytes (no stray spaces or quotes)")  # 重寫後必須逐位元組相同
     report("ct118e_a2b4", raw, None)  # 核對最終檔的 md5
@@ -154,12 +154,12 @@ def main():  # 命令列進入點
     for name, src, entry, _, edits in reversed(STEPS):  # 從最後一步往回
         rows = apply(rows, edits, False, f"undo {name} -> {src}")  # 還原這一步
         built[src] = render(rows)  # 得到來源檔的位元組
-        report(src, built[src], a.write)  # 核對 md5，需要時寫出
+        report(src, built[src], args.write)  # 核對 md5，需要時寫出
 
     print("\n== forward: apply the steps from ct112 to the final file")  # 第三段：正向套用
-    if a.ct112:  # 用 --ct112 另給了一份 ct112（例如由模型輸出獨立重建的）
-        print(f"  ct112 taken from {a.ct112}")  # 回報來源
-        start = Path(a.ct112).read_bytes()  # 讀檔
+    if args.ct112:  # 用 --ct112 另給了一份 ct112（例如由模型輸出獨立重建的）
+        print(f"  ct112 taken from {args.ct112}")  # 回報來源
+        start = Path(args.ct112).read_bytes()  # 讀檔
         rows = parse(start, "given ct112")  # 檢查格式並解析
         check([q for q, _ in rows] == order, "given ct112: same question order as the final file")  # 題目順序必須與最終檔相同
         check(start == built["ct112"], "given ct112: identical to the ct112 rebuilt by the backward pass")  # 必須與反向還原的 ct112 相同
@@ -188,7 +188,7 @@ def main():  # 命令列進入點
     check(all(e118[q] == x for q, x in final if q.startswith("pub_q_")), "Public: all 400 answers identical to ct118e")  # Public 400 題與 ct118e 完全相同
 
     for name in ("ct112", "ct116", "ct117", "ct118d", "ct118e"):  # 另外給的保存副本
-        f = getattr(a, name)  # 對應的參數
+        f = getattr(args, name)  # 對應的參數
         if f and name != "ct112":  # ct112 已在正向那一段處理
             print(f"\n== stored copy of {name}: {f}")  # 回報
             got = Path(f).read_bytes()  # 讀檔

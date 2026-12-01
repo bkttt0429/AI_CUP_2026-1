@@ -40,17 +40,17 @@ def read_hd_table(path):  # 讀回 hd_table
     return t  # 回傳表格
 
 
-def signed_gap(hd, color):  # 有號的等級差距
+def signed_gap(hd_values, color):  # 有號的等級差距
     """The server's rank gap seen from the labelled player: +HD when they are the upper hand (actual colour W), -HD when
     the lower hand (B); 0 for an even game or an absent HD. Arrays in, array out."""
-    h = np.nan_to_num(np.asarray(hd, dtype=float), nan=0.0)  # 沒有 HD 視為 0
+    h = np.nan_to_num(np.asarray(hd_values, dtype=float), nan=0.0)  # 沒有 HD 視為 0
     sign = np.where(np.asarray(color, dtype=str) == "W", 1.0, -1.0)  # 執白為上手
     return h * sign  # 有號差距
 
 
-def game_hd_features(hd, color):  # 每局的 5 個讓子特徵
+def game_hd_features(hd_values, color):  # 每局的 5 個讓子特徵
     """[m, 5]: HD_FEATURE_NAMES of every game from its HD (NaN = absent) and the labelled player's actual colour."""
-    h = np.asarray(hd, dtype=float)  # HD 陣列
+    h = np.asarray(hd_values, dtype=float)  # HD 陣列
     known = np.isfinite(h)  # 有 HD 的局
     gap = signed_gap(h, color)  # 有號差距
     return np.column_stack([(known & (h == 0)).astype(float), (known & (h == 1)).astype(float), (known & (h >= 2)).astype(float),  # 互先、讓先、讓子三個指示欄

@@ -61,8 +61,8 @@ def parse_moves(sgf):  # 解析著手序列
     return moves  # 回傳著手清單
 
 
-def other_colour(c):  # 對方的顏色
-    return "W" if c == "B" else "B"  # 黑白互換
+def other_colour(color):  # 對方的顏色
+    return "W" if color == "B" else "B"  # 黑白互換
 
 
 def setup_and_moves(sgf):  # 取得讓子石與實際顏色的著手
@@ -91,5 +91,5 @@ def to_gtp(x, y, size=19):  # (x, y) 轉成 GTP 座標
     return f"{GTP_COLS[x]}{size - y}"  # 欄字母加上由下往上數的列號
 
 
-def from_gtp(s, size=19):  # GTP 座標轉成 (x, y)
-    return GTP_COLS.index(s[0].upper()), size - int(s[1:])  # 欄字母轉 x，列號換回由上往下的 y
+def from_gtp(gtp_coord, size=19):  # GTP 座標轉成 (x, y)
+    return GTP_COLS.index(gtp_coord[0].upper()), size - int(gtp_coord[1:])  # 欄字母轉 x，列號換回由上往下的 y

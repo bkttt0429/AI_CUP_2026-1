@@ -31,20 +31,20 @@ def read_moves(fold_dir):  # 讀入一折的逐手分數
     parts = completed_parts(fold_dir)  # 已完成的分段
     if not parts:  # 沒有任何已完成的分段
         raise FileNotFoundError(f"no finished parts in {fold_dir}")  # 停止並說明
-    frames, logps, rows, ts, offset = [], [], [], [], 0  # 收集清單與局列號位移
+    frames, logps, rows, move_index_parts, offset = [], [], [], [], 0  # 收集清單與局列號位移
     for s, k in parts:  # 逐段讀入
         csv_path, npz_path = part_paths(fold_dir, s, k)  # 兩個檔的路徑
         games = pd.read_csv(csv_path, dtype={"game_key": str, "player_id": str, "rank": str, "color": str}, keep_default_na=False)  # 局鍵、玩家、等級與顏色欄以字串讀入，且不把 "NA" 等字串當成缺值
         with np.load(npz_path, allow_pickle=False) as z:  # 安全讀取逐手陣列
             logps.append(z["logp"].astype(np.float32))  # 逐手 log p
             rows.append(z["game_row"].astype(np.int64) + offset)  # 轉成全域的局列號
-            ts.append(z["t"].astype(np.int64))  # 手數索引
+            move_index_parts.append(z["t"].astype(np.int64))  # 手數索引
         offset += len(games)  # 推進位移
         frames.append(games)  # 收集局表
     games = pd.concat(frames, ignore_index=True)  # 合併局表
     if not games["game_key"].is_unique:  # 同一局被評分多次
         raise ValueError(f"{fold_dir}: {int(games['game_key'].duplicated().sum())} games scored more than once")  # 拒絕
-    logp, game_row, t = np.concatenate(logps), np.concatenate(rows), np.concatenate(ts)  # 合併逐手陣列
+    logp, game_row, t = np.concatenate(logps), np.concatenate(rows), np.concatenate(move_index_parts)  # 合併逐手陣列
     order = np.lexsort((t, game_row))  # 先依局、再依手數排序
     return games, logp[order], game_row[order], t[order]  # 回傳排序後的結果
 
@@ -86,7 +86,7 @@ def per_rank_nll(logp_l1b, logp_hsl, rank_idx):  # 各等級的平均逐手 NLL
     rank has no moves."""
     rank_idx = np.asarray(rank_idx, dtype=np.int64)  # 每一手的真實等級
     out = {"l1b": [], "hsl_best": [], "hsl_best_profile": [], "hsl_pilot_peak": [], "n_moves": []}  # 各欄的清單
-    for k, lv in enumerate(LEVELS):  # 逐級處理
+    for k, level in enumerate(LEVELS):  # 逐級處理
         sel = rank_idx == k  # 這一級的手
         n = int(sel.sum())  # 手數
         out["n_moves"].append(n)  # 記下手數
@@ -99,7 +99,7 @@ def per_rank_nll(logp_l1b, logp_hsl, rank_idx):  # 各等級的平均逐手 NLL
         j = int(np.argmin(hsl))  # NLL 最低的剖面
         out["hsl_best"].append(float(hsl[j]))  # 最佳剖面的 NLL
         out["hsl_best_profile"].append(PROFILES[j])  # 最佳剖面的名稱
-        out["hsl_pilot_peak"].append(float(hsl[PROFILES.index(PILOT_PEAK[lv])]))  # pilot 峰值剖面的 NLL
+        out["hsl_pilot_peak"].append(float(hsl[PROFILES.index(PILOT_PEAK[level])]))  # pilot 峰值剖面的 NLL
     return out  # 回傳結果
 
 
@@ -148,21 +148,21 @@ def early_signal(l1b_dir, hsl_dir, folds):  # 彙整多折的早期訊號報告
     g_ranks = []  # 每局的等級
     players_by_rank = {lv: 0 for lv in LEVELS}  # 每級有 20 局題的玩家數
     for fold in folds:  # 逐折處理
-        games, a, b, game_row, _ = align_moves(l1b_dir, hsl_dir, fold)  # 逐手對齊兩套評分
+        games, logp_l1b, logp_hsl, game_row, _ = align_moves(l1b_dir, hsl_dir, fold)  # 逐手對齊兩套評分
         rank_idx = games["rank"].map(RANK_TO_IDX).to_numpy(dtype=np.int64)  # 每局的等級索引
-        lp_a.append(a)  # 收集 L1b 的逐手分數
-        lp_b.append(b)  # 收集 HSL 的逐手分數
+        lp_a.append(logp_l1b)  # 收集 L1b 的逐手分數
+        lp_b.append(logp_hsl)  # 收集 HSL 的逐手分數
         ranks.append(rank_idx[game_row])  # 每一手的等級
-        sa, ra, _ = question_sums(games, a, game_row)  # L1b 的 20 局題總和
-        sb, rb, _ = question_sums(games, b, game_row)  # HSL 的 20 局題總和
+        sa, ra, _ = question_sums(games, logp_l1b, game_row)  # L1b 的 20 局題總和
+        sb, rb, _ = question_sums(games, logp_hsl, game_row)  # HSL 的 20 局題總和
         assert np.array_equal(ra, rb)  # 兩邊選出的題目（以等級序列核對）必須相同
         q_sums["l1b"].append(sa)  # 收集 L1b 的題目總和
         q_sums["hsl"].append(sb)  # 收集 HSL 的題目總和
         q_ranks.append(ra)  # 收集題目的等級
         for k in ra:  # 逐題
             players_by_rank[LEVELS[k]] += 1  # 累計每級的玩家數
-        ga, _ = game_sums(games, a, game_row)  # L1b 每局的總和
-        gb, _ = game_sums(games, b, game_row)  # HSL 每局的總和
+        ga, _ = game_sums(games, logp_l1b, game_row)  # L1b 每局的總和
+        gb, _ = game_sums(games, logp_hsl, game_row)  # HSL 每局的總和
         g_sums["l1b"].append(ga)  # 收集 L1b 的單局總和
         g_sums["hsl"].append(gb)  # 收集 HSL 的單局總和
         g_ranks.append(rank_idx)  # 收集每局的等級

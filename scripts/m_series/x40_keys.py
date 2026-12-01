@@ -22,15 +22,15 @@ def main():  # 產生第 21–40 局的鍵清單與報告
     ap.add_argument("--report", required=True)  # 報告 JSON 的輸出路徑
     ap.add_argument("--max-games", type=int, default=40)  # 每位玩家取到排列的第幾局（預設 40）
     ap.add_argument("--base-games", type=int, default=20, help="the games already scored (positions 1..base of the permutation); the extra keys are base+1..max")  # 已評分的局數（預設為排列的前 20 局）
-    a = ap.parse_args()  # 解析參數
+    args = ap.parse_args()  # 解析參數
     games, folds = player_games(), pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 全部訓練對局與玩家分折表
     counts = games.groupby("player_id").size()  # 每位玩家的局數
     rep = {"players": int(len(counts)), "games": int(len(games)), "games_per_player_quantiles": {str(q): float(counts.quantile(q)) for q in (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99)},  # 報告：玩家數、局數、每人局數的分位數
-           "players_with_le_base_games": int((counts <= a.base_games).sum()), "players_with_ge_max_games": int((counts >= a.max_games).sum()), "base_games": a.base_games, "max_games": a.max_games, "folds": {}}  # 局數不超過 20／至少 40 的玩家數與設定
+           "players_with_le_base_games": int((counts <= args.base_games).sum()), "players_with_ge_max_games": int((counts >= args.max_games).sum()), "base_games": args.base_games, "max_games": args.max_games, "folds": {}}  # 局數不超過 20／至少 40 的玩家數與設定
     rows = []  # 鍵清單的各列
-    for f in (0, 1, 2, 3, 4):  # 折 0–4
-        base = fold_players(games, folds, f, max_games=a.base_games)  # 已評分的 20 局抽樣
-        wide = fold_players(games, folds, f, max_games=a.max_games)  # 同一個排列取到 40 局
+    for fold in (0, 1, 2, 3, 4):  # 折 0–4
+        base = fold_players(games, folds, fold, max_games=args.base_games)  # 已評分的 20 局抽樣
+        wide = fold_players(games, folds, fold, max_games=args.max_games)  # 同一個排列取到 40 局
         b = {r.player_id: list(r.game_keys) for r in base.itertuples()}  # 玩家→已評分的局鍵
         n_new, n_players = 0, 0  # 新增的局數與有新增的玩家數
         for r in wide.itertuples():  # 逐一玩家
@@ -40,14 +40,14 @@ def main():  # 產生第 21–40 局的鍵清單與報告
             if extra:  # 有新增局
                 n_players += 1  # 計入有新增的玩家
             for k in extra:  # 逐一新增局
-                rows.append({"fold": f, "player_id": r.player_id, "rank": r.rank, "game_key": k})  # 記下折、玩家、等級與局鍵
+                rows.append({"fold": fold, "player_id": r.player_id, "rank": r.rank, "game_key": k})  # 記下折、玩家、等級與局鍵
             n_new += len(extra)  # 累計新增局數
-        rep["folds"][str(f)] = {"players": int(len(wide)), "players_with_extra": n_players, "extra_games": n_new}  # 該折的玩家數與新增量
-    pd.DataFrame(rows).to_csv(a.out, index=False)  # 寫出給 --game-keys 用的 CSV
+        rep["folds"][str(fold)] = {"players": int(len(wide)), "players_with_extra": n_players, "extra_games": n_new}  # 該折的玩家數與新增量
+    pd.DataFrame(rows).to_csv(args.out, index=False)  # 寫出給 --game-keys 用的 CSV
     rep["extra_games_total"] = len(rows)  # 新增局的總數
-    Path(a.report).write_text(json.dumps(rep, indent=1))  # 寫出報告
+    Path(args.report).write_text(json.dumps(rep, indent=1))  # 寫出報告
     print(json.dumps(rep, indent=1))  # 同時印出報告
-    print("wrote", a.out)  # 回報輸出路徑
+    print("wrote", args.out)  # 回報輸出路徑
 
 
 if __name__ == "__main__":  # 直接執行時

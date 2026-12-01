@@ -63,10 +63,10 @@ def game_pmi_hist(logp):  # 一局的 pmi 直方圖
     return counts / len(lp)  # 換算成比例
 
 
-def fold_table(fold_dir, fn=game_shape, names=FEATURES):  # 一折每局的特徵表
-    """game_key, player_id, rank, n_moves and fn(per-move log p) -> `names` of every game of one scored fold (an l1b_score.py fold directory)."""
+def fold_table(fold_dir, feature_fn=game_shape, names=FEATURES):  # 一折每局的特徵表
+    """game_key, player_id, rank, n_moves and feature_fn(per-move log p) -> `names` of every game of one scored fold (an l1b_score.py fold directory)."""
     games, moves = read_moves(fold_dir)  # 讀取棋局表與逐手結果
-    rows = np.stack([fn(moves[k][1]) for k in games["game_key"]]) if len(games) else np.zeros((0, len(names)))  # 每局套用特徵函式
+    rows = np.stack([feature_fn(moves[k][1]) for k in games["game_key"]]) if len(games) else np.zeros((0, len(names)))  # 每局套用特徵函式
     out = pd.DataFrame(rows, columns=list(names))  # 特徵欄
     for c in ("n_moves", "rank", "player_id", "game_key"):  # 依序插到最前面
         out.insert(0, c, games[c].to_numpy())  # 結果的前四欄為 game_key、player_id、rank、n_moves

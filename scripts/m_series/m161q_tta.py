@@ -25,10 +25,10 @@ if __name__ == "__main__":  # 直接執行時
     ap = argparse.ArgumentParser()  # 建立只讀本檔兩個參數的解析器
     ap.add_argument("--seeds", default="0")  # 種子清單，以逗號分隔
     ap.add_argument("--name", default="S4t")  # 變體名，決定讀寫的 var 檔名
-    a_, _ = ap.parse_known_args()  # 只解析認得的參數，其餘留給 M124 的 main
-    seeds = [int(x) for x in a_.seeds.split(",")]  # 種子字串拆成整數清單
+    args, _ = ap.parse_known_args()  # 只解析認得的參數，其餘留給 M124 的 main
+    seeds = [int(x) for x in args.seeds.split(",")]  # 種子字串拆成整數清單
     t.main()  # 執行 M124 的八向平均，寫出 var_<name>.npz
-    V = np.load(base.CACHE / f"var_{a_.name}.npz")  # 讀回剛寫的變體檔
+    V = np.load(base.CACHE / f"var_{args.name}.npz")  # 讀回剛寫的變體檔
     C = V["protos"].shape[2]  # 候選玩家人數，取自原型陣列的第三維
     cen = np.zeros_like(V["protos"])  # 中心陣列，形狀與原型相同，先填 0
     has = np.zeros((len(seeds), 5, C), bool)  # 各種子、各網路哪些玩家有中心的遮罩
@@ -38,5 +38,5 @@ if __name__ == "__main__":  # 直接執行時
             assert "centres" in z.files, f"net {v} seed {s} has no centres"  # 確認輸出檔含學到的中心，沒有就停止
             cen[si, j] = z["centres"]  # 取出學到的中心
             has[si, j] = z["has_centre"]  # 取出哪些玩家有中心
-    np.savez(base.CACHE / f"var_{a_.name}c.npz", protos=cen, qvec=V["qvec"], has=has)  # 寫出以中心當原型的第二個來源
-    print(f"var_{a_.name}c written: centres of {len(seeds)} seed(s); players with a centre per network " + ", ".join(str(int(has[0, j].sum())) for j in range(5)), flush=True)  # 回報各網路有中心的玩家數
+    np.savez(base.CACHE / f"var_{args.name}c.npz", protos=cen, qvec=V["qvec"], has=has)  # 寫出以中心當原型的第二個來源
+    print(f"var_{args.name}c written: centres of {len(seeds)} seed(s); players with a centre per network " + ", ".join(str(int(has[0, j].sum())) for j in range(5)), flush=True)  # 回報各網路有中心的玩家數

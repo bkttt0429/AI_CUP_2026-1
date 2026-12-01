@@ -24,19 +24,19 @@ EDITS = {"pub_q_0286": ("A", "C"), "pub_q_0192": ("D", "B"), "pub_q_0103": ("B",
 def main():  # 由 ct118d 建出 ct118e
     rd = lambda f: {r["question_id"]: r["pred_rank"] for r in csv.DictReader(open(ROOT / f))}  # noqa: E731  讀成題號對答案的字典
     a116, a118 = rd("submission_rank_ct116.csv"), rd("submission_rank_ct118d.csv")  # ct116 與 ct118d 的答案
-    w = json.load(open(ROOT / "results/r_variants/m222_update.json"))  # M222 更新後各題的真值權重
+    weights = json.load(open(ROOT / "results/r_variants/m222_update.json"))  # M222 更新後各題的真值權重
     out = dict(a118)  # 輸出答案從 ct118d 出發
     S = np.array([[led.s(a, c) for c in range(10)] for a in range(10)])  # 計分矩陣（答案 x 真值）
     tot = 0.0  # 期望增益的累計
     for q, (old, new) in EDITS.items():  # 每一題改動
         assert a118[q] == old, (q, a118[q])  # 確認 ct118d 的原答案與預期相同
-        p = np.array([w[q].get(l, 0.0) for l in LEV])  # 這題各等級的真值權重
+        p = np.array([weights[q].get(l, 0.0) for l in LEV])  # 這題各等級的真值權重
         es = S @ p  # 每個答案在更新後的期望分數
         best = LEV[int(es.argmax())]  # 期望分數最高的答案
         assert best == new, (q, best, new)  # 新答案必須是更新後期望分數最高者
         out[q] = new  # 這題改成新答案
         tot += es[LEV.index(new)] - es[LEV.index(old)]  # 累計新答案相對原答案的期望增益
-        print(f"  {q}: ct116 {a116[q]:>2} | ct118d {old:>2} -> {new:>2}; weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(w[q].items(), key=lambda t: -t[1])[:3]) + f"; expected score {es[LEV.index(old)]:.3f} -> {es[LEV.index(new)]:.3f}")  # 印出各檔答案、前三個真值權重與期望分數
+        print(f"  {q}: ct116 {a116[q]:>2} | ct118d {old:>2} -> {new:>2}; weights " + " ".join(f"{k} {v:.2f}" for k, v in sorted(weights[q].items(), key=lambda t: -t[1])[:3]) + f"; expected score {es[LEV.index(old)]:.3f} -> {es[LEV.index(new)]:.3f}")  # 印出各檔答案、前三個真值權重與期望分數
     assert all(out[q] == a116[q] for q in a116 if not q.startswith("pub")), "a Private row changed"  # Private 列必須與 ct116 完全相同
     print(f"expected gain against ct118d under the update: {tot:+.2f} points ({tot / 400:+.4f}); Public answers that differ from ct116: {sum(out[q] != a116[q] for q in a116)}, from ct118d: {sum(out[q] != a118[q] for q in a116)}; Private rows identical to ct116")  # 回報期望增益與相對 ct116、ct118d 的差異題數
     path = ROOT / "submission_rank_ct118e.csv"  # 輸出檔 ct118e 的路徑
