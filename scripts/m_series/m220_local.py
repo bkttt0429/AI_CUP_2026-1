@@ -19,7 +19,6 @@ import csv  # 讀寫提交檔
 import hashlib  # 計算輸出檔的 md5
 import io  # 在記憶體中寫 CSV 以便比對
 import json  # 讀取 M210 的真值權重
-import math  # 數學函式（本檔沒有直接用到）
 import sys  # 命令列參數與模組搜尋路徑
 from pathlib import Path  # 處理檔案路徑
 

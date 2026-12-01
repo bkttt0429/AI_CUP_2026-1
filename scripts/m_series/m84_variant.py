@@ -296,7 +296,7 @@ def stage_wgrid():  # 階 W：融合權重以錨點分數選定
     (seeds 0-2) on the other three folds; primary = that cross-fitted choice vs M82's weight, M37 on seeds 0-2 and 6-8."""
     import torch  # 需要 GPU 的階段才匯入
     t0 = time.time(); log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
-    dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"]); C = len(players)  # 查詢表
+    dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, T = int(q["Q"]), int(q["T"]); C = len(players)  # 查詢表
     V = np.load(CACHE / "var_ref.npz"); protos = torch.as_tensor(V["protos"][0], device=dev); qvec = V["qvec"][0]; w5e = json.loads((M82 / "report.json").read_text())["weights"]["5e"]["matcher"]; grid = [w5e if g is None else g for g in WGRID]  # M82 的配對器；格點的 None 換成現行權重
     idx = np.concatenate([np.load(CACHE / f"idx_{k}of4.npy") for k in range(4)]); blk = np.concatenate([np.load(CACHE / f"block_{k}of4.npy") for k in range(4)]); order = np.argsort(idx); idx = idx[order]; b = np.zeros((len(grid), len(idx)), np.int64); m = np.zeros((len(grid), len(idx)))  # 區塊分數；每個權重各一組結果
     for i in range(0, len(idx), 2048):  # 每批 2,048 個查詢
@@ -332,7 +332,7 @@ def stage_cgrid(tag="C"):  # 階 C：合併版配對器加上權重交叉擬合
     anchors' score, cross-fitted over folds on seeds 0-2. Primary: that identifier vs M82's 5e, M37 on seeds 0-2 and 6-8."""
     import torch  # 需要 GPU 的階段才匯入
     t0 = time.time(); log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
-    var, members, ct_ = TAGS[tag]; dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, H, T = int(q["Q"]), int(q["H"]), int(q["T"]); C = len(players)  # 標記設定與查詢表
+    var, members, ct_ = TAGS[tag]; dev = "cuda"; q = np.load(CACHE / "queries.npz"); players, plab, excl, net = q["players"], q["plab"], q["excl"], q["net"]; Q, T = int(q["Q"]), int(q["T"]); C = len(players)  # 標記設定與查詢表
     V = np.load(CACHE / f"var_{var}.npz"); protos = torch.as_tensor(V["protos"][members], device=dev); qvec = V["qvec"][members]; grid = list(CGRID)  # 成員的原型、查詢向量與權重候選
     idx = np.concatenate([np.load(CACHE / f"idx_{k}of4.npy") for k in range(4)]); blk = np.concatenate([np.load(CACHE / f"block_{k}of4.npy") for k in range(4)]); order = np.argsort(idx); idx = idx[order]; b = np.zeros((len(grid), len(idx)), np.int64); m = np.zeros((len(grid), len(idx)))  # 區塊分數；每個權重各一組結果
     for i in range(0, len(idx), 2048):  # 每批 2,048 個查詢

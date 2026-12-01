@@ -10,7 +10,6 @@ and the keep decision of single-push probes (Bayes rule, prior signal rate PI, s
 import argparse  # 解析子命令與參數
 import json  # 讀寫帳本與解碼結果
 import math  # 指數與對數
-import sys  # 本檔未使用的匯入（保留原樣）
 from pathlib import Path  # 處理檔案路徑
 
 import numpy as np  # 陣列運算

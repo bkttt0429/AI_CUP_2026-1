@@ -21,7 +21,6 @@ import multiprocessing as mp  # 多行程平行解析棋譜
 import os  # 查詢 CPU 數與是否支援 fork
 import sys  # 讀取 --root 與調整模組搜尋路徑
 import time  # 記錄經過時間
-from collections import defaultdict  # 本檔未使用，維持原有的匯入
 from pathlib import Path  # 路徑處理
 
 import numpy as np  # 陣列運算
