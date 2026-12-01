@@ -233,6 +233,23 @@ def stage_eval(tag):  # 單一配對來源的評估（取代 5e 的配對器）
         finalize()  # 更新上傳指示與候選檔
 
 
+def source_scores(ids, C, dev, excl, net, src):  # 各配對來源的標準化分數（M84 的多來源評估與 M127 的融合讀出共用）
+    """回傳查詢 ids 在每個來源上的配對分數 [n, C]（在有效候選人上標準化、對成員取平均）與有效候選人遮罩。C、dev、excl、net、src 是呼叫端函式內的同名變數。"""
+    import torch  # 延後匯入：本模組在匯入時不載入 torch
+    ex = torch.as_tensor(excl[ids], device=dev); valid = torch.ones(len(ids), C, device=dev, dtype=torch.bool); r = torch.nonzero(ex >= 0)[:, 0]; valid[r, ex[r]] = False; nj = torch.as_tensor(net[ids], device=dev).long(); cnt = valid.sum(1, keepdim=True); out = []  # 排除本人後的有效遮罩、負責的網路與有效人數
+    for protos, qvec in src:  # 逐一來源
+        z = torch.zeros(len(ids), C, device=dev)  # 該來源的累加分數
+        for m in range(protos.shape[0]):  # 逐一成員
+            S = torch.zeros(len(ids), C, device=dev); qv = torch.as_tensor(qvec[m, ids].astype(np.float32), device=dev)  # 該成員的查詢向量
+            for j in range(5):  # 五個交叉擬合網路
+                s = nj == j  # 由網路 j 負責的查詢
+                if s.any():  # 有才計算
+                    S[s] = qv[s] @ protos[m, j].T  # 與原型的相似度
+            mu = (S * valid).sum(1, keepdim=True) / cnt; z += (S - mu) / (((S - mu) ** 2 * valid).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 在有效候選人上標準化後累加
+        out.append(z / protos.shape[0])  # 成員平均
+    return out, valid  # 各來源分數與有效遮罩
+
+
 def stage_eval_multi(tag):  # 多個配對來源的融合評估（M88 起）
     """M88: as stage_eval, for a fusion of the cached block with several matcher sources (MULTI[tag]); one weight per source, fitted on the
     held-out own games together with the block's."""
@@ -244,18 +261,7 @@ def stage_eval_multi(tag):  # 多個配對來源的融合評估（M88 起）
 
     def zs(ids):  # 各來源的配對器分數
         """Per source the matcher score of queries `ids` [n, C] (standardised over the valid candidates, averaged over the members) and the valid mask."""
-        ex = torch.as_tensor(excl[ids], device=dev); valid = torch.ones(len(ids), C, device=dev, dtype=torch.bool); r = torch.nonzero(ex >= 0)[:, 0]; valid[r, ex[r]] = False; nj = torch.as_tensor(net[ids], device=dev).long(); cnt = valid.sum(1, keepdim=True); out = []  # 排除本人後的有效遮罩、負責的網路與有效人數
-        for protos, qvec in src:  # 逐一來源
-            z = torch.zeros(len(ids), C, device=dev)  # 該來源的累加分數
-            for m in range(protos.shape[0]):  # 逐一成員
-                S = torch.zeros(len(ids), C, device=dev); qv = torch.as_tensor(qvec[m, ids].astype(np.float32), device=dev)  # 該成員的查詢向量
-                for j in range(5):  # 五個交叉擬合網路
-                    s = nj == j  # 由網路 j 負責的查詢
-                    if s.any():  # 有才計算
-                        S[s] = qv[s] @ protos[m, j].T  # 與原型的相似度
-                mu = (S * valid).sum(1, keepdim=True) / cnt; z += (S - mu) / (((S - mu) ** 2 * valid).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 在有效候選人上標準化後累加
-            out.append(z / protos.shape[0])  # 成員平均
-        return out, valid  # 各來源分數與有效遮罩
+        return source_scores(ids, C, dev, excl, net, src)  # 本體在本檔的 source_scores（重複函式合併後的共用版本）
     hq = np.arange(2 * Q, 2 * Q + H); hb = np.load(CACHE / "block_held.npy").astype(np.float32); zh = [x.cpu().numpy() for x in zs(hq)[0]]; truth = q["held_truth"]; w = ip.fit_weights([hb, *zh], truth); rnk = lambda F: (F > F[np.arange(H), truth][:, None]).sum(1)  # noqa: E731  在留出本人局上擬合區塊與各來源的權重
     acc = {}  # 留出局的命中
     for name, F in [(f"source{k} ({MULTI[tag][k][0]}) alone", zh[k]) for k in range(len(zh))] + [("fused", w[0] * hb + sum(w[k + 1] * zh[k] for k in range(len(zh))))]:  # 各來源單獨與融合後

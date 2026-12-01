@@ -35,7 +35,7 @@
 - 新增函式前先搜尋 `src/aicup/` 和既有程式，能重用就重用。
 - 共用的邏輯放 `src/aicup/`；`scripts/` 只放流程的進入點，`scripts/nano4/` 只放 Slurm 啟動腳本。不要從 `experiments/` 複製程式；要再用時搬回 `scripts/` 或 `src/`，並補上測試與註解。
 - 不留死碼、未使用的 import 或變數。
-- 最終流程既有的重複維持比賽時的程式，記錄在 `tools/duplicates_baseline.txt`；新的程式不得再新增重複。
+- 最終流程原有的重複函式已合併成共用函式（原處只留一行轉呼叫或別名，行為不變），`tools/duplicates_baseline.txt` 目前是空的；不得再新增重複。
 
 ## 6. 每行程式碼都要有中文註解（強制）
 

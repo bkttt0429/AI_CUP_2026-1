@@ -40,18 +40,7 @@ def fuse(tag):  # 一個識別器的融合分數讀出（--stage fuse，需 GPU�
     w = np.array(json.loads((RV / f"m84_{tag}_eval.json").read_text())["weights"]); n_src = len(src) + 1  # 評估時擬合的融合權重；來源數含五成分區塊
 
     def zs(ids):  # 一批查詢在各向量來源上的標準化相似度
-        ex = torch.as_tensor(excl[ids], device=dev); valid = torch.ones(len(ids), C, device=dev, dtype=torch.bool); r = torch.nonzero(ex >= 0)[:, 0]; valid[r, ex[r]] = False; nj = torch.as_tensor(net[ids], device=dev).long(); cnt = valid.sum(1, keepdim=True); out = []  # 排除查詢本人後的有效候選人；每個查詢負責的交叉擬合網路
-        for protos, qvec in src:  # 逐一來源
-            z = torch.zeros(len(ids), C, device=dev)  # 此來源的平均 z 分數
-            for m in range(protos.shape[0]):  # 逐一成員
-                S = torch.zeros(len(ids), C, device=dev); qv = torch.as_tensor(qvec[m, ids].astype(np.float32), device=dev)  # 相似度矩陣與查詢向量
-                for j in range(5):  # 五個交叉擬合網路
-                    s = nj == j  # 由網路 j 負責的查詢
-                    if s.any():  # 有這類查詢時
-                        S[s] = qv[s] @ protos[m, j].T  # 對該網路的原型計算相似度
-                mu = (S * valid).sum(1, keepdim=True) / cnt; z += (S - mu) / (((S - mu) ** 2 * valid).sum(1, keepdim=True) / cnt).sqrt().clamp(min=1e-12)  # 在有效候選人上標準化後累加
-            out.append(z / protos.shape[0])  # 成員平均
-        return out, valid  # 各來源的 z 分數與有效候選人遮罩
+        return mv.source_scores(ids, C, dev, excl, net, src)  # 本體在 m84_variant.py 的 source_scores（重複函式合併後的共用版本）
 
     def run(ids, block):  # 融合並讀出前 20 名與各來源的讀數
         n = len(ids); TV = np.zeros((n, 20), np.float32); b = np.zeros(n, np.int64); SR = np.zeros((n, n_src), np.uint8); SG = np.zeros((n, n_src), np.float32)  # 前 20 名分數、第一名、各來源對第一名的名次與差距

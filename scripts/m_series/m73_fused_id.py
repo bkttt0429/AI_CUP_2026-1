@@ -31,11 +31,7 @@ def raw_scores(i):  # 第 i 個查詢對全部候選人的五成分原始分數
     return np.stack([sc[c] for c in COMPS])  # [5, C]，每個成分一列
 
 
-def top2(x, ex):  # 取最高分的候選人與領先第二名的差
-    if ex >= 0:  # 有要排除的候選人（本人）
-        x = x.copy(); x[ex] = -np.inf  # 本人的分數設為負無限大
-    o = np.argpartition(-x, 1)[:2]; o = o[np.argsort(-x[o])]  # 取前兩名並排序
-    return int(o[0]), float(x[o[0]] - x[o[1]])  # 第一名索引與 margin
+top2 = ip.best_margin  # 取最高分的候選人與領先第二名的差：本體是 ident_pool 的 best_margin（M73、M81 共用；ident_pool 自己的 top2 是另一個函式）
 
 
 def score_chunk(idx):  # 一批查詢的融合與開局 top-1

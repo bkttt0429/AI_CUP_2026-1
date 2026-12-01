@@ -163,6 +163,27 @@ def build_model():  # 建立序列辨識網路
     return SeqID()  # 回傳新網路
 
 
+def embed_games(src, rows, subj, net, tb, D_OUT):  # 分批計算對局的單位向量（M88、M120、M161p、M161q 的訓練函式共用）
+    """以評估模式分批算出 src（訓練對局或測試對局的字典）中 rows 各局、主體顏色為 subj 的單位向量，算完切回訓練模式。net 是網路、tb 把陣列轉成 GPU 張量、D_OUT 是輸出維度，都由呼叫端的訓練函式傳入。"""
+    import torch  # 延後匯入：本模組在匯入時不載入 torch
+    net.eval(); out = np.zeros((len(rows), D_OUT), np.float32)  # 推論模式與輸出陣列
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不需梯度，以 bf16 計算
+        for i in range(0, len(rows), 1024):  # 每批 1,024 局
+            r = rows[i:i + 1024]; out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 前向後存回 CPU
+    net.train(); return out  # 切回訓練模式並回傳
+
+
+def evaluate_held(step, C, D_OUT, G, embed, h_truth, hk, is_held, log, owner, seen):  # 在留出本人局上量 top-1／5／20（M88、M120 的訓練函式共用）
+    """原型＝競賽玩家全部非留出局的向量和再單位化；回傳（評估結果, 原型）。step 以外的參數都是呼叫端訓練函式內的同名變數。"""
+    rows = np.flatnonzero(~is_held & (owner < C)); E = embed(G, rows, G["SUBJ"][rows]); Pm = np.zeros((C, D_OUT)); np.add.at(Pm, owner[rows], E); Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 原型＝競賽玩家全部非留出局的向量之和再單位化
+    S = embed(G, hk, G["SUBJ"][hk]) @ Pm.T; r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); res = {"step": step}  # 留出局對原型的相似度與正解的名次
+    for name, s in (("seen", seen), ("unseen", ~seen)):  # 看過與沒看過的玩家分開統計
+        if s.any():  # 有該類留出局才計算
+            res[name] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 局數與 top-1／5／20
+    log(f"  step {step}: held-out own games " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if k != "step"))  # 記錄評估結果
+    return res, Pm  # 評估結果與原型
+
+
 def stage_train(v, smoke):  # 訓練一個交叉擬合網路
     import torch  # 需要 GPU 的階段才匯入
     t0 = time.time(); log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附經過秒數的記錄函式
@@ -186,22 +207,12 @@ def stage_train(v, smoke):  # 訓練一個交叉擬合網路
 
     def embed(src, rows, subj):  # 分批計算對局的單位向量
         """Unit vectors of games `rows` of `src` (G or the test dict) with subject colours `subj`."""
-        net.eval(); out = np.zeros((len(rows), D_OUT), np.float32)  # 推論模式與輸出陣列
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不需梯度，以 bf16 計算
-            for i in range(0, len(rows), 1024):  # 每批 1,024 局
-                r = rows[i:i + 1024]; out[i:i + 1024] = net(tb(src["GL"][r]), tb(src["POS"][r].astype(np.int64)), tb(src["MOV"][r].astype(np.int64)), tb(src["LEN"][r].astype(np.int64)), tb(subj[i:i + 1024].astype(np.int64))).float().cpu().numpy()  # 前向後存回 CPU
-        net.train(); return out  # 切回訓練模式並回傳
+        return embed_games(src, rows, subj, net, tb, D_OUT)  # 本體在本檔的 embed_games（重複函式合併後的共用版本）
 
     hk = np.array([gidx[k] for k in q["qkey"][2 * int(q["Q"]):2 * int(q["Q"]) + int(q["H"])] if k in gidx]); h_truth = owner[hk]; seen = G["fold"][hk] != v  # 留出本人局、正解與「看過的玩家」標記
 
     def evaluate(step):  # 在留出本人局上量 top-1／5／20
-        rows = np.flatnonzero(~is_held & (owner < C)); E = embed(G, rows, G["SUBJ"][rows]); Pm = np.zeros((C, D_OUT)); np.add.at(Pm, owner[rows], E); Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 原型＝競賽玩家全部非留出局的向量之和再單位化
-        S = embed(G, hk, G["SUBJ"][hk]) @ Pm.T; r = (S > S[np.arange(len(hk)), h_truth][:, None]).sum(1); res = {"step": step}  # 留出局對原型的相似度與正解的名次
-        for name, s in (("seen", seen), ("unseen", ~seen)):  # 看過與沒看過的玩家分開統計
-            if s.any():  # 有該類留出局才計算
-                res[name] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 局數與 top-1／5／20
-        log(f"  step {step}: held-out own games " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if k != "step"))  # 記錄評估結果
-        return res, Pm  # 評估結果與原型
+        return evaluate_held(step, C, D_OUT, G, embed, h_truth, hk, is_held, log, owner, seen)  # 本體在本檔的 evaluate_held（重複函式合併後的共用版本）
     hist = []; net.train(); ar = np.arange(P_EP); tl = 0.0; ta = 0.0; t_last = time.time()  # 評估紀錄、損失與命中的累計
     for step in range(start, steps):  # 訓練迴圈（可由檢查點續跑）
         pl = rng.choice(tp, P_EP, replace=False) if not n_ext else np.concatenate([rng.choice(tp_ext, n_ext, replace=False), rng.choice(tp_own, P_EP - n_ext, replace=False)]); u = rng.random((P_EP, W)); u[np.arange(W)[None] >= cnt[pl][:, None]] = 2.0; rows = tab[pl[:, None], np.argsort(u, axis=1)[:, :M_EP]].reshape(-1)  # 抽 256 位玩家（含外部配額），每人隨機取 8 局

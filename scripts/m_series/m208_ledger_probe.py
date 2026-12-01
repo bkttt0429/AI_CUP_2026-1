@@ -62,6 +62,18 @@ def solve(qs, cand, obs, prior, counts=None, fix=None, time_limit=120):  # 求�
     return {q: c for (q, c), v in zip(var, res.x) if v > 0.5}, float(cost @ np.round(res.x))  # 回傳各題真值與總成本
 
 
+def truth_weights(q, qs, cand, obs, cnt, prior):  # 一題各候選真值的權重（M208、M211 共用）
+    """逐一固定題目 q 的候選真值求最便宜的聯立解，權重＝exp(-成本差) 再正規化；全部不可行時回傳空字典。prior 是合併後驗（先驗），由呼叫端傳入。"""
+    w = {}  # 各真值的最低成本
+    for c in cand[q]:  # 每個候選真值
+        a_, cost = solve(qs, cand, obs, prior, cnt, fix=(q, c), time_limit=90)  # 固定這個真值求最便宜的聯立解
+        if isinstance(a_, dict):  # 可行時
+            w[c] = cost  # 記下成本
+    if not w:  # 全部不可行
+        return {}  # 沒有權重
+    m = min(w.values()); w = {c: math.exp(-(v - m)) for c, v in w.items()}; t = sum(w.values()); return {c: v / t for c, v in w.items()}  # 權重＝exp(-成本差)，正規化後回傳
+
+
 def main():  # 主流程：把探測讀數與組成併進帳本聯立求解
     z = np.load(ROOT / "results/r_variants/m163_test_posterior_ct112.npz", allow_pickle=True); prior = {str(q): np.maximum(p / p.sum(), 1e-6) for q, p in zip(z["qid"], z["learned"].astype(float))}  # 先驗＝ct112 背後的合併後驗
     up = {**led.KNOWN_SCORES, **json.load(open(led.LEDGER))}; qs0, cand0, obs0 = led.build(up, prior); m0, c0 = solve(qs0, cand0, obs0, prior); assert isinstance(m0, dict), "the ledger without the probes is not feasible"  # 既有的上傳帳本先求一次（必須可行）
@@ -78,14 +90,7 @@ def main():  # 主流程：把探測讀數與組成併進帳本聯立求解
               "1D -> A push (8)": [q for q in pub if c9[q] == 4 and c28[q] == 3]}  # 以及 1D→A 推移的題
 
     def profile(q, qs, cand, obs, cnt):  # 一題各候選真值的權重
-        w = {}  # 各真值的最低成本
-        for c in cand[q]:  # 每個候選真值
-            a_, cost = solve(qs, cand, obs, prior, cnt, fix=(q, c), time_limit=90)  # 固定這個真值求最便宜的聯立解
-            if isinstance(a_, dict):  # 可行時
-                w[c] = cost  # 記下成本
-        if not w:  # 全部不可行
-            return {}  # 沒有權重
-        m = min(w.values()); w = {c: math.exp(-(v - m)) for c, v in w.items()}; t = sum(w.values()); return {c: v / t for c, v in w.items()}  # 權重＝exp(-成本差)，正規化後回傳
+        return truth_weights(q, qs, cand, obs, cnt, prior)  # 本體在本檔的 truth_weights（重複函式合併後的共用版本）
     rep = {}  # 報告
     for gname, qg in groups.items():  # 每個題組
         print(f"\n== {gname}: truth weights (ledger + probes | + composition); the answer of ct112; the pooled posterior alone")  # 題組標題

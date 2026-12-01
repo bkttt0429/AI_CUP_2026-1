@@ -34,6 +34,16 @@ def rule75u(P, Ls):  # 套用 ct75u 規則（供其他實驗匯入）
     return d0, d  # 回傳基礎決策與 ct75u 規則決策
 
 
+def compose_rules(P, LQ, l28, locked):  # 重現 ct44 與 ct75u 的手工組成規則（M129、M137b、M137f 的建檔流程共用）
+    """P 是基礎機率、LQ 是各來源的每題證據；回傳（ct44 規則的答案, ct75u 規則的答案）。l28 是 ct28 的答案、locked 是 ct28 鎖定題的遮罩，由呼叫端傳入。"""
+    dR, dA = {}, {}  # 各來源的邊界區決策與全域決策
+    for name in LQ:  # 逐一來源
+        d0, da, dr, _, region = mb.decisions(P, LQ[name], 0.5, 3.0, 0.6); dR[name] = np.where(locked, l28, dr); dA[name] = np.where(locked, l28, da)  # 邊界區決策；鎖定題固定為 ct28 的答案
+    base = np.where(locked, l28, d0); d44 = dR["v44"]; keep = d44 != base; fin = np.where(keep, d44, np.where(dR["v3"] == dR["v5"], dR["v5"], d44)); vR = np.stack([dR[k] for k in FIVE]); vA = np.stack([dA[k] for k in FIVE])  # 起點＝ct44 的答案，ct44 沒改的題在 v3、v5 一致時採 v5；五個投票來源的兩種決策疊成陣列
+    rev = keep & (vR == vR[0]).all(0) & (vR[0] != d44); out = ~region & ~keep & ~locked & (vA == vA[0]).all(0) & (vA[0] != base); fin[rev] = vR[0][rev]; fin[out] = vA[0][out]  # ct44 改過的題五票一致反對時改用該票；未改過的題在邊界區外五票一致時改答案
+    return d44, fin  # 回傳 ct44 與 ct75u 規則的答案
+
+
 def main():  # 命令列進入點
     ap = argparse.ArgumentParser(); ap.add_argument("--proba", default="results/r_variants/m107_proba.npz"); a_ = ap.parse_args(); Z = np.load(ROOT / a_.proba)  # 讀入 M107 各臂的驗證機率
     V, T, key_pid, used = b.sources(["5e", "SP", "SP2e", "S2", "S3c", "S3"]); Fd = {}  # 讀入各識別器的輸出

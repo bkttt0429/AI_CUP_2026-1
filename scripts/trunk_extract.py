@@ -34,7 +34,7 @@ from aicup.humansl import load_humansl  # noqa: E402  載入 Human SL 網路
 from aicup.l1b import load_heads, neutral_rows, trunk_features  # noqa: E402  匯入 L1b 等級頭、中性 metadata 與主幹輸出
 from aicup.ladder import FOLDS_CSV  # noqa: E402  預設的玩家分折表
 from aicup.pilot import start_state  # noqa: E402  建立開局局面（含讓子石）
-from aicup.scoring import fold_players, load_games, part_paths, player_games, read_game_keys, restrict_players, resume_plan  # noqa: E402  與評分相同的選局與分段續跑
+from aicup.scoring import fold_players, load_games, make_features, part_paths, player_games, read_game_keys, restrict_players, resume_plan  # noqa: E402  與評分相同的選局與分段續跑
 from aicup.sgf import setup_and_moves  # noqa: E402  讓子修正後的重播方式
 
 CKPT = ROOT / "models" / "katago" / "b18c384nbt-humanv0.ckpt"  # 原始 humanv0 檢查點
@@ -77,8 +77,7 @@ def check_trunk_meta(fold_dir, info):  # 確保一個資料夾只放同一個主
 
 def init_worker(config):  # 程序池的初始化函式
     global _FEATURES  # 設定本程序的全域特徵器
-    from katago.game.features import Features  # 在 worker 內匯入
-    _FEATURES = Features(config, 19)  # 每個 worker 建一次 19 路的特徵器
+    _FEATURES = make_features(config)  # 每個 worker 建一次 19 路的特徵器（建立方式與 aicup.scoring 相同）
 
 
 def replay(task):  # 在 worker 中重播一局
