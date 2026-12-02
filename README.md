@@ -73,7 +73,7 @@ bash scripts/join_trunk_parts.sh     # 接回切成三段的微調主幹權重�
 - 官方資料置於 `data/training/`（訓練集 v1.1）與 `data/tests/`（測試集），不隨儲存庫散布。
 - 計算一律以 `sbatch scripts/nano4/run.sbatch <指令>` 送至計算節點；8 張 GPU 的分片以 `bash scripts/nano4/shards.sh 8 <指令>` 執行。Slurm 日誌寫在 `logs/nano4/`（`setup.sh` 會建立）。
 - `scripts/m_series/` 的啟動腳本與部分程式含比賽時叢集上的絕對路徑（`/home/u2507115/BK_AICUP_2026-1`、`/home/u2507115/.cache/report_audit`、`/work/u2507115/...`；`BK_AICUP_2026-1`、`BK_AICUP_2026-2` 是兩個儲存庫當時的資料夾名稱），於其他環境執行時須改為自己的路徑。
-- 規則檢查：`bash tools/run_checks.sh --all`（中文註解、重複函式、封存區、文件規則、ruff、pytest；見 [AGENTS.md](AGENTS.md) 第 7 節）。
+- 規則檢查：`bash tools/run_checks.sh --all`（中文註解、行長與函式長度、重複函式、封存區、文件規則、ruff、pytest；見 [AGENTS.md](AGENTS.md) 第 7 節）。
 
 ## 3. 流程與各模組的輸入、輸出
 
