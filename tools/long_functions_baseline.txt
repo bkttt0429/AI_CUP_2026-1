@@ -1,0 +1,26 @@
+# 既有的過長函式（AGENTS.md 第 6 節）：檔案<TAB>限定名稱<TAB>行數上限；這些函式不可再變長
+# 只會變小：--write-baseline 只調低上限、刪掉已不超過的函式，不會加入新的長函式
+scripts/m_series/ident_pool.py	main	167
+scripts/m_series/m105_voters.py	main	109
+scripts/m_series/m112_idaug.py	run_variant	172
+scripts/m_series/m120_seqid_sym.py	train_one	172
+scripts/m_series/m123_lookalike_sym.py	main	173
+scripts/m_series/m129_bundle2.py	main	256
+scripts/m_series/m137b_build.py	main	190
+scripts/m_series/m137f_build2.py	main	185
+scripts/m_series/m141_opp_lookalike.py	main	211
+scripts/m_series/m161p_prod.py	train_one	246
+scripts/m_series/m161q_prod.py	train_one	254
+scripts/m_series/m163_pool.py	main	256
+scripts/m_series/m164_ident.py	main	160
+scripts/m_series/m73_fused_id.py	main	111
+scripts/m_series/m81_tactic_id.py	stage_score	117
+scripts/m_series/m82_cond_id.py	stage_score	144
+scripts/m_series/m84_variant.py	stage_embed	177
+scripts/m_series/m86_bundle.py	main	104
+scripts/m_series/m88_seqid.py	stage_train	157
+scripts/predict_submission.py	main	121
+scripts/trunk_predict.py	predict	173
+scripts/trunk_seq_check.py	train	432
+src/aicup/l1btrain.py	train_heads	195
+src/aicup/strength.py	train_strength_head	172

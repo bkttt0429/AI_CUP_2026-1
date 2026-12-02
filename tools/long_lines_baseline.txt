@@ -1,0 +1,666 @@
+# 既有的過長程式行（AGENTS.md 第 6 節）：檔案<TAB>程式文字的雜湊<TAB>開頭預覽；同樣內容出現幾次就列幾次
+# 只會變小：--write-baseline 只刪掉已修好的行，不會加入新的長行
+scripts/build_ct118e_a2b4.py	5887b3160f310d53	This is the script that wrote submission_rank_ct118e_a2b4.cs
+scripts/fit_fused_model.py	000bca0ff7d0cd50	fused_opp_diff_hd_avg) and the per-question probabilities ta
+scripts/fit_fused_model.py	125983476a6050e6	"""({"fused": MLP, "hsl": MLP[, "fused_opp": MLP[, "fused_op
+scripts/fit_fused_model.py	1517515401628504	training folds with the fold-0 checks' protocol; opp_dirs {m
+scripts/fit_fused_model.py	3628567787ce556e	fit (the fold's opponent features come from the same model a
+scripts/fit_fused_model.py	5ce26c79d1b83dec	"spend another look at fold 0, e.g. the same feature set on 
+scripts/fit_fused_model.py	8a9060bc3f3f3a13	the fused_opp_diff_hd one (64 features: + aicup.handicap's f
+scripts/fit_fused_model.py	8accbc39ba2010d7	With --opp NAME:OPP_SCORES_DIR --diff (issue #25) the docume
+scripts/fit_fused_model.py	afdcd3731f61e9b8	(fused_opp_diff_state) and the default output is rank_model_
+scripts/fit_fused_model.py	bc7c4238edd0c76c	With --opp ... --diff --hd-table HD_TABLE_CSV (issue #47; sc
+scripts/fit_fused_model.py	cf9ea7b09c720cc2	that must not spend another look at fold 0, such as the curr
+scripts/fit_fused_model.py	e227a2f108c8405f	--no-fold0 skips the fold-0 check altogether (fold0_check.sk
+scripts/fit_fused_model.py	f4011938b1a1a0bc	f"{check['fold0_models']} only -- the submission's average o
+scripts/fit_fused_model.py	fb389b475a467831	table also carries fused_opp_diff_hd_* and fused_opp_diff_hd
+scripts/hd_check.py	28c283af6cc35279	features (fused_opp_hd, 61). Protocol as experiments/hist_ch
+scripts/hd_check.py	2f63d67c20fbb717	five means (hd_even, hd_sente, hd_stones, hd_gap_up, hd_gap_
+scripts/hd_check.py	31cec729ef602dba	equal), so it is label-side information like the opponent ch
+scripts/hd_check.py	437280bf6dafead3	(3) > 0 in >= 3 of 4 folds, (4) >= 0.005): fused_opp_diff_hd
+scripts/hd_check.py	5ebc1afab0cbe30a	"""The four feature sets of `questions`: fused_opp (56), fus
+scripts/hd_check.py	768605b75bf951a8	colour, W = upper hand) that are appended to the 59 fused_op
+scripts/hd_check.py	7f0b7786465b03df	fused_opp_diff_hd vs fused_opp_hd, fused_opp_diff vs fused_o
+scripts/hd_check.py	abfaa4dba7c53050	python -I scripts/hd_check.py --l1b results/l1b/scores3 resu
+scripts/hd_check.py	af94b0dc6f94e48e	player bootstrap): fused_opp must reproduce 0.6735 and fused
+scripts/hd_check.py	d570bf3a247417b9	score on the questions without any HD game / with 讓先 only / 
+scripts/hd_check.py	eb198bf63b745d6d	The server's handicap is set from the two players' ranks (HD
+scripts/hd_check.py	fde1ecafbe9311e3	residual (predicted - true rank index) with the question's s
+scripts/hd_table.py	06b4f2eca3c06e78	(dataset v1.1; hd empty for a v1.0 record). Read once by scr
+scripts/hd_table.py	dfefd0b3dc6141fa	"""Write the HD table of the training set (issue #42): game_
+scripts/l1b_build_cache.py	77bc4334852e914e	"""Write the unfinished parts of this shard; returns the num
+scripts/l1b_build_cache.py	f9d703d3b4491c92	--opponent (issue #33, the opponent-head route): the positio
+scripts/l1b_cv.py	4ab280487ea424ec	python -I scripts/l1b_cv.py --l1b results/l1b/scores results
+scripts/l1b_opp_check.py	cc8234cfa554a60b	"""Do the opponent's moves add evidence? Folds 1-4 CV of the
+scripts/l1b_score.py	041376939b49f57b	moves: they read the labelled player's rank off the opponent
+scripts/l1b_score.py	5a4e74b4066f4d04	the moves of the target player's opponent instead (the other
+scripts/l1b_score.py	662e267acf75eceb	"""ValueError when heads trained on the opponent's positions
+scripts/l1b_score.py	67ae788caa9bff5e	bash scripts/nano4/shards.sh 8 python -I scripts/l1b_score.p
+scripts/l1b_score.py	75fc2d0b89ffa5a8	"per line), e.g. the HD >= 2 games again into a patch direct
+scripts/l1b_score.py	a16a3b1b06cd0b4b	"""Score one fold's pending parts into out/fold{F}; returns 
+scripts/m_series/ens_compare.py	46612e342af0c045	"""Ensemble-level adoption check (sections 4L.4 / 4M): the p
+scripts/m_series/ens_compare.py	48fe8ebaea16681b	--sizes restricts the evaluation to questions of those sizes
+scripts/m_series/ens_compare.py	588c77c6b335a44a	python -I scripts/m_series/ens_compare.py --old C T --new C-
+scripts/m_series/ens_compare.py	5c1201862fd9f3bf	`--old` arms' members over the given seeds, folds 1-4, expec
+scripts/m_series/ens_compare.py	9acb08f0c9b2d5fd	bound > 0, (3) >= 3 of 4 folds > 0, (4) diff >= 0.005. Also 
+scripts/m_series/ens_compare.py	e6cd4c7585471bf0	arms' seeds; with unequal arm lists or seed lists only the c
+scripts/m_series/ident_pool.py	060f404eda246db7	"""(mark, opening keys [t,4], style features [31], local ids
+scripts/m_series/ident_pool.py	0ec224d0e09ba28f	f"{A_correct.mean():.3f}, by n group {json.dumps({k: round(v
+scripts/m_series/ident_pool.py	24a38e094f47315f	"""One weight per component: maximise the multinomial log-li
+scripts/m_series/ident_pool.py	4bb0b50d8e654596	the gate file and ct7 submission are looked up under --root 
+scripts/m_series/ident_pool.py	4fa493ac1ecf3ba3	spawn multiprocessing; data under --root (data/training/trai
+scripts/m_series/ident_pool.py	546c4fc34ae9e5c6	their other games -> top-1 by component / fused, margin, cor
+scripts/m_series/ident_pool.py	80aeea8ffcd88ac6	python -I scripts/m_series/ident_pool.py --out results/r_var
+scripts/m_series/ident_pool.py	84c0e8260fd74cf0	p(mv | full) = (n(full, mv) + a_full p(mv | black)) / (n(ful
+scripts/m_series/ident_pool.py	8a6e230cb1abb855	orientation, HD class), each a per-player model fitted on th
+scripts/m_series/ident_pool.py	b279682dd8c38b8a	test questions whose player is in the pool, per n (A margins
+scripts/m_series/ident_pool.py	be48815ea432a76c	"""aicup_pid.style.StyleModel vectorised over players, means
+scripts/m_series/ident_pool.py	c0465a5cde4b9910	Outputs: --out JSON, <out>.gate.npz and <out>.test.npz (read
+scripts/m_series/ident_pool.py	cb08e86305d91d52	"""The record mark of the target's stones: the actual colour
+scripts/m_series/ident_pool.py	ce5bd6a0e096b81c	A  in-pool gate: the 4,000 inner held-out questions' games (
+scripts/m_series/ident_pool.py	d3f59afcf59ecddf	(a game whose target mark is W is colour-swapped; separate p
+scripts/m_series/ident_pool.py	dbf25fe48db0c788	C  test: all games -> the 800 test questions' fused scores, 
+scripts/m_series/ident_pool.py	fefb02bdedf983e9	B  out-of-pool gate: the 788 players leave entirely -> the m
+scripts/m_series/m103_stability.py	04fe74b70f10e9c3	composition rules against "shared with SP" (ct75s's rule). T
+scripts/m_series/m103_stability.py	369a6d54252e0ace	f"{int((~pub[sel]).sum())}); group of the Public ones: A = a
+scripts/m_series/m103_stability.py	66617f818658de43	the reference recipe (bundle v5: SP2e + encoder + class-cond
+scripts/m_series/m103_stability.py	9992b95f0c5f5c50	(SP = M88 nets + matcher, S2 = M90 seed 0 alone, S3c = seed-
+scripts/m_series/m103_stability.py	c38076d13e73b91c	f"worse {float((gain[s] < 0).mean()):.3f}; mean gain {float(
+scripts/m_series/m103_stability.py	c90dccb4cad10f5f	loo       the share of leave-one-game-out versions of the qu
+scripts/m_series/m103_stability.py	cb30d1d065748074	above ct44 on the Public half while the changes of a single 
+scripts/m_series/m103_stability.py	d434c3aabc4cc206	f"{int((keep & (df.group == 'C')).sum())}/8; Private: of the
+scripts/m_series/m103_stability.py	d526928150070d83	"""Section 4M M103 (2026-11-13, report only): which new chan
+scripts/m_series/m103_stability.py	ed17076645792021	CV under the test rules (as m90_testmimic.py): precision and
+scripts/m_series/m105_voters.py	0c029349f239ce83	f"probability of a reading not below ct75u: {sum(r['weight']
+scripts/m_series/m105_voters.py	1f0b708be7cd85d7	Voters = recipes with bundle v5's four switches (encoder, cl
+scripts/m_series/m105_voters.py	20eb892b90d9a3e0	f"{df['diff']:+.4f} [{df['ci95'][0]:+.4f}, {df['ci95'][1]:+.
+scripts/m_series/m105_voters.py	7a0e05696a8b99dd	(b) outside the boundary region (not changed by ct44): at le
+scripts/m_series/m105_voters.py	a6a704e71b4bf365	f"{float((g_[selected] > 0).mean()):.3f}, worse {float((g_[s
+scripts/m_series/m105_voters.py	abd2924a720cd73f	(a) questions the ct44 recipe changed: at least tr of the te
+scripts/m_series/m105_voters.py	b6f7a9fb27b466ef	CV under the test rules. Thresholds picked on one half of th
+scripts/m_series/m105_voters.py	b8944d47c610f483	(unanimity of SP, SP2e, S2, S3c, S3); seeds 6-8 reuse the pi
+scripts/m_series/m105_voters.py	bed3e726639feeda	>= 0.0010 on both seed sets. If it passes: ct75v with the th
+scripts/m_series/m105_voters.py	eac3a8aa391425de	"""Test-side density ratio of one identifier, as m86_bundle.
+scripts/m_series/m110_fusion.py	6e2278a2d40574d9	on fold halves (seeds 0-2; seeds 6-8 reuse the picks). Regis
+scripts/m_series/m110_fusion.py	73529a42579aa908	"""base_proba 是基礎機率、recipe_evidence 是各來源的每題證據；回傳（ct44 規則的答案,
+scripts/m_series/m110_fusion.py	7980b8e48804a79a	The probe's question probabilities (m107 --save-proba) are p
+scripts/m_series/m110_fusion.py	ecc60611cbf347a7	architecture, competition players only), M37. Report: each a
+scripts/m_series/m112_idaug.py	1539324f64d1ac9e	Diagnosis (logs of M90 / M101): on the training games the ne
+scripts/m_series/m112_idaug.py	53830870c52def15	f"{res['top5']:.3f} / {res['top20']:.3f}; among 256 random p
+scripts/m_series/m112_idaug.py	6863b403ab016ce7	"""[8, 363]: the eight board symmetries on the point index (
+scripts/m_series/m112_idaug.py	730b82f530a8f1f5	the same players stop improving after 5,000-10,000 steps (to
+scripts/m_series/m112_idaug.py	a969e62b4018c0f0	Evaluation as in m88_seqid.py: held-out own games of the tra
+scripts/m_series/m112_idaug.py	c3534a532b96c9a4	f"{x.get('top20', float('nan')):.3f} (train {x['train_episod
+scripts/m_series/m112_idaug.py	d39a03258c31c1f2	Here: the all-players network (-1), seed 3, 20,000 steps (th
+scripts/m_series/m112_idaug.py	f50e92e06569e9b1	crop     every presentation is a random window of that many 
+scripts/m_series/m120_diag_mass.py	7ee8fc6198875d70	Per identifier (the m84_<tag>_val.npz files): the estimated 
+scripts/m_series/m120_diag_mass.py	b6edfd8d5e38f7b6	(sum over the margin bands of max(share_b - nominal_b, 0), b
+scripts/m_series/m120_diag_mass.py	d2b75dd90621ec8a	f"{mass[2]:.4f}  {row['q90']:.4f}  {row['q98']:.4f}   {row['
+scripts/m_series/m120_diag_mass.py	df2b478320c5b952	(label of the identified candidate minus the target's label:
+scripts/m_series/m120_seqid_sym.py	0f74a2cfd51c6e96	M112: one random board symmetry of the move coordinates per 
+scripts/m_series/m120_seqid_sym.py	1d740b0d12d5da81	(m112_idaug.py's layout). Checkpoints (resume) go to /work/u
+scripts/m_series/m120_seqid_sym.py	7ac8eca3895a1128	1,000,000 games) with that one change in the training step, 
+scripts/m_series/m120_seqid_sym.py	a50187ee45f285c8	"""Unit vectors of games `rows` of `src` (G or the test dict
+scripts/m_series/m120_seqid_sym.py	af805373975bb0c8	net -1 sees everyone), the same outputs (out_<tag>.npz: prot
+scripts/m_series/m120_seqid_sym.py	bde711d81603758f	the opening of that share of an episode's games hidden (firs
+scripts/m_series/m120_seqid_sym.py	c1e2a9d30e567f36	"(all = the all-players network -1: a token that starts with
+scripts/m_series/m120_seqid_sym.py	c636c2f6778a937b	points -> the padding point; the other session's --drop-open
+scripts/m_series/m120_seqid_sym.py	c8cf51fc409f9263	"""m88_seqid.stage_train for network v and one seed, with a 
+scripts/m_series/m120_seqid_sym.py	ffc08b8804297852	python -I scripts/m_series/m120_seqid_sym.py --merge 0,1,2  
+scripts/m_series/m121_sym_anchor_test.py	169d6f3c85a5a278	f"{fs('v44').mean():.4f}, v5 recipe {fs('v5').mean():.4f}, v
+scripts/m_series/m121_sym_anchor_test.py	1a052c8d6d9d953a	(1) recipe level   v7's region decisions against v5's: CI lo
+scripts/m_series/m121_sym_anchor_test.py	328ce44634f0559b	rules) with identifier --id in place of SP2e (default SP2y4:
+scripts/m_series/m121_sym_anchor_test.py	3a1e3054cb6623b6	--build (only if both hold): ct100 (ct76-ct99 are taken) by 
+scripts/m_series/m121_sym_anchor_test.py	5377250f72c517b8	(2) file level     the ct75u composition with v7 in place of
+scripts/m_series/m121_sym_anchor_test.py	5d37ea64b961ac68	"""Section 4M M120 (2026-11-14): the formal test of the symm
+scripts/m_series/m121_sym_anchor_test.py	c41171b160cf7464	f"{voters_m105.density_ratio(val_outputs[identifier], test_o
+scripts/m_series/m121_sym_anchor_test.py	f0a9531af79eee69	v7 = bundle v5's recipe (encoder evidence + class-conditiona
+scripts/m_series/m121_sym_anchor_test.py	f1bb00aba066edf4	symmetry-augmented seeds, each source with its own fusion we
+scripts/m_series/m123_lookalike_sym.py	0726a6d17cc1cb62	f"n={m}: {float(np.mean([balanced_mean_over_n(a, yy, nn, siz
+scripts/m_series/m123_lookalike_sym.py	1d071b87669c09a7	"""Section 4M M123 (2026-11-14): M115 unchanged except for t
+scripts/m_series/m123_lookalike_sym.py	31449d5e488d29e2	Reading of a question: mean target-side identity vector of i
+scripts/m_series/m123_lookalike_sym.py	69ae564ce2093654	must reproduce the files ct44 and ct75u), the reading's dist
+scripts/m_series/m123_lookalike_sym.py	69d43f65a3e07124	On a pass (or --build): ct76 = the ct75u composition rebuilt
+scripts/m_series/m123_lookalike_sym.py	89c37c9b76c8feb4	(beta, w) from {20, 30} x {0.2, 0.3, 0.5}, picked on one hal
+scripts/m_series/m123_lookalike_sym.py	9989011827e9f7ee	M37: the ct75u rule on P' against the ct75u rule on P - CI l
+scripts/m_series/m123_lookalike_sym.py	bafbc45c2e1d656d	players the network has seen (validation: the validation fol
+scripts/m_series/m123_lookalike_sym.py	c7ef8bcc014c4416	Section 4M M115 (2026-11-14): M114's look-alike reading with
+scripts/m_series/m123_lookalike_sym.py	d88c6f406ef7bc9f	f"{np.mean([balanced_mean_over_n(a, yy, nn, sizes=SIZES) for
+scripts/m_series/m123_lookalike_sym.py	f107537a65ff0994	"""log of the balanced level distribution of the look-alikes
+scripts/m_series/m124_tta_queries.py	14d9de520c7301f5	M120's preview: the anchors follow the share of opponents re
+scripts/m_series/m124_tta_queries.py	39792605b35fef54	opponent and target sides of its validation games, the held-
+scripts/m_series/m124_tta_queries.py	3f5d177b5a90feea	"""Section 4M M124 (2026-11-14): test-time symmetry averagin
+scripts/m_series/m124_tta_queries.py	41c0297a5abcf09f	Output: results/m84_cache/var_<name>.npz in m84_variant.py's
+scripts/m_series/m124_tta_queries.py	5cfbac7757aaa69a	(several seeds) much more than to one network's held-out acc
+scripts/m_series/m124_tta_queries.py	9687a86711ccdc38	report (the identity orientation must reproduce the stored v
+scripts/m_series/m124_tta_queries.py	a1cbd80bd5a5912d	roughly, not exactly, invariant to the orientation of a game
+scripts/m_series/m124_tta_queries.py	b1ab0c61c74e57ef	coordinates (trunk vectors unchanged, as in training), the u
+scripts/m_series/m124_tta_queries.py	cc14b28c9e6116bf	game is a free average of eight correlated readings. Here ev
+scripts/m_series/m124_tta_queries.py	cdadada3597d6e50	f"{r['heldout_top1_plain']:.3f} -> {r['heldout_top1_averaged
+scripts/m_series/m127_conf_family.py	03c83c811cda643a	types apart), on: m12, m15, m110, m120, z20, F2 - F3, and pe
+scripts/m_series/m127_conf_family.py	1c22fea0efce9562	--stage report --tags ...   per tag and statistic: the label
+scripts/m_series/m127_conf_family.py	37d29decf380f296	f"[{row['vs'][f'{ref}|{s_}']['ci95'][0]:+.4f}, {row['vs'][f'
+scripts/m_series/m127_conf_family.py	38b779a634a45237	line = f"  {stat:5s} {row['mass']:.4f} / {mass[0]:.4f} / {ma
+scripts/m_series/m127_conf_family.py	4671ba22ad4da7be	--stage fuse --tags ...     one GPU pass per identifier: top
+scripts/m_series/m127_conf_family.py	5b2bb7c124e58ff0	M125: replacing first-minus-second by first-minus-mean(2..5)
+scripts/m_series/m127_conf_family.py	70a435accb325b4b	lr      a logistic model of "the first candidate is the true
+scripts/m_series/m127_conf_family.py	a117a2a6a0d02abb	opponents from 0.204 to 0.226 on the production identifier; 
+scripts/m_series/m127_conf_family.py	b1bd20aeef6cc26c	for the validation / test queries and the held-out own games
+scripts/m_series/m129_bundle2.py	063f126ce161ea77	B  the look-alike reading of M123 (mean target-side identity
+scripts/m_series/m129_bundle2.py	5ad37494b52cb63a	is chosen and scored on folds {3, 4}, and the other way roun
+scripts/m_series/m129_bundle2.py	708502b312663d75	Protocol (M86's): on folds {1, 2} the best (A, three weights
+scripts/m_series/m129_bundle2.py	74a46cfeb108d325	of scripts/m_series/m127_conf_family.py; the test-side densi
+scripts/m_series/m129_bundle2.py	8b10ae6839f4680f	choice against "all off" (= the ct75u rule) - CI lower bound
+scripts/m_series/m129_bundle2.py	9972e523abbcbbde	fused score) for recipe v5 only (M126); 2 = m15 for the five
+scripts/m_series/m129_bundle2.py	9cfc50d3c7f574cc	players; balanced level weights, sharpness 20, centred per l
+scripts/m_series/m129_bundle2.py	a807af5f2f0cdff7	f"{nm}: {float(np.mean([balanced_mean_over_n(a, yy, nn, size
+scripts/m_series/m129_bundle2.py	b9d8cb9fd105ca33	A  the banding statistic of the opponent anchors: 0 = first 
+scripts/m_series/m129_bundle2.py	d68583116285a024	sets. On a pass the choice made on all four folds is built a
+scripts/m_series/m137b_build.py	027c69066f0cf90a	"""rec 是配方表；回傳 {來源: 每題證據}。Leq、test_outputs、cooling_factors、v
+scripts/m_series/m137b_build.py	1091c4827163ba92	L1 = no offset and alpha fixed at 1; Lb = only the offset (t
+scripts/m_series/m137b_build.py	22356e865342aef9	the changes "out of A" and "5D -> 6D" undone relative to the
+scripts/m_series/m137b_build.py	538462a6b8831b23	under the same guards). Build rule (design doc M137b): L0 un
+scripts/m_series/m137b_build.py	5e2d6a3897e7b7b3	Variants: L = the registered model (alpha, six betas, gamma,
+scripts/m_series/m137b_build.py	bdcd1878381bbd0f	of the 10- and 20-game coefficients; ct28's 38 locked answer
+scripts/m_series/m137b_build.py	ee19d5d0f53911d7	it is better by >= 0.002 on both. Test side: coefficients fi
+scripts/m_series/m137b_build.py	fdf1bf0f90d95f61	"""Section 4M M137b (2026-11-14): the learned log-linear poo
+scripts/m_series/m137f_build2.py	019eaed369786e3f	"""The amended composition: relative to the reference answer
+scripts/m_series/m137f_build2.py	1091c4827163ba92	L1 = no offset and alpha fixed at 1; Lb = only the offset (t
+scripts/m_series/m137f_build2.py	22356e865342aef9	the changes "out of A" and "5D -> 6D" undone relative to the
+scripts/m_series/m137f_build2.py	538462a6b8831b23	under the same guards). Build rule (design doc M137b): L0 un
+scripts/m_series/m137f_build2.py	5e2d6a3897e7b7b3	Variants: L = the registered model (alpha, six betas, gamma,
+scripts/m_series/m137f_build2.py	69bba901fa8ef959	"""Section 4M M137e amendment (2026-11-14): the L0 pool of M
+scripts/m_series/m137f_build2.py	bdcd1878381bbd0f	of the 10- and 20-game coefficients; ct28's 38 locked answer
+scripts/m_series/m137f_build2.py	ee19d5d0f53911d7	it is better by >= 0.002 on both. Test side: coefficients fi
+scripts/m_series/m141_opp_lookalike.py	141d213d440c3dd7	"""[n_q, 10]: per question the mean over its used games of t
+scripts/m_series/m141_opp_lookalike.py	1af3ec8dcb0bc790	ct104b rule). Registered: the pool with the new input agains
+scripts/m_series/m141_opp_lookalike.py	397fbcfb96c3931b	f"{np.mean([coefs[(name, v)][s][0] for v in FOLDS]):.2f}, v5
+scripts/m_series/m141_opp_lookalike.py	4d7e50f873b810f7	"""Section 4M M141 (2026-11-15): the opponent-side look-alik
+scripts/m_series/m141_opp_lookalike.py	5989bbfbbb6fea24	(m123's reading: balanced level weights, sharpness 20) -> a 
+scripts/m_series/m141_opp_lookalike.py	7fe44b61c6ec940c	its even games, centred per level over the questions. The po
+scripts/m_series/m141_opp_lookalike.py	942a6c004370efb5	f"{float((cnt == 0).mean()):.3f}; opponent reading alone: le
+scripts/m_series/m141_opp_lookalike.py	b868e19f55fc14a7	per question size. Composition: the four guards relative to 
+scripts/m_series/m141_opp_lookalike.py	eb8aac200e1ff515	Reading: every even game's opponent-side identity vector (va
+scripts/m_series/m161p_prod.py	06a789d25822510f	sees everyone (m120's cross-fit scheme); outputs in m120's l
+scripts/m_series/m161p_prod.py	1285328a88422a40	prototypes, plain SGD), a cosine margin, the ply mask of M12
+scripts/m_series/m161p_prod.py	1dc447c0b2eeb9be	sbatch -p 8gpus --gres=gpu:5 -c 60 ... run.sbatch python -I 
+scripts/m_series/m161p_prod.py	24dffe6834ca8154	"""Section 4M M161 production trainer (2026-11-15): the cros
+scripts/m_series/m161p_prod.py	27de2e9de369cc1f	every evaluation; a restarted job resumes. The best state is
+scripts/m_series/m161p_prod.py	6061f7e81e5541ab	`refresh` steps after `warm_b` steps, EMA 0.95 in between, o
+scripts/m_series/m161p_prod.py	7b5d3b01ee06094d	/work/u2507115/m161p_ckpt, so that m124_tta_queries.py and t
+scripts/m_series/m161p_prod.py	8e896e35edf1cd36	f"{int((cnt > 0).sum())}; share of an episode's games from p
+scripts/m_series/m161p_prod.py	9e49c44998dd356b	"""similarity 是留出局對各玩家的相似度、sel 是要統計的留出局遮罩；回傳 top-1／5／20、各局數帶
+scripts/m_series/m161p_prod.py	c1ff78571968273a	proportional to games ** gamma, optionally the all-player pr
+scripts/m_series/m161p_tta.py	cdc91a01c5d2a1e0	python -I scripts/m_series/m161p_tta.py --seeds 20 --name S6
+scripts/m_series/m161q_prod.py	6166271d11d211c3	f"{float(cnt[train_players].sum() / max(cnt.sum(), 1)):.3f} 
+scripts/m_series/m161q_prod.py	70c14554584110a4	sbatch -p 16gpus --gres=gpu:8 -c 96 ... run.sbatch python -I
+scripts/m_series/m161q_prod.py	7c60146ec3ed0235	outputs: out_<net>_s<seed>.npz with protos (prototypes, as b
+scripts/m_series/m161q_prod.py	83d5441cedd8393c	"""Section 4M M161 production, second recipe (2026-11-15): b
+scripts/m_series/m161q_prod.py	87537220e29b00ac	prototypes of the current network and are trained with plain
+scripts/m_series/m161q_prod.py	b2ce668341a3f87b	As m161p_prod.py (players drawn with probability proportiona
+scripts/m_series/m161q_prod.py	c5b880a2225bf316	The best state is the one with the highest row-weighted held
+scripts/m_series/m161q_prod.py	d5fb8912b79fef0f	the episode shape and the network size as options (--ep 128 
+scripts/m_series/m161q_tta.py	6eab5c8877358238	"""Section 4M M161q: orientation-averaged queries (m124_tta_
+scripts/m_series/m161q_tta.py	f733951de4783f9c	reads results/m161q and /work/u2507115/m161q_ckpt (width 512
+scripts/m_series/m163_pool.py	0aa94275ebbe3124	"""Section 4M M163 (2026-11-15): an identifier with the acti
+scripts/m_series/m163_pool.py	0b6b067c38bd23ce	On a pass (unless --no-build): the test-side file --name (ne
+scripts/m_series/m163_pool.py	0fe7d72b3d6b4098	f"{float((np.abs(test_source_evidence['v5']).sum(1) > 0).mea
+scripts/m_series/m163_pool.py	95950aa9f4e0b263	coefficient per question size, start 0) against the ct106 ru
+scripts/m_series/m163_pool.py	c2ca69f89c4e96fe	f"n={s}: alpha {np.mean([dd[v][1][s][0] for v in FOLDS]):.2f
+scripts/m_series/m163_pool.py	edc3e71af7bb617c	"""Centred log reading [n_questions, 10]: mean target-side v
+scripts/m_series/m164_ident.py	05fc029e421d38b0	A variant file that holds `has` [members, 5, C] (a centre so
+scripts/m_series/m164_ident.py	1a460b66ae938179	per source the standardised score of every query against eve
+scripts/m_series/m164_ident.py	d05b1d8d4f4b04e0	"""Section 4M M164 (2026-11-15): identifier builder for the 
+scripts/m_series/m164_ident.py	ff7609f903874f6f	the candidates WITH a vector, the others score 0 there (neut
+scripts/m_series/m164_select.py	6dd70ade876950e8	"""Section 4M M164 (2026-11-15): the label-free choice among
+scripts/m_series/m164_select.py	7dbd221cf61bc260	For the tags given (in order of simplicity, simplest first; 
+scripts/m_series/m164_select.py	7ecd34a6841e3e8e	with a clear margin (largest excess of the opponent side's m
+scripts/m_series/m206_decode.py	5f5e1b9712523896	python -I scripts/m_series/m206_decode.py upload_probe/probe
+scripts/m_series/m206_decode.py	f78962019c81dbec	f"({', '.join(f'{q} {a[q]}->{b[q]}' for q in ch[:12])}{' ...
+scripts/m_series/m208_ledger_probe.py	0cb78d7e45c51e61	"""(assignment, cost) of the cheapest joint truth assignment
+scripts/m_series/m208_ledger_probe.py	49e0a039d074bfcb	the two small probes of 2026-11-17 (three 4D -> 5D locked qu
+scripts/m_series/m208_ledger_probe.py	64f67101731834f5	f"(obtained 0.8332); it puts the truth away from ct112's ans
+scripts/m_series/m208_ledger_probe.py	e5f8e2e8b82ac353	The ledger (m58_decode.py): every upload against ct9 gives t
+scripts/m_series/m210_profile_all.py	3fa9e124ca42b544	For each such question and each candidate truth: the cost of
+scripts/m_series/m210_profile_all.py	565f49c7522d8d6a	exp(-(cost - min)), normalised. Output: results/r_variants/m
+scripts/m_series/m210_profile_all.py	924d41a0d7d7f068	"""M210 (2026-11-17), Public only: truth weights of every Pu
+scripts/m_series/m211_ledger_ct116.py	49e0a039d074bfcb	the two small probes of 2026-11-17 (three 4D -> 5D locked qu
+scripts/m_series/m211_ledger_ct116.py	64f67101731834f5	f"(obtained 0.8332); it puts the truth away from ct112's ans
+scripts/m_series/m211_ledger_ct116.py	dbcfee5dd3a52bfb	"""M211 (2026-11-17), REPORT ONLY (m208_ledger_probe.py with
+scripts/m_series/m211_ledger_ct116.py	e5f8e2e8b82ac353	The ledger (m58_decode.py): every upload against ct9 gives t
+scripts/m_series/m220_local.py	07296c814325f267	the edits of ct117 kept as they are (their weights predate t
+scripts/m_series/m220_local.py	39ab1cec0ed3dbc1	"""M220 fallback (2026-11-18): the Public-only file ct118 wi
+scripts/m_series/m220_local.py	5343dcf2d2e1bd78	coupling of these seven with the rest of the ledger through 
+scripts/m_series/m220_local.py	b2f7043281e63b2f	focus_question] = f"local update: expected score C {expected
+scripts/m_series/m220_local.py	c7b10501532852fb	Exact local update for the seven questions of probe_C2B: pri
+scripts/m_series/m220_resolve.py	09079bb7dadba762	question] = f"(c) special edit of ct117 kept ({expected_scor
+scripts/m_series/m220_resolve.py	11d7a3b82902f88b	composition (m208_ledger_probe.solve). For each constrained 
+scripts/m_series/m220_resolve.py	34dbdf0ebbad8a79	(d) the questions of probe_C2B that (b) does not edit -> B (
+scripts/m_series/m220_resolve.py	459e2065eb4f3ba8	probe_2D3D 0.8347546 (dE, dW) = (-3, 0);  probe_3D4D 0.83699
+scripts/m_series/m220_resolve.py	6ffd1c303ec63576	"""M220 (2026-11-18), Public only: the joint ledger problem 
+scripts/m_series/m220_resolve.py	711dc052a993b3d1	question] = f"(c) special edit of ct117 DROPPED ({expected_s
+scripts/m_series/m220_resolve.py	7db72974e6567633	(b) the tightened rule of ct117 on the NEW weights: a truth 
+scripts/m_series/m222_update.py	14cf146339d4c59c	ledger are ignored. Per question: truth weights before / aft
+scripts/m_series/m222_update.py	4811ee1431a8941f	where they exist, else its M210 weights, else the pooled pos
+scripts/m_series/m222_update.py	93adcf17ef5f7199	Exact conditional update by dynamic programming: prior of ea
+scripts/m_series/m222_update.py	94e6370681b872e5	(2) the reading of ct118d over the 18 questions (ct116's ans
+scripts/m_series/m223_build.py	3f86d59dcdba7a06	"""M223 (2026-11-18): Public-only refinement of ct118d for 1
+scripts/m_series/m223_build.py	7ce964dde16222e0	f"differ from ct116: {sum(out[q] != a116[q] for q in a116)},
+scripts/m_series/m223_build.py	d7eab8231e7c9b1f	largest expected score under the exact update of M222 (both 
+scripts/m_series/m33_protocol_check.py	52ce014830aafad0	directories; player_contrast 0.1; the same parameter count (
+scripts/m_series/m33_protocol_check.py	6312e8cbd98de930	"""M33 protocol check (compute node; after training, before 
+scripts/m_series/m33_protocol_check.py	7cdbac0013e4ee98	twin -- same training questions, held-out players, inner que
+scripts/m_series/m33_protocol_check.py	a60b3438939aa625	f"stop epoch {n['best_step'] / n['steps_per_epoch']:.2f} vs 
+scripts/m_series/m43_gate.py	27566381c50c27f4	Against ct9's decision: paired player bootstrap (class-balan
+scripts/m_series/m43_gate.py	432be854e7921a4a	For seed set S (0 1 2 = ct9, or 3 4 5): P = mean of C/T-pc-f
+scripts/m_series/m43_gate.py	9c2d92e0cb7e8690	f"{(val_decision != val_truth).mean():.3f}; bayes changes {(
+scripts/m_series/m43_gate.py	a6a5536c9f95de1e	Features X: log P (10), entropy, top-2 margin, n_games, and 
+scripts/m_series/m53_write_probe.py	02030f58c0491efb	f"base questions decided {args.push[0]}: {int((d_base == fro
+scripts/m_series/m53_write_probe.py	0ba5a7c235fa626c	python -I scripts/m_series/m53_write_probe.py --base submiss
+scripts/m_series/m53_write_probe.py	327f67dc40573664	(so probes compose: each file = the previous accepted file +
+scripts/m_series/m53_write_probe.py	38fc5bd19032c7e9	The push is computed on ct9's test posteriors (submission_ra
+scripts/m_series/m53_write_probe.py	7faca058d751ff5c	kept and P'(j) = m r P(j) / (r P(j) + P(i)); a question chan
+scripts/m_series/m53_write_probe.py	80baf7eb5257ad14	"""Section 4M M53 probe files (2026-11-07): one bias-only pu
+scripts/m_series/m58_decode.py	0e31c7846e0c41ec	as the log-prior objective. Report: the MAP truths, which qu
+scripts/m_series/m58_decode.py	1a0a5ca97508b5ee	"""Section 4M M58: the Public ledger. Every upload's exact P
+scripts/m_series/m58_decode.py	80af46417a4779cb	differs from the reference file (ct9). All uploads are decod
+scripts/m_series/m58_decode.py	81b0fc451692f3ea	question over the classes within two of any decision it rece
+scripts/m_series/m58_decode.py	a290b957a2461774	"""(x, y) increments of one question whose decision moves ol
+scripts/m_series/m58_decode.py	bc0c04b911f7f708	"""uploads: {file: score}. extra_queries: [(decisions Series
+scripts/m_series/m58_decode.py	dea3b4563bc4a18c	f"P(push is signal) {keep_rule(right, wrong, p0):.2f} -> {'K
+scripts/m_series/m58_decode.py	eb24d5fafe3bd72f	and the keep decision of single-push probes (Bayes rule, pri
+scripts/m_series/m58_decode.py	fcf941df15671dd5	400 (S_u - S_ref) = 0.63212 X_u + 0.36788 Y_u with X_u / Y_u
+scripts/m_series/m71_cv_density.py	e2be5e24eedea6e3	share 1 - rho of the opponent queries is replaced by an impo
+scripts/m_series/m71_cv_density.py	e7eb8fd18f0d9d4c	"""Section 4M M71 (2026-11-10): the CV gain at the TEST's an
+scripts/m_series/m71_step2.py	5a90a6713aabe92d	Base = standard 6 members (seeds 0-2); replication = standar
+scripts/m_series/m71_step2.py	7309c0a4ff6c592e	Reads results/r_variants/m71_queries.npz (step 1). For valid
+scripts/m_series/m71_step2.py	8e1eafb19385718a	"""Section 4M M71 step 2 (2026-11-10): fuse the opponent-anc
+scripts/m_series/m71_step2.py	9daf5dc846fa70dd	K(d) = the pooled bands > q98 minus (1 - a_top) P0, clipped 
+scripts/m_series/m71_step2.py	d5373d4522a62d26	band edges = impostor-margin quantiles (per model colour); g
+scripts/m_series/m73_fused_id.py	1e378f230e82d802	Pools: all training rows except 2 held-out games per player 
+scripts/m_series/m73_fused_id.py	4a3f9710ca5f591b	excluded): the 20 games of every validation player's n = 20 
+scripts/m_series/m73_fused_id.py	6a44e58fd5c0b94a	"""Section 4M M73 (2026-11-10): single-game identification o
+scripts/m_series/m73_fused_id.py	80a792c23960e38f	(opening, style, local shape, orientation, HD class; ident_p
+scripts/m_series/m76_boundary.py	1d49aaf773729b19	density lower than assumed (0.5, x0.74). Seeds 0-2 and 6-8. 
+scripts/m_series/m76_boundary.py	3aaf27f56aad1558	region  = the posterior's two most likely levels are adjacen
+scripts/m_series/m76_boundary.py	54ca22f887f91bd9	Noul    = pairwise posterior of the second level given the p
+scripts/m_series/m76_boundary.py	9e8a04f0c157889f	Scenarios: CV density with matched weights; test-like densit
+scripts/m_series/m76_boundary.py	d80cf599f5cc997e	act     = switch to the second level only when its pairwise 
+scripts/m_series/m77_eval.py	58977fb9ea1bf1b6	f"{'PASS (>= 0.20)' if t1 >= 0.20 else ('fuse with the five 
+scripts/m_series/m77_eval.py	647eb027eb05684b	f"{r['share_above_q90']:.3f}; impostor 0.0100 / 0.100); labe
+scripts/m_series/m77_eval.py	a3f9b587528d9f8c	for fold v never saw fold v's players' games) against the op
+scripts/m_series/m77_eval.py	b4ad43251dc1cb3c	"""Section 4M M77 evaluation (2026-11-10): anchors from the 
+scripts/m_series/m77_eval.py	cb92751e0231dca0	M71 step 2's cross-fitted mixture model. Stage 1: held-out i
+scripts/m_series/m77_idbert.py	1314ba4fd9cb2e70	identification itself. Outputs under results/m77/: val<v>.np
+scripts/m_series/m77_idbert.py	3359e6b183437b6e	Input: the first 256 plies as tokens (point, side relative t
+scripts/m_series/m77_idbert.py	3d16a7f700963004	opponents in them is as on the test set); -1: all rows (the 
+scripts/m_series/m77_idbert.py	5d3f37766ae2cbb5	--exclude-fold v (1-4): every row of fold v's players is lef
+scripts/m_series/m77_idbert.py	dcb47d085819bb42	offset to the subject side's previous ply) + [CLS]; pre-norm
+scripts/m_series/m77_idbert.py	f6b00ac67cf1300c	"""Section 4M M77 (2026-11-10): whole-game bidirectional enc
+scripts/m_series/m77_prep.py	d33ddf5550b614c8	player index, fold, actual colour, HD; the same for the test
+scripts/m_series/m77_prep.py	d787242ecba7a955	POS [N, 256] uint16 (0-360 board point y * 19 + x, 361 pass,
+scripts/m_series/m77_prep.py	fed90b22ee503d90	"""Section 4M M77 data (2026-11-10): every training game and
+scripts/m_series/m78_build_candidate.py	579e58e3179012c2	"""Section 4M (2026-11-10): test-side candidate from a given
+scripts/m_series/m78_build_candidate.py	9bb97475430ca011	2 CV expectation at density r (weights x r): anchors on all 
+scripts/m_series/m78_build_candidate.py	9d7c75aebefd1a3b	1 label-free density ratio r: within-one agreement of the ma
+scripts/m_series/m78_build_candidate.py	f8dd98f3ac8f49e2	3 files: ct<A> = ct28 locked on the pushed questions + ancho
+scripts/m_series/m81_tactic_id.py	064801b36312055f	on becomes one token = (stones captured 0 / 1 / 2+) x (gives
+scripts/m_series/m81_tactic_id.py	294f61ffebb1c4ca	--stage tac                 tokens of both sides of every tr
+scripts/m_series/m81_tactic_id.py	37264460469b2223	Per training player a multinomial shrunk towards the pool ba
+scripts/m_series/m81_tactic_id.py	4154592c5f7b12a9	"""{actual colour: [token ids]} of both sides' non-pass move
+scripts/m_series/m81_tactic_id.py	432dd8339d28a72e	Everything else is m73_fused_id.py verbatim (pools, held-out
+scripts/m_series/m81_tactic_id.py	4a1457b2b31596d6	none / saved without capturing / saved by capturing / played
+scripts/m_series/m81_tactic_id.py	50a9c651dbd80c92	stone's group 1 / 2 / 3 / 4+) x (ko: none / ko capture / mov
+scripts/m_series/m81_tactic_id.py	823e1ac8d9193cd4	orient, hd). Every game is replayed on KataGo's Board (HD >=
+scripts/m_series/m81_tactic_id.py	a7bf0ee8ca031a77	"""Dirichlet-multinomial precision `precision` for a fixed m
+scripts/m_series/m81_tactic_id.py	e209886132d1500e	"""Section 4M M81 (2026-11-10): a sixth identification compo
+scripts/m_series/m81_tactic_id.py	f243f6106e747f21	--stage score --shard k/K   five- and six-component fusion o
+scripts/m_series/m82_cond_id.py	08f3ea3aef93ccd2	f"{rep['heldout_all_net']['top5']:.3f} / {rep['heldout_all_n
+scripts/m_series/m82_cond_id.py	8d674a42cebe45a3	competition 1's B8 network and loss (aicup_pid.embed.EmbedNe
+scripts/m_series/m82_cond_id.py	afbe1a0433dbed57	query and the sum of the vectors of his other games (up to 3
+scripts/m_series/m82_cond_id.py	d41d5011252c6cc0	games. One 256-dim row per game side = mean and standard dev
+scripts/m_series/m82_cond_id.py	dded23a03cab477b	f"{float((logits.argmax(1) == tgt).float().mean()):.3f} of {
+scripts/m_series/m82_cond_id.py	e578d6d6638e6dbd	validation fold v use the network trained WITHOUT fold v's p
+scripts/m_series/m82_cond_id.py	f30efd7b61eefc6c	Fusion as in M73 / M81, with the held-out own games drawn fr
+scripts/m_series/m82_cond_id.py	f987c8e39801ee11	"""(games table, rows [2, G, 256] (0 = the target's plies, 1
+scripts/m_series/m82_cond_id.py	ff6b63a8d5f4da0d	"""Section 4M M82 (2026-11-10): a LEARNED conditional matche
+scripts/m_series/m82_eval.py	20efeab7039e4421	"""Section 4M M82 evaluation (2026-11-10): merge the shards 
+scripts/m_series/m82_eval.py	427722c7b37aeb36	+ tactic, 5e = five + matcher, seven) through M71 step 2's c
+scripts/m_series/m82_eval.py	54938c8457e106d3	adopted the six-component identifier (results/r_variants/m81
+scripts/m_series/m83_classcond.py	100f6b44536dfe6a	"""Section 4M M83 (2026-11-11): class-conditional anchor evi
+scripts/m_series/m83_classcond.py	327104748629463a	the 10 legal labels and renormalised. Bands, a_b, groups and
+scripts/m_series/m83_classcond.py	93bb9cab7460a5ce	Identifier: five components + matcher (m82_val.npz, f5e_). P
+scripts/m_series/m83_classcond.py	9c8cf3babf3ac199	functions of the difference only. Here one row per target cl
+scripts/m_series/m83_classcond.py	d9bb647ee5bd099b	"""{group: ratio_table [10 target classes, 10 labels]} = min
+scripts/m_series/m83_classcond.py	f9690873abf00bc0	K_c(l) from the top bands (>= q98) minus (1 - a_top) P0_c, b
+scripts/m_series/m84_cache.py	049134857aff453c	games, queries, exclusions). block_i[c] = sum_j w_j z_ij[c] 
+scripts/m_series/m84_cache.py	0c517c37c95595d1	--shard k/K -> results/m84_cache/block_{k}of{K}.npy (+ idx);
+scripts/m_series/m84_cache.py	17e24223af45bb84	standardised over the valid candidates of the query; the exc
+scripts/m_series/m84_cache.py	ea829e7780f3dfef	"""Section 4M M84 tooling (2026-11-11): cache of the five-co
+scripts/m_series/m84_cache.py	fcbb82cfbd0c12e4	in minutes instead of re-scoring the five components (40 min
+scripts/m_series/m84_rows_extract.py	07c87c52dfb4ccb7	sbatch --gres=gpu:8 -c 96 ... bash scripts/nano4/shards.sh 8
+scripts/m_series/m84_rows_extract.py	2b57e2b4256bfb9b	"""Section 4M M84 (2026-11-11): the per-game-side trunk rows
+scripts/m_series/m84_rows_extract.py	52c1651a0f30150b	"""Per game and side (0 = the target's plies, 1 = the oppone
+scripts/m_series/m84_rows_extract.py	efc7b23438bc8715	count, and the phase means [384] = the mean vector over the 
+scripts/m_series/m84_rows_extract.py	f8e0b652b3f29885	m82_cond_id.py's rows stage) of every training row that has 
+scripts/m_series/m84_rows_extract.py	fbb87a45f2389c73	the 1,000,000 games). Same network, projection, replay and f
+scripts/m_series/m84_variant.py	00131d3848b970a2	f"top-1 / top-5 / top-20 {acc['top1']:.3f} / {acc['top5']:.3
+scripts/m_series/m84_variant.py	226dca3299e7967a	"""key, pid, fold, target_rows of every game side with a tru
+scripts/m_series/m84_variant.py	27796e0a296e4aa3	every weight of WGRID (M82's matcher, cached block); for val
+scripts/m_series/m84_variant.py	286d007344a20574	"題差一級以內（對 ct44 +1.0 分）；由此推得 ct73 獨有的 4 題少對 2 題、ct75n 獨有的 8 題
+scripts/m_series/m84_variant.py	2a05f76805f44f33	f"- 打包檢定{note}：{'沒過' if not bj_.get('passed_cv') else '建檔檢查沒
+scripts/m_series/m84_variant.py	3008e8e8d2755df5	"""M88: as stage_eval, for a fusion of the cached block with
+scripts/m_series/m84_variant.py	4608a11cba5dcbc7	f"- 內容：ct44 再加上「鏡像通道」的證據（測試玩家以對手身分出現在訓練棋譜裡）。CV 在 ct44 的做法之上 
+scripts/m_series/m84_variant.py	4923a1ad79476efb	v's players); per episode one query game and up to 64 suppor
+scripts/m_series/m84_variant.py	546ebacd140db58d	f"## {'完整版（已上傳，Public ' + format(up_, '.7f') + '）' if up_ is
+scripts/m_series/m84_variant.py	54e4c69c2162cf2a	"""回傳查詢 ids 在每個來源上的配對分數 [n, n_candidates]（在有效候選人上標準化、對成員取平均）
+scripts/m_series/m84_variant.py	5d07a8dc5799d837	"""Per fold: scores of the ensemble posterior with the ancho
+scripts/m_series/m84_variant.py	6777d63942c399bf	(seeds 0-2) on the other three folds; primary = that cross-f
+scripts/m_series/m84_variant.py	6d1aec9b08716105	f"{int(np.median(np.bincount(owner, minlength=n_candidates))
+scripts/m_series/m84_variant.py	6e0bf49855db6e27	"上傳，歷來最高）。**注意：11/13 最後兩次上傳是拆解檔（ct75s_out 0.8092107、ct75s_ou
+scripts/m_series/m84_variant.py	893c8625c3bbf944	"""Rung C: the PR matcher (all games, phase rows, same-level
+scripts/m_series/m84_variant.py	8d3ad66afb3b8699	"""Section 4M M84 (2026-11-11): matcher variants with more g
+scripts/m_series/m84_variant.py	9480578f9718adb0	score (m84_cache.py), evaluated against the current identifi
+scripts/m_series/m84_variant.py	95c79ebd83ccb6e8	anyone attending. Network, loss and cross-fit as M82 (aicup_
+scripts/m_series/m84_variant.py	9bfe660837a672a7	anchors' score, cross-fitted over folds on seeds 0-2. Primar
+scripts/m_series/m84_variant.py	a0e9be1f7d40b6c7	f"{seed_results[0]['diff']:+.4f}／{seed_results[1]['diff']:+.
+scripts/m_series/m84_variant.py	ad0a1a632d141eac	plies with t < 60, 60 <= t < 150, t >= 150 (zeros when a pha
+scripts/m_series/m84_variant.py	b518c85eaff2a77e	f"{seed_results[0]['diff']:+.4f} [{seed_results[0]['ci95'][0
+scripts/m_series/m84_variant.py	bf57501c7e6f44b4	--stage eval --tag ref|A|B|B3    A: var A; B: var ALL member
+scripts/m_series/m84_variant.py	cc962659b984387a	"""upload_next/: the candidate of the highest-priority varia
+scripts/m_series/m84_variant.py	cfd3aec39efb008c	f"{rep[f'seed{seed}']['top1']:.3f} / {rep[f'seed{seed}']['to
+scripts/m_series/m84_variant.py	d077f76f71c1c59d	"""Rung W: the matcher's fusion weight chosen by the anchors
+scripts/m_series/m84_variant.py	d26b5bb5e053af93	f"估計：{seed_results[0]['diff']:+.4f} [{seed_results[0]['ci95'
+scripts/m_series/m84_variant.py	da42593066e7c632	--stage finalize                 upload_next/README.md + can
+scripts/m_series/m84_variant.py	e9b758d40edd91ec	f"## {'不必上傳（內容與現任最終檔 ct73 完全相同）' if same_ else '已上傳過（Public 
+scripts/m_series/m84_variant.py	ec3a5bbe888e250f	--stage embed --var ref|A|ALL    ref = M82's stored embeddin
+scripts/m_series/m84_variant.py	efb27a4666c5bf81	"""(game keys or test task numbers, phase means [2 sides, G,
+scripts/m_series/m84_variant.py	f1c73ebd73af42d5	"ct104b**（`submission_rank_ct104b.csv`，md5 7e00dc32133c，Publ
+scripts/m_series/m84_variant.py	f34dc36353e84ec4	f"- 內容：ct44 的做法，比對成分改成「{desc[tag]}」。CV 對 ct44 的認人方法 {seed_re
+scripts/m_series/m84_variant.py	f5fab42c7ab7ef29	"""Per source the matcher score of queries `ids` [n, C] (sta
+scripts/m_series/m84_variant.py	fca74800ed9e18fe	"""Matcher score of queries `ids` [n, n_candidates]: per mem
+scripts/m_series/m86_bundle.py	146d3570022e3fe5	"""Section 4M M86 (2026-11-11): bundle test of small gains t
+scripts/m_series/m86_bundle.py	39312e421a6f1346	id    identifier: one of --ids (5e = ct44's; P3 = all games 
+scripts/m_series/m86_bundle.py	3b4b13ccecaf6004	Selection and estimation use different folds: the best combi
+scripts/m_series/m86_bundle.py	4086fcc3e8a24b21	difference >= 0.0025, >= 3 of 4 folds positive, on seeds 0-2
+scripts/m_series/m86_bundle.py	564b7a139a28ae1d	folds is written as --out (ct28 locked + boundary region, ea
+scripts/m_series/m86_bundle.py	5a29dc9872c902ad	f"(public {int(ch[pub].sum())}, private {int(ch[~pub].sum())
+scripts/m_series/m86_bundle.py	6001dc32ebc61e5e	"""Question-level log-evidence [800, 10] of one source on th
+scripts/m_series/m86_bundle.py	7de2b544a0054ba9	{3, 4} against "all off", and the other way round; the two h
+scripts/m_series/m86_bundle.py	e7729c83cfb9854a	>= --floor: 3 = q90 as ct44, 1 = every band with a positive 
+scripts/m_series/m86_bundle.py	eaaeab7db3e63f9d	"""{game_key: log e [10]} of fold val_fold, calibrated on th
+scripts/m_series/m87_pi0.py	370caa790dfe48f3	excess; with a share pi of real matches the null mass in ban
+scripts/m_series/m87_pi0.py	5e49a14aca0d2d06	(the lowest band taken as pure null), a_b = clip(1 - (1 - pi
+scripts/m_series/m87_pi0.py	6bcc26e727356804	"""anchor_step2.fit with the null mass scaled by (1 - pi) pe
+scripts/m_series/m87_pi0.py	d8580722869cd9b4	"""Section 4M M87 (2026-11-11): the mixture weight a_b = 1 -
+scripts/m_series/m88_seqid.py	043f7e02bb9b8845	M87's funnel: the opponent is a training player in more than
+scripts/m_series/m88_seqid.py	054aae95a39c30a7	in a list next to the concatenated copy; with five loaders o
+scripts/m_series/m88_seqid.py	08b9d721ef2184eb	f"test games; mean plies {float(train_games['LEN'].mean()):.
+scripts/m_series/m88_seqid.py	1a940b735a51a58d	Cross-fit as M82: net v never sees fold v's players (validat
+scripts/m_series/m88_seqid.py	2c925470baab56f7	fifth, and the anchor gain is close to linear in that rate. 
+scripts/m_series/m88_seqid.py	5b6f387aeb3cb092	"""以評估模式分批算出 src（訓練對局或測試對局的字典）中 rows 各局、主體顏色為 subj 的單位向量，算完切
+scripts/m_series/m88_seqid.py	5daaa54a93051360	previous move, and whether the ply belongs to the SUBJECT si
+scripts/m_series/m88_seqid.py	6209025a4cc05020	--stage train --net v [--smoke]   trains one network (resuma
+scripts/m_series/m88_seqid.py	678a74d706386496	"""Index of the displacement from the ply n_back steps earli
+scripts/m_series/m88_seqid.py	72eddf4cb9af98ad	"""One trunk-vector part as padded per-game arrays: trunk ve
+scripts/m_series/m88_seqid.py	7e9f399c2af9175a	of the trunk vectors. Here a Transformer reads the whole gam
+scripts/m_series/m88_seqid.py	b7568d1338091d5a	"""All games as padded arrays. One worker pool, started befo
+scripts/m_series/m88_seqid.py	b8620998d979efc5	length, the colour of the part's target player (0 Black / 1 
+scripts/m_series/m88_seqid.py	bbea4c4e3cf8715e	the first version (load_games_v1) forked a second pool of tw
+scripts/m_series/m88_seqid.py	d01212325fc5395f	vectors (board-pooled, played point), the played point, colo
+scripts/m_series/m88_seqid.py	f3f1326fa203f792	--stage merge                     results/m84_cache/var_S.np
+scripts/m_series/m88_seqid.py	f76b00e44a2ee2f1	Training is conditional, as M82: an episode takes P players 
+scripts/m_series/m88_seqid.py	fd6768c32543d5ef	preallocated arrays. The compute nodes run with strict overc
+scripts/m_series/m90_ply_extract.py	220bcf41d158eb81	"""Section 4M M90 (2026-11-12): per-ply trunk vectors of the
+scripts/m_series/m90_ply_extract.py	9643d993d7fcc025	sbatch --gres=gpu:8 -c 96 ... bash scripts/nano4/shards.sh 8
+scripts/m_series/m90_ply_extract.py	bb86517942fcacdc	scripts/trunk_extract.py; kept per ply (t < 256): the 128 va
+scripts/m_series/m90_ply_extract.py	bd3279e5f56bf6a9	sequence identity model (M88) can train on, and build protot
+scripts/m_series/m90_ply_extract.py	c75f94ede5e8a8e1	per dimension from stored parts, results/m90/glstats.npz), t
+scripts/m_series/x40_keys.py	007603e7d07d52c2	20-game selection every score directory holds), folds 0-4, a
+scripts/m_series/x40_keys.py	855aeda114392a3d	"""Section 4M M8: the games at positions 21-40 of every play
+scripts/patch_scored.py	65d07a46d9d3e987	every downstream script runs on OUT exactly as on BASE. Each
+scripts/patch_scored.py	c5a8bda3e254742d	python -I scripts/patch_scored.py --base results/scores --pa
+scripts/patch_scored.py	d7af6bf96d695d52	scripts/score_folds.py / scripts/l1b_score.py into a PATCH d
+scripts/predict_submission.py	04ab71b73685ed6a	or with with_moves {task_id: (logp [n_opp, 18] float64, t [n
+scripts/predict_submission.py	11f027dad310f5e5	colours swapped (l1b_score.py --opponent), under the L1b hea
+scripts/predict_submission.py	2d2cc6d322411eef	into `vec`) with q24 features q24_features [Q, 24]: the base
+scripts/predict_submission.py	2f30ab2453b1f6fc	records task_games {k: (sgf, colour)} (aicup.handicap.questi
+scripts/predict_submission.py	30d663020fd3a06a	f"{'carries' if opponent else 'lacks'} them; every shard mus
+scripts/predict_submission.py	4281a1fa0106d709	scoring replays HD >= 2 with the stones placed and the colou
+scripts/predict_submission.py	49fc0d1c1edd2db3	"of 2026-11-05 or later, scored with --l1b-heads and the opp
+scripts/predict_submission.py	54a5d921fb69f9ea	hsl_opp_move_logp [Mo, 18], meta hsl_opponent), the opponent
+scripts/predict_submission.py	611ab12a07e82bc9	f"questions {meta['questions_sha256'][:12]}; expected {shard
+scripts/predict_submission.py	6d348ae24dbf7254	"""([L1b model records], {task_id: l1b sums [K, 10]}, moves,
+scripts/predict_submission.py	867a629685c20fd3	"""({task_id: (the opponent's n_moves, sums [18])}, moves) f
+scripts/predict_submission.py	a591964dd382c9b9	A fused_opp_diff_hd document (issue #47) also takes the ques
+scripts/predict_submission.py	ac22021940934436	L1b scores give ([], {}, None, None). moves is None, or with
+scripts/predict_submission.py	acdd36b7c22a551f	"with the fused_opp_diff document instead, or pass --allow-m
+scripts/predict_submission.py	b439c1863773250e	An opponent pass with 18 + 10K columns (score_tasks' opponen
+scripts/predict_submission.py	b84aad9f53aadedd	opp is None, or {task_id: (the opponent's n_moves, sums [K, 
+scripts/predict_submission.py	db4a788ba9c06dff	f"{have[:12] if have else 'none'}); --set-base must be the p
+scripts/predict_submission.py	e43627d3059279c7	the expected-score decision on each question's probabilities
+scripts/predict_submission.py	e7ffbce8b5cff323	Since 2026-11-05 (section 4M M14) the opponent pass also sco
+scripts/predict_submission.py	f6c3ffb892a7b402	fused_opp_diff document (feature_set) adds the opponent-minu
+scripts/predict_submission.py	f6fc84971a4b7f35	"again with --l1b-heads (without --no-l1b-opponent), or deci
+scripts/score_folds.py	75fc2d0b89ffa5a8	"per line), e.g. the HD >= 2 games again into a patch direct
+scripts/trunk_extract.py	2908f68cb714c46e	bash scripts/nano4/shards.sh 8 python -I scripts/trunk_extra
+scripts/trunk_extract.py	6923c2a8e6d70bee	"""What a fold directory records about the trunk its vectors
+scripts/trunk_extract.py	709331e4d7820f31	"(results/m90/glstats.npz); g and l are stored as int8 in un
+scripts/trunk_extract.py	790e5276bdf8ab39	the same projection; the out-of-fold rule of the L1b scores 
+scripts/trunk_extract.py	85a372ab68b3d4e9	Section 4M M3 (2026-11-04): --trunk <stage-2 heads .pt> swap
+scripts/trunk_extract.py	beadac3cf781e7a8	selection of scripts/score_folds.py (up to 20 per player), r
+scripts/trunk_extract.py	c460841a48834775	Each ply stores the board-pooled and the played-point trunk 
+scripts/trunk_extract.py	e4da0e27b151a8fc	(fp16), taken from the position before the move; a pass has 
+scripts/trunk_extract.py	e5b7f1afbea9a3cd	"""trunk.json of a fold directory: written when missing, com
+scripts/trunk_predict.py	0084f21c59ee1481	sidecar says opp_hsl (section 4M M14, the ct6 models) reads 
+scripts/trunk_predict.py	02eec6b0a1a3250e	18-profile opponent pass: {k: (the opponent's n_moves, sums 
+scripts/trunk_predict.py	0a714f9e2a2a2848	(both players' plies, the fixed random projections to 64 + 6
+scripts/trunk_predict.py	0c7535fcca819fbd	"""Section 4M M7 routing by question size: a checkpoint whos
+scripts/trunk_predict.py	180eebc547e38f24	(build --opp-hsl's layout), else zeros. Every game's target 
+scripts/trunk_predict.py	27ece50148d4686e	FALLBACK and is listed in the report. Exit codes as predict_
+scripts/trunk_predict.py	2b0c85e422288594	log p from the shards' 18-profile opponent pass (hsl_opp_mov
+scripts/trunk_predict.py	3184e0a928baa799	predict  per question and per L1b model of the shards (heads
+scripts/trunk_predict.py	31c81aecb268d400	"""The checkpoints on a mock test's questions through the tr
+scripts/trunk_predict.py	34ef061b949d2dbd	--nshards 8 --vec results/ct_submission/vec --models results
+scripts/trunk_predict.py	414be8fefba01c30	python -I scripts/trunk_predict.py extract --inputs data/tes
+scripts/trunk_predict.py	428432344b982bf0	arms of scripts/trunk_seq_check.py, 12 models, folds 1-4 CV 
+scripts/trunk_predict.py	432fb01a06fcd73e	predict_submission.py's fused_probs computes for the _hd doc
+scripts/trunk_predict.py	4eb1ef41d7e51acc	"""[K, plies, N_SCORES] float16 in the ply order of `games` 
+scripts/trunk_predict.py	51d2d389794739ae	offline  the same checkpoints on a mock test built from one 
+scripts/trunk_predict.py	6c56c7f5245be539	copy per distinct stats) and its own R standardisation; vote
+scripts/trunk_predict.py	7913fded7047e35d	without a usable game, or with non-finite probabilities, tak
+scripts/trunk_predict.py	7c8d2c714e1c199f	extract  replay every usable game (predict_submission.py's t
+scripts/trunk_predict.py	7fb52ad5666bf1ec	target, L1b log p of the target and of the opponent + flags)
+scripts/trunk_predict.py	8090c44c4db484d4	pipeline's shard files. Nothing here changes the main submis
+scripts/trunk_predict.py	86b2375c1f59994a	"""(question_probs [n_questions, 10] mean over the checkpoin
+scripts/trunk_predict.py	8727e34e1a9a6b6f	"""Official test CSVs -> a second submission from the trunk 
+scripts/trunk_predict.py	8856fc2dee56242d	trunk vectors of the pristine humanv0 trunk exactly as scrip
+scripts/trunk_predict.py	8ccaf97931300b27	and the total number of plies. ValueError when a game's plie
+scripts/trunk_predict.py	a99ca197ce28852c	f"{len(ckpts)} checkpoints ({Counter(s['arm'] for _, _, _, s
+scripts/trunk_predict.py	a9e9ef3b23533630	shards' sums and the games' HD[]) and the per-ply tokens (tr
+scripts/trunk_predict.py	aa9de4d0361b429b	X_raw_by_model {(l1b_index, oh): X} and R_by_model {(l1b_ind
+scripts/trunk_predict.py	abf8d2d32bbb9086	L1b log p of the target's moves and the opponent plies the c
+scripts/trunk_predict.py	b725b791cfeb3477	checkpoint's softmax, averaged over the checkpoints and the 
+scripts/trunk_predict.py	bf84069d1b572445	training-side tables and trunk vectors (results/scores_hd, r
+scripts/trunk_predict.py	c023a806436174fc	{band: questions it votes on}): every checkpoint's softmax o
+scripts/trunk_predict.py	c1285059d2ea5ae7	"""[Q, 64]: the fused_opp_diff_hd features of the questions 
+scripts/trunk_predict.py	c5068e3744362dad	model_names (section 4M M9): the shards' L1b model names by 
+scripts/trunk_predict.py	c87fdc1783736eae	"predict_submission.py of 2026-11-04 or later, scored with -
+scripts/trunk_predict.py	cd11ee43fbbd349b	Human SL block filled when its sidecar says opp_hsl, and the
+scripts/trunk_predict.py	eb4a75fb6cf9a977	shards' 18-profile opponent pass, section 4M M14) the oppone
+scripts/trunk_predict.py	ed716ff039722a7e	inputs / shards / models, 3 a fallback row (--allow-fallback
+scripts/trunk_predict.py	f2b14f6b753096f1	target plies also the centred Human SL log p (columns 11-29)
+scripts/trunk_predict.py	f8b4941245f542dd	"""{task: (logp [n_opp, K, 10] float64, t [n_opp])}: the opp
+scripts/trunk_predict.py	f9481e9d44b379f6	"""Two probability files (question_id + p_<level>) side by s
+scripts/trunk_predict.py	fc94f3cc2e784984	"""The games of the vec parts in the ply order of trunk_seq_
+scripts/trunk_predict.py	fd7d7fc2f2948bb6	sbatch -t 01:00:00 -J ctpred scripts/nano4/run.sbatch python
+scripts/trunk_seq_check.py	00a9a8d903b13a46	"""Section 4M M39: as paired_perm with groups of group_size 
+scripts/trunk_seq_check.py	00b6fcc2981fe61f	Section 4M M30 (2026-11-06): --token-enc dual (tag -dual) re
+scripts/trunk_seq_check.py	024cb6387f4734f9	"""Section 4M M2: every player keeps at most n_games of its 
+scripts/trunk_seq_check.py	06a5d97dfa385aa7	(pad True where padding) and come back as one [B, k * d] vec
+scripts/trunk_seq_check.py	0cdecd73faf2aef6	log p played - best, entropy, agreement. The loss of a move 
+scripts/trunk_seq_check.py	1c70b909dc15c89a	"""Section 4M M39: supervised-contrastive loss over rows gro
+scripts/trunk_seq_check.py	1f60e5ac57efd214	Section 4M M8: --extra-games (tag -x40) adds every training 
+scripts/trunk_seq_check.py	217624fffcfb53b6	twice or an extra directory is incomplete (players_from_scor
+scripts/trunk_seq_check.py	2290ded3dfa5c61f	C's hidden size is chosen so its blocks hold about as many p
+scripts/trunk_seq_check.py	2564cfd520642396	"""M30: symmetric InfoNCE between the board and score views 
+scripts/trunk_seq_check.py	293c305938748c0d	Section 4M M36 (2026-11-06): --r-extra DIR (tag -ra) appends
+scripts/trunk_seq_check.py	2d479406f655cdf2	"""Padded tokens of the games of a batch of questions; game_
+scripts/trunk_seq_check.py	2eb515e116133799	"""[n_questions, 2 * GAME_DIM]: the mean and std of each que
+scripts/trunk_seq_check.py	3113d32315a69c8d	Section 4M M40: --r-extra-npz PATTERN (tag -rh) appends the 
+scripts/trunk_seq_check.py	31b39ec73a32551e	table {game_key: (start, length)} of trunk-vector directorie
+scripts/trunk_seq_check.py	35519affc9a0f80c	"""The folds whose players train for validation fold val_fol
+scripts/trunk_seq_check.py	37aae2e2504c239f	--token-enc clip (tag -clip) adds CLIP-style alignment: both
+scripts/trunk_seq_check.py	398b022accebf33c	"""<path> (.pt): the model's state (cpu) with the token and 
+scripts/trunk_seq_check.py	3ac0a0788cece973	and every ply's is-target flag) and the three game tables R 
+scripts/trunk_seq_check.py	3aeaf059e1d1b0f5	"""In place: the first D_TOKEN - 4 columns standardised with
+scripts/trunk_seq_check.py	3c7f09545fb98c8c	"""The per-ply score array of fold `fold` laid out in the pa
+scripts/trunk_seq_check.py	4308727906cb27b6	fold (val_fold mod 4) + 1 first, so that over val_fold = 1..
+scripts/trunk_seq_check.py	44490f1e4b58f77c	"""Pooling by multihead attention (Lee et al. 2019, Set Tran
+scripts/trunk_seq_check.py	45746fbb61ecab1d	"""The 64 R features of the training and validation question
+scripts/trunk_seq_check.py	4737438e982f46a0	"""Tokens of `folds` in device memory (fp16), the game table
+scripts/trunk_seq_check.py	4993f71703c40913	dropped), --train-games 10 --train-sizes 5 10 (tag -g10s5-10
+scripts/trunk_seq_check.py	49bad6c4f23a88af	"""Section 4M M135: the files of an external-players set, th
+scripts/trunk_seq_check.py	4a13a4d90bcd072d	log p of the opponent's moves instead of zeros; 2 (--opp-hsl
+scripts/trunk_seq_check.py	4eb1d4691625851b	learned seeds attend over a game's plies, two over a questio
+scripts/trunk_seq_check.py	55a6e823e8e73a35	competition's training questions), their 64 R features (the 
+scripts/trunk_seq_check.py	567e02ca22e18e1e	symmetric InfoNCE over up to 2,048 real plies of the batch (
+scripts/trunk_seq_check.py	5b9b33218f307ebc	questions of the same player (each player's questions paired
+scripts/trunk_seq_check.py	5ea5caff7a58aa35	"""Section 4M M33: symmetric InfoNCE between rows 2k and 2k 
+scripts/trunk_seq_check.py	60fbd8020f7ac623	"""Section 4L.4: a seeded share `mix` of the training questi
+scripts/trunk_seq_check.py	621f19dc468cb794	""""" for the default trunk vectors, else "-<name>" with the
+scripts/trunk_seq_check.py	63e7211f1fcacfe8	Section 4M M14: --opp-hsl (tag -oh) fills the opponent plies
+scripts/trunk_seq_check.py	67c77b25082fde07	"""The training-side standardisation of the first D_TOKEN - 
+scripts/trunk_seq_check.py	6a6a95c95c839570	"""Uniform average of the window_size evaluation-time state 
+scripts/trunk_seq_check.py	6a8398fe890e9039	"""Section 4M M135: the external set's tokens (standardised 
+scripts/trunk_seq_check.py	6bf093b70dd5dc32	"""The training-data part of a run's tag, as segments (secti
+scripts/trunk_seq_check.py	6d45081b3554eee0	Section 4M M33 (2026-11-06): --player-contrast W (tag -pc, -
+scripts/trunk_seq_check.py	7055203f7fd607c9	"""Section 4M M30: one input block's own encoder, Linear -> 
+scripts/trunk_seq_check.py	71a48b291cec4b40	centred log p of the OPPONENT's moves under the same 18 prof
+scripts/trunk_seq_check.py	77168e7eb30cc138	joins the loss with weight --clip-weight (0.1). The heads on
+scripts/trunk_seq_check.py	7787565d52b043ee	every fold's players train, the 10% inner hold-out picks the
+scripts/trunk_seq_check.py	785601785391c92d	(experiments/nano4/m135_ext_prep.py writes the game tables; 
+scripts/trunk_seq_check.py	79212186746d4008	parts come in their own order; each game's scores are gather
+scripts/trunk_seq_check.py	792f6cb47c64dc47	weights are class-balanced, times each question's mean game 
+scripts/trunk_seq_check.py	7b6c979e97c20dd5	"""Section 4M M135: the external set's training questions (p
+scripts/trunk_seq_check.py	7f17149376b22064	rank and n_games stay the originating player's (train() stil
+scripts/trunk_seq_check.py	8066dd8f0f235bfa	centred, on the target's and on the opponent's plies), game 
+scripts/trunk_seq_check.py	8135ce8821a42549	Diagnostics: --pair-batches (tag -pb) builds the same paired
+scripts/trunk_seq_check.py	813c2f9777d08e98	(independent of row order and of the other players, like sco
+scripts/trunk_seq_check.py	8166d01586fc3e63	temperature 0.1): other players in the batch are the negativ
+scripts/trunk_seq_check.py	820d87ccaa94412f	games its questions draw from; the validation questions stay
+scripts/trunk_seq_check.py	82b06bdd96d6a60d	"""Unstandardised tokens (X [plies, D_TOKEN] float16: trunk 
+scripts/trunk_seq_check.py	82b921dd90acffca	"""(Model in eval mode on `device`, token stats (mean, std) 
+scripts/trunk_seq_check.py	88b143f749c12980	"""0: no opponent HSL; 1 (--opp-hsl, tag -oh): the opponent 
+scripts/trunk_seq_check.py	8aaf09386ab6ecba	"""The opponent-HSL scored games of fold `fold` under `direc
+scripts/trunk_seq_check.py	8cc1977d8c802f39	Section 4M M39 (2026-11-07): --pc-temp T (tag suffix t<T> wh
+scripts/trunk_seq_check.py	908dba2785b5cf4f	Human SL and L1b passes must have scored the same moves. ext
+scripts/trunk_seq_check.py	916c3a678a1fe0cc	val_fold = "all" (the submission's models): the training que
+scripts/trunk_seq_check.py	99387bb46add8664	suffix v<K>; K > 2 uses the supervised-contrastive loss, eve
+scripts/trunk_seq_check.py	9c66d8791e0a0558	"""Section 4M M8 / x80: fold `fold`'s training tables with t
+scripts/trunk_seq_check.py	a142aaa6a956cf39	"""[plies, 8] from ai_state_extract's [plies, 6] (side to mo
+scripts/trunk_seq_check.py	a3f5bee4cf4781a5	"""`build --ext ROOT`: the external set's [plies, 30] fp16 s
+scripts/trunk_seq_check.py	a6422ff0502ac216	heads' per-game log-softmax (aicup.attnfeat; DIR = experimen
+scripts/trunk_seq_check.py	a6813508e29e52c4	games; -s5-10 alone is its control), --vec-dir results/trunk
+scripts/trunk_seq_check.py	ae3f6769abf03433	python -I scripts/trunk_seq_check.py train --arm C --val-fol
+scripts/trunk_seq_check.py	b4f95e319307183c	"""(g, l) [plies, 64] of an opened trunk-vector part: stored
+scripts/trunk_seq_check.py	b67b99608aa5da26	"every step also takes --ext-batch external questions throug
+scripts/trunk_seq_check.py	bcd2dd4d1433d41f	/ f"scores{vec_tag(vec_dir).replace('-', '_')}{'' if l1b_set
+scripts/trunk_seq_check.py	bf99eb6b2fd6a2cb	of the same rank (training folds only, never the inner held-
+scripts/trunk_seq_check.py	c41697f09c60afaf	sample; the players' game_keys come back in fold_players' or
+scripts/trunk_seq_check.py	c4d712533a5ac307	"""raw_tokens of `parts`, standardised (with `stats`, else w
+scripts/trunk_seq_check.py	c4ebdd414f5f97f8	vectors: a game's plies are the union of its scored target a
+scripts/trunk_seq_check.py	c5c38d05748ec17f	args.mix > 0 (section 4L.4): that share of the training ques
+scripts/trunk_seq_check.py	cb759a7932ecf44e	`build --opp-hsl` writes the scores_oh_* arrays. --opp-hsl-r
+scripts/trunk_seq_check.py	d3a3d0d2b531a64c	extra (section 4M M8: 40, x80: 80) also loads the folds' gam
+scripts/trunk_seq_check.py	d47020bf5ed7bc76	ValueError when the sidecar is missing, its format is not th
+scripts/trunk_seq_check.py	d6388c3832f96d0e	"""Per-question scores averaged over seeds, per fold and poo
+scripts/trunk_seq_check.py	db76962aeb68a200	"""Section 4M M33: a permutation of the question indices in 
+scripts/trunk_seq_check.py	dbadbc0dcfb62cb6	48) and a score tower (L1b + Human SL: 30 -> 24), each Linea
+scripts/trunk_seq_check.py	e366485f21e2ed1d	on the inner set); game_keys change and a `mixed` column mar
+scripts/trunk_seq_check.py	e749340f46b45fa7	two questions' embeddings (the question layer's output befor
+scripts/trunk_seq_check.py	e8590534e067e6ca	"""One draw of training questions without the held-out playe
+scripts/trunk_seq_check.py	e9d549dcde175e79	Section 4M (2026-11-04) data-axis arms, same trainer: --trai
+scripts/trunk_seq_check.py	f45af39f30a3b417	Section 4M M4: --pooling pma (tag -pma) replaces both mean/s
+scripts/trunk_seq_check.py	fdfa800958ca99fb	"""The opponent-HSL table directory of extra level k (0: the
+scripts/verify_final_chain.py	13e38d7cde890cae	"""Rows of a submission file; every format rule of the compe
+scripts/verify_final_chain.py	a275e0feb69fc123	"Private: the 4D -> 5D push unlocked (6 questions back to 4D
+src/aicup/attnfeat.py	935190e9f5b0b829	"""[Q, 20]: per question the mean and the std over its games
+src/aicup/attnfeat.py	9ebb38d9c4ea9d66	"""Section 4M M36: per-game log-softmax of the cross-fitted 
+src/aicup/attnfeat.py	c882d583eebfcfad	as question-level R columns. Head A trained on folds 1-2, he
+src/aicup/fused.py	14d4b9848d5e302c	posterior_mean_index of a game's ten L1b sums [m, 10] (exper
+src/aicup/fused.py	6505beae1e3fe215	"""[40]: question_features of the games' Human SL sums [m, 1
+src/aicup/fused.py	93a1ca3db4b7d1af	"""[Q, 3]: diff_features of every question from l1b_score.py
+src/aicup/gamevec.py	6277e43b84fe6d28	f"{games['game_key'][game_idx]} {SUM_COLS[p]}: per-move sum 
+src/aicup/handicap.py	03fa14d001fd971f	"""game_key, player_id, rank, color, hd (HD[n] of the record
+src/aicup/handicap.py	507931ef218257a2	"""[5]: the mean of game_hd_features over (sgf, colour) pair
+src/aicup/handicap.py	ec44ab41b071110b	"""X [Q, 5]: the mean of game_hd_features over each question
+src/aicup/l1btrain.py	9addbf0d64353390	sidecar meta). init_heads: a RankHeads state_dict to start f
+src/aicup/l1btrain.py	e659581c97f02e7c	"""log p of each position's move under the head of its own r
+src/aicup/ladder.py	3925b21e42daecbf	"""{label: {"rung", "kind", "per_player", "counts", "extra",
+src/aicup/ladder_fold0.py	10e87bb7dbd6df81	base_def = f"softmax of the 4-fold cross-fitted {BASE_RUNG} 
+src/aicup/ladder_fold0.py	9bec5bff8559230d	TrainCfg.pick tick) is scored: the report-only EXTRAS of the
+src/aicup/metric_loss.py	035518831a46801f	"""Per-sample negative expected official score; score_tensor
+src/aicup/metric_loss.py	0844a26b8445ce3f	loss: the minimiser is the class posterior blurred by the ke
+src/aicup/metric_loss.py	5a8f3d632047508b	"""Gradient -p_j (S(j, y) - sum_k p_k S(k, y)) of the negati
+src/aicup/opphsl.py	0530e6f74eea3001	(opp_hsl, whose n_moves is the opponent's); questions: a fra
+src/aicup/opphsl.py	136d4dbf9f5bae17	"""[Q, N_OPP_HSL] from the scored-game tables (game_key, n_m
+src/aicup/opphsl.py	2c32f491120d99a3	test side with predict_submission.py's opponent pass (the sh
+src/aicup/opphsl.py	392083e1ec1514f7	question_features gives the 39 columns of one question: the 
+src/aicup/opphsl.py	5e5b3b60125ef90f	The training side scores them with scripts/score_folds.py --
+src/aicup/opphsl.py	d1951b65a90d8caa	opponent's move count and its 18 log p sums (one per profile
+src/aicup/opphsl.py	d197e3cfab3a7f83	"""[N_OPP_HSL] of one question: own_sums [G, 18] (the target
+src/aicup/opphsl.py	d6974a56f6ce1c20	target's own HSL posterior-mean index mean minus the opponen
+src/aicup/opphsl.py	d9818557b1b187f7	as the training side reads them). The R-level ablation (expe
+src/aicup/pilot.py	0c95d3e70a139ccf	AICUP_RULES=jp (section 4M M27): RULES_JAPANESE with the ser
+src/aicup/pilot.py	0fd46ee7df22211a	"""Inputs for every move of `target_color`, taken from the p
+src/aicup/pilot.py	92f64601e5103bed	"""The rules the net is shown when replaying `sgf`: None (RU
+src/aicup/pilot.py	b367e478752ff814	with their handicap stones on the board and the actual colou
+src/aicup/pilot.py	b4ca55ad87315b98	"""A GameState at the start of a game: empty, Black to play;
+src/aicup/rankmodel.py	244b14ea4899aff0	balanced cross-entropy on `val` every `eval_every` epochs, k
+src/aicup/rankmodel.py	41d09940ebc899f6	class-balanced loss on val is evaluated before the first epo
+src/aicup/rankmodel.py	649df8332da64749	evaluations without improvement; ft_epoch records the epochs
+src/aicup/rankmodel.py	678cbed420a3a117	metric_kernel=True (architecture v2 section 4F) trains on me
+src/aicup/rankmodel.py	864cfcece7df6c35	per class, in place of the one-hot or label-smoothed targets
+src/aicup/rankmodel.py	9fd9c24ba5202a22	(metric_loss.expected_score_loss_torch), class-balanced, sam
+src/aicup/scoring.py	56e8037f270254c6	other file of base_dir (meta_s*.json, done_s*) is copied. Ev
+src/aicup/scoring.py	838e915b2f4c2e25	Returns the summary (games, patched, n_moves before/after ov
+src/aicup/scoring.py	ab81209021d3facd	"""Write out_dir: base_dir's parts with the games scored in 
+src/aicup/scoring.py	dd72db2d70571ff2	columns and the per-move arrays; player_id, rank and color m
+src/aicup/sefeat.py	b168e6107011a7c7	"""SE_STATS of one game from its per-move scores move_scores
+src/aicup/seqdata.py	05e3b970045cd1c2	STEP_DIM = 18 + 10 + 3 columns -- hsl (zero on the opponent'
+src/aicup/seqdata.py	5c76554b1706876d	target's), "n_steps" [G], "offsets" [G + 1], "X" [sum n_step
+src/aicup/seqdata.py	c26bafcdf9b54755	game, the target player's moves (18 Human SL log p from the 
+src/aicup/seqmodel.py	20046f1b69a59bf3	with sinusoidal step positions, masked mean + max pooling) a
+src/aicup/seqmodel.py	2152025796c7589f	returns base + Δ, where base is the target's summed L1b log 
+src/aicup/seqmodel.py	523b54b0f38a4bf6	"""Pre-norm residual block: expand, split into a gate and a 
+src/aicup/seqmodel.py	a86175b1242323e1	"""[n_steps, width] sinusoidal encodings of the step indices
+src/aicup/seqmodel.py	b01da5c3182d9492	state-space scan x_t = exp(delta_t A) x_{t-1} + delta_t B_t 
+src/aicup/seqmodel.py	ce5b9609b41957b9	Inner validation: inner_frac of each rank's players (settrai
+src/aicup/seqmodel.py	d9fe957d5189a4dd	"""Causal, so a game's padded tail cannot reach its steps; t
+src/aicup/seqmodel.py	f2b2b69fdca9f626	1-D convolutions, masked mean + max pooling), gru (a GRU, fi
+src/aicup/seqshape.py	22df3abbe13fe7db	t's ten log p, and s_t = -max_k log p_t,k, the surprisal of 
+src/aicup/seqshape.py	2345ac559e84fcde	"""X [Q, k] (or [Q, 2k] with the standard deviation over the
+src/aicup/seqshape.py	254515048b32a11f	"""game_key, player_id, rank, n_moves and feature_fn(per-mov
+src/aicup/seqshape.py	55e0919ce01e310a	One game's per-move L1b log p [n, 10] gives two scalar seque
+src/aicup/seqshape.py	571080d740dc3a84	"""[N_BINS]: the fraction of the game's moves whose pmi_t fa
+src/aicup/seqshape.py	5f4cd17eee903c9f	Issue #29 (the "distribution range" of the per-move score): 
+src/aicup/seqshape.py	f523a8a3f3d55c49	bins of [0, 9] (fractions of the game's moves), the whole pe
+src/aicup/seqtsfel.py	22a3cb5372655d48	"""Standardise both with the training nan-mean / nan-std, im
+src/aicup/seqtsfel.py	25182dcda0296740	reduces the block with a PCA fitted on the training question
+src/aicup/seqtsfel.py	29b6e5c58037dd30	series into its statistical, temporal, spectral and fractal 
+src/aicup/seqtsfel.py	7b4c225a3cb50b94	Each game gives two scalar series over its moves (aicup.seqs
+src/aicup/seqtsfel.py	c69164e62c5d6a43	"""Principal directions [d, k'] of the standardised training
+src/aicup/seqtsfel.py	ea974ccea87dde7d	"""One fold's table as an npz (keys, player_id, rank, n_move
+src/aicup/setmodel_io.py	1706befe5df5693f	"""The sidecar fields worth a report line: rung, seed, d_in,
+src/aicup/settrain.py	2e2f1976df0e472a	inner CE (_EarlyStop, at the tick of cfg.pick) is evaluated 
+src/aicup/sgf.py	045efa366545b9b7	"""The SGF property identifiers present in the record, in or
+src/aicup/sgf.py	15d38a852146481a	stones: the Black setup stones [(x, y), ...] of a handicap g
+src/aicup/sgf.py	7a4e7cd931f92959	record omits), else []. moves: parse_moves with the actual c
+src/aicup/sgf.py	c03fef205afa805f	HD[1] 讓先 are recorded as played). The `color` column of the 
+src/aicup/sgf.py	f1fbc0e0ca215b38	"""Return [(color, x, y), ...]; a pass is (color, None, None
+src/aicup/sgf.py	f837630a2070214b	record marks White's first move, the stronger side's, as B),
+src/aicup/strength.py	2094fc2ad469748d	"""Train a StrengthHead (and, with cfg.trunk_lr > 0, the tru
+src/aicup/strength.py	21c74a7f60d71b96	sidecar is missing, is not of kind "strength", or a sha256 d
+src/aicup/strength.py	33485e05133e2479	"""s of each position's move [B] (fp32 head on the trunk's f
+src/aicup/strength.py	b708ad2343c01107	"""state_dict -> path (.pt) and the sidecar path.with_suffix
