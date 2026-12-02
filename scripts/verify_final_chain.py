@@ -74,6 +74,16 @@ STEPS = [  # 從 ct112 到最終檔的每一步，依時間順序
      [("priv_q_0062", "A", "B"), ("priv_q_0125", "A", "B"), ("priv_q_0204", "A", "B"), ("priv_q_0325", "A", "B")]),  # 由 A 改成 B 的 4 題
 ]  # 結束步驟清單
 
+# 每一筆改動的原因只有兩類（只用於標註與分類檢查，不影響 md5 核對）：
+#   Private：關掉合併層的一條規則，答案退回該規則套用前的等級（參賽者依 Public 讀數決定）。
+#            只有兩種規則：撤回 4D -> 5D 的整批推移（5D -> 4D），放寬「不離開 A」的防護（A -> B）。
+#   Public：依歷次上傳的 Public 分數回推的標籤。
+RULE_REVERSALS = {  # （改前, 改後）-> Private 改動撤回的合併層規則
+    ("5D", "4D"): "Private, the 4D -> 5D push of the merge layer undone (answer back to 4D)",  # 撤回推移
+    ("A", "B"): "Private, the 'never leave A' guard of the merge layer relaxed (A -> B)",  # 放寬防護
+}  # 結束規則對照
+PUBLIC_REASON = "Public, label inferred from the Public leaderboard readings"  # Public 改動的原因
+
 FAILED = []  # 失敗的檢查；最後依它決定結束碼
 
 
@@ -140,6 +150,34 @@ def report(name, raw, write_dir):  # 核對一個檔的 md5，需要時寫出
             f.write_bytes(raw)  # 寫出
             print(f"    written {f}")  # 回報
     return md5_hex  # 回傳 md5
+
+
+def reason_of(question, before, after):  # 一筆改動的原因
+    """回傳改動的原因：Public 題一律是依 Public 讀數回推的標籤；Private 題是撤回的合併層規則，
+    不屬於 RULE_REVERSALS 的兩種規則時回傳 None。"""
+    if question.startswith("pub_q_"):  # Public 題
+        return PUBLIC_REASON  # 依 Public 讀數回推
+    return RULE_REVERSALS.get((before, after))  # Private 題：撤回的是哪一條規則
+
+
+def report_by_reason(final, base):  # 依原因列出最終檔相對 ct112 的改動並檢查 Private 的分類
+    """final 是最終檔的（題號, 答案）列表，base 是 ct112 的 {題號: 答案}。逐題列出改動與最後改到它的步驟，依原因分組；
+    檢查 Private 恰好是 STEPS 列出的 12 題，而且每一題都是撤回兩條合併層規則之一。"""
+    step_of = {q: name for name, _, _, _, edits in STEPS for q, _, _ in edits}  # 題號 -> 最後改到它的步驟
+    diff = [(q, base[q], answer) for q, answer in final if base[q] != answer]  # 與 ct112 答案不同的題目
+    groups = {reason: [] for reason in [*RULE_REVERSALS.values(), PUBLIC_REASON]}  # 原因 -> 改動，依固定順序
+    for q, before, after in diff:  # 逐題分類
+        reason = reason_of(q, before, after) or "Private, NOT one of the two merge-layer rules"  # 分不進兩類的另列
+        groups.setdefault(reason, []).append(f"{q} {before}->{after} ({step_of.get(q, 'no step')})")  # 題號、改動與步驟
+    for reason, items in groups.items():  # 每一類
+        print(f"  {reason}: {len(items)} answers")  # 類別與題數
+        print("    " + ", ".join(items))  # 逐題列出
+    private = [(q, before, after) for q, before, after in diff if q.startswith("priv_q_")]  # Private 的改動
+    want_priv = {q for step in STEPS for q, _, _ in step[4] if q.startswith("priv_q_")}  # STEPS 列出的 Private 題目
+    check({q for q, _, _ in private} == want_priv and len(private) == 12,  # Private 恰好就是列出的 12 題
+        "Private: exactly the 12 listed questions differ from ct112")  # 檢查說明：恰好這 12 題與 ct112 不同
+    check(all(reason_of(*change) for change in private),  # 每一題都屬於兩條規則之一
+        "Private: every change undoes one of the two merge-layer rules (4D -> 5D push, 'never leave A')")  # 檢查說明
 
 
 def expected_score_decode(probs):  # 期望官方分數最高的等級（Bayes 最佳解碼）
@@ -231,17 +269,9 @@ def main():  # 命令列進入點
         report(name, out, None)  # 核對 md5
         check(out == built[name], f"{name}: identical to the backward pass")  # 必須與反向還原的相同
 
-    print("\n== what the final file changes against ct112")  # 第四段：最終檔相對 ct112 的改動
+    print("\n== what the final file changes against ct112, by reason")  # 第四段：最終檔相對 ct112 的改動，依原因分組
     base = dict(parse(built["ct112"], "rebuilt ct112", False))  # ct112 的答案
-    diff = [(q, base[q], a_) for q, a_ in final if base[q] != a_]  # 答案不同的題目
-    pub = [d for d in diff if d[0].startswith("pub_q_")]  # Public 的改動
-    priv = [d for d in diff if d[0].startswith("priv_q_")]  # Private 的改動
-    print(f"  Public {len(pub)} answers (all from Public readings): " + ", ".join(f"{q} {x}->{y}" for q, x, y in pub))  # 列出 Public 的改動
-    print(f"  Private {len(priv)} answers (all participant's decisions): "  # 列出 Private 的改動
-        + ", ".join(f"{q} {x}->{y}" for q, x, y in priv))  # 逐題列出原答案與新答案
-    want_priv = {q for s in STEPS for q, _, _ in s[4] if q.startswith("priv_q_")}  # STEPS 列出的 Private 題目
-    check({q for q, _, _ in priv} == want_priv and len(priv) == 12,  # Private 恰好就是列出的 12 題
-        "Private: exactly the 12 listed questions differ from ct112")  # 檢查說明：恰好這 12 題與 ct112 不同
+    report_by_reason(final, base)  # 逐題標出原因與步驟，並檢查 Private 的分類
     e118 = dict(parse(built["ct118e"], "rebuilt ct118e", False))  # 重建的 ct118e
     check(all(e118[q] == x for q, x in final if q.startswith("pub_q_")), "Public: all 400 answers identical to ct118e")  # Public 400 題與 ct118e 完全相同
 
