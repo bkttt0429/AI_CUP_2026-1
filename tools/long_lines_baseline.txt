@@ -623,3 +623,5 @@ src/aicup/strength.py	2094fc2ad469748d	"""Train a StrengthHead (and, with cfg.tr
 src/aicup/strength.py	21c74a7f60d71b96	sidecar is missing, is not of kind "strength", or a sha256 d
 src/aicup/strength.py	33485e05133e2479	"""s of each position's move [B] (fp32 head on the trunk's f
 src/aicup/strength.py	b708ad2343c01107	"""state_dict -> path (.pt) and the sidecar path.with_suffix
+scripts/verify_final_chain.py	13e38d7cde890cae	"""Rows of a submission file; every format rule of the compe
+scripts/verify_final_chain.py	a275e0feb69fc123	"Private: the 4D -> 5D push unlocked (6 questions back to 4D

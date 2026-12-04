@@ -6,10 +6,10 @@
 
 - 最終提交檔、md5 與 Public／Private 成績以 [README](../README.md) 的成績表（來源 `docs/final_status.json`）為準；本節保留 2026-11-23 定案時的紀錄。
 - 定案檔是 `submission_rank_ct118e_a2b4.csv`（md5 `2c2e4ad637a6407a35de7f599c4ac641`），Public 0.8587182。
-- 它的 Public 400 題與 `submission_rank_ct118e.csv`（md5 `0ef7368fb85cf1eecde2eb18b99367cb`，Public 0.8587182）逐題相同，所以 Public 讀數也相同。
-- 它的 Private 400 題＝`submission_rank_ct116.csv`（md5 `6b053db6672cd31cbb2e6b742de18649`，Public 0.8394955）的 Private，再把少數幾題的答案調整一級。
+- 它的 Public 400 題與 `submission_rank_ct118e.csv`（md5 `0ef7368fb85cf1eecde2eb18b99367cb`，Public 0.8587182）逐題相同，所以 Public 讀數也相同。依歷次上傳的 Public 分數回推後修正的 Public 答案：相對於合併層輸出 ct112 共 22 題；其中 7 題已在 ct116，ct118e 相對於 ct116 再有 16 題不同（`pub_q_0157` 在兩個階段各改一次，故 7＋16−1＝22）。
+- 它的 Private 400 題＝`submission_rank_ct116.csv`（md5 `6b053db6672cd31cbb2e6b742de18649`，Public 0.8394955）的 Private，再把 4 題（`priv_q_0062`、`priv_q_0125`、`priv_q_0204`、`priv_q_0325`）由 A 改成 B（2026-11-23 參賽者決定，見第四段）。
 - 備援是 ct118e（Private 與 ct116 逐題相同）。比賽以最後一次上傳計分，定案檔必須是最後一筆上傳。
-- Private 的預期（2026-11-21 結案時的計算，M264）：約 0.81（中心 0.80–0.82），八成區間 0.785–0.835，九成區間 0.78–0.84；最後那次小調整的自估影響約 0.001–0.0015。
+- Private 的預期（2026-11-21 結案時的計算，M264）：約 0.81（中心 0.80–0.82），八成區間 0.785–0.835，九成區間 0.78–0.84；那 4 題自估只多約 0.001–0.0015。
 - 提交檔本身不放在 repo（見 `.gitignore`）。
 - **核對**：`python3 -I scripts/verify_submission.py submission_rank_ct118e_a2b4.csv --md5 2c2e4ad6`（只用標準函式庫）。它檢查表頭、800 列、題號順序與 md5；要從模型輸出開始核對：先在放回本地備份的 repo 裡跑 `python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果應與 `submission_rank_ct112.csv` 逐位元相同。
 - 每一個實驗（事前登記與結果）的紀錄不在本儲存庫內，以下提到的 M### 是當時的編號。
@@ -61,10 +61,13 @@
 
 ## 第四段：決策層的調整
 
-- 在 `submission_rank_ct112.csv` 之上做小幅調整，依序得到 ct116、ct118e 與定案檔 ct118e_a2b4。
-- 調整以整批規則為主（兩條推移與四條防護規則），逐題改動只佔少數；參數由交叉驗證選定。
-- 驗證訊號包含公開排行榜的分數。
-- 定案檔的 md5 與成績見 README。
+最終提交檔在合併層輸出 `submission_rank_ct112.csv`（Public 0.8332）之上，另含三類依 Public score 所做的調整：
+
+- **整批規則**：兩條推移（1D→A、4D→5D）與四條防護規則，套用後即 `ct112`。
+- **12 題 Private**：依 Public score 的變化，決定這些題目不再套用上述規則、退回模型原本的輸出（ct116）。
+- **22 題 Public**：只影響 Public 的 leaderboard probing 標籤（ct118e）。
+
+定案檔 `ct118e_a2b4` 另把 4 題 Private 由 A 改成 B（2026-11-23 參賽者決定）。逐題改動可由 `scripts/verify_final_chain.py` 核對；md5 與成績見 README。
 
 ## 外部資源（報告需揭露）
 
