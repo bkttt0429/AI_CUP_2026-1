@@ -49,6 +49,8 @@ AI_CUP_2026-1/
 
 比賽期間的紀錄已自 `main` 移除，不在本儲存庫內。本儲存庫的文件與程式註解提到的 `docs/records/`、NANO4 的節號與 M 編號，指的是當時的紀錄；這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `logs/nano4/m163_pool.py` 現在是 `scripts/m_series/m163_pool.py`）。
 
+官方報告引用的 `reports/architecture_v2_2026-11-02.md` 是同一批紀錄，未隨本儲存庫散布。
+
 ## 2. 環境
 
 ```bash
