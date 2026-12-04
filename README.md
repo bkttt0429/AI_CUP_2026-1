@@ -142,7 +142,6 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 - KataGo 與其 Human SL 網路 `b18c384nbt-humanv0`（<https://github.com/lightvector/KataGo>）：逐手特徵與等級頭的基礎。`kata1-b18c384nbt-s9996604416` 僅用於未採用的實驗。
 - Fox Go Dataset（<https://github.com/featurecat/go-dataset>，GPL-3.0）：9,685 個帳號、193,700 局，用於一個辨識網路的訓練；帳號名稱僅以加鹽雜湊使用，未與競賽資料比對身分。
 - 本隊於競賽一撰寫的統計成分程式，以本競賽訓練資料重新擬合。
-- Public 排行榜分數的使用：兩條整批推移與四條防護規則經 Public 驗證後採用；Private 有 12 題答案由隊員依 Public 讀數決定；Public 有 22 題為從 Public 分數回推生成的標籤。逐題清單已於 2026-12-05 移除。
 - 生成式 AI：程式撰寫、實驗執行與紀錄整理使用 Anthropic Claude（Claude Code），並曾使用 OpenAI 的 GPT 與 Codex、Google 的 Gemini 審閱設計構想及處理部分實驗；採用與上傳的決定由隊員做成。
 
 官方資料、KataGo 權重與引擎、虛擬環境與提交檔均不進版控（見 `.gitignore`）。競賽資料僅供本競賽使用，不得用於識別真實使用者。
