@@ -568,3 +568,6 @@ src/aicup/submission.py:check_game
 src/aicup/submission.py:read_test
 src/aicup/submission.py:read_test_lenient
 src/aicup/submission.py:validate_submission
+scripts/verify_final_chain.py:<module>
+scripts/verify_final_chain.py:apply
+scripts/verify_final_chain.py:parse
