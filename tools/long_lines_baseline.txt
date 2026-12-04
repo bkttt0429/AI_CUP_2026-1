@@ -1,6 +1,5 @@
 # 既有的過長程式行（AGENTS.md 第 6 節）：檔案<TAB>程式文字的雜湊<TAB>開頭預覽；同樣內容出現幾次就列幾次
 # 只會變小：--write-baseline 只刪掉已修好的行，不會加入新的長行
-scripts/build_ct118e_a2b4.py	5887b3160f310d53	This is the script that wrote submission_rank_ct118e_a2b4.cs
 scripts/fit_fused_model.py	000bca0ff7d0cd50	fused_opp_diff_hd_avg) and the per-question probabilities ta
 scripts/fit_fused_model.py	125983476a6050e6	"""({"fused": MLP, "hsl": MLP[, "fused_opp": MLP[, "fused_op
 scripts/fit_fused_model.py	1517515401628504	training folds with the fold-0 checks' protocol; opp_dirs {m
@@ -215,38 +214,6 @@ scripts/m_series/m164_ident.py	ff7609f903874f6f	the candidates WITH a vector, th
 scripts/m_series/m164_select.py	6dd70ade876950e8	"""Section 4M M164 (2026-11-15): the label-free choice among
 scripts/m_series/m164_select.py	7dbd221cf61bc260	For the tags given (in order of simplicity, simplest first; 
 scripts/m_series/m164_select.py	7ecd34a6841e3e8e	with a clear margin (largest excess of the opponent side's m
-scripts/m_series/m206_decode.py	5f5e1b9712523896	python -I scripts/m_series/m206_decode.py upload_probe/probe
-scripts/m_series/m206_decode.py	f78962019c81dbec	f"({', '.join(f'{q} {a[q]}->{b[q]}' for q in ch[:12])}{' ...
-scripts/m_series/m208_ledger_probe.py	0cb78d7e45c51e61	"""(assignment, cost) of the cheapest joint truth assignment
-scripts/m_series/m208_ledger_probe.py	49e0a039d074bfcb	the two small probes of 2026-11-17 (three 4D -> 5D locked qu
-scripts/m_series/m208_ledger_probe.py	64f67101731834f5	f"(obtained 0.8332); it puts the truth away from ct112's ans
-scripts/m_series/m208_ledger_probe.py	e5f8e2e8b82ac353	The ledger (m58_decode.py): every upload against ct9 gives t
-scripts/m_series/m210_profile_all.py	3fa9e124ca42b544	For each such question and each candidate truth: the cost of
-scripts/m_series/m210_profile_all.py	565f49c7522d8d6a	exp(-(cost - min)), normalised. Output: results/r_variants/m
-scripts/m_series/m210_profile_all.py	924d41a0d7d7f068	"""M210 (2026-11-17), Public only: truth weights of every Pu
-scripts/m_series/m211_ledger_ct116.py	49e0a039d074bfcb	the two small probes of 2026-11-17 (three 4D -> 5D locked qu
-scripts/m_series/m211_ledger_ct116.py	64f67101731834f5	f"(obtained 0.8332); it puts the truth away from ct112's ans
-scripts/m_series/m211_ledger_ct116.py	dbcfee5dd3a52bfb	"""M211 (2026-11-17), REPORT ONLY (m208_ledger_probe.py with
-scripts/m_series/m211_ledger_ct116.py	e5f8e2e8b82ac353	The ledger (m58_decode.py): every upload against ct9 gives t
-scripts/m_series/m220_local.py	07296c814325f267	the edits of ct117 kept as they are (their weights predate t
-scripts/m_series/m220_local.py	39ab1cec0ed3dbc1	"""M220 fallback (2026-11-18): the Public-only file ct118 wi
-scripts/m_series/m220_local.py	5343dcf2d2e1bd78	coupling of these seven with the rest of the ledger through 
-scripts/m_series/m220_local.py	b2f7043281e63b2f	focus_question] = f"local update: expected score C {expected
-scripts/m_series/m220_local.py	c7b10501532852fb	Exact local update for the seven questions of probe_C2B: pri
-scripts/m_series/m220_resolve.py	09079bb7dadba762	question] = f"(c) special edit of ct117 kept ({expected_scor
-scripts/m_series/m220_resolve.py	11d7a3b82902f88b	composition (m208_ledger_probe.solve). For each constrained 
-scripts/m_series/m220_resolve.py	34dbdf0ebbad8a79	(d) the questions of probe_C2B that (b) does not edit -> B (
-scripts/m_series/m220_resolve.py	459e2065eb4f3ba8	probe_2D3D 0.8347546 (dE, dW) = (-3, 0);  probe_3D4D 0.83699
-scripts/m_series/m220_resolve.py	6ffd1c303ec63576	"""M220 (2026-11-18), Public only: the joint ledger problem 
-scripts/m_series/m220_resolve.py	711dc052a993b3d1	question] = f"(c) special edit of ct117 DROPPED ({expected_s
-scripts/m_series/m220_resolve.py	7db72974e6567633	(b) the tightened rule of ct117 on the NEW weights: a truth 
-scripts/m_series/m222_update.py	14cf146339d4c59c	ledger are ignored. Per question: truth weights before / aft
-scripts/m_series/m222_update.py	4811ee1431a8941f	where they exist, else its M210 weights, else the pooled pos
-scripts/m_series/m222_update.py	93adcf17ef5f7199	Exact conditional update by dynamic programming: prior of ea
-scripts/m_series/m222_update.py	94e6370681b872e5	(2) the reading of ct118d over the 18 questions (ct116's ans
-scripts/m_series/m223_build.py	3f86d59dcdba7a06	"""M223 (2026-11-18): Public-only refinement of ct118d for 1
-scripts/m_series/m223_build.py	7ce964dde16222e0	f"differ from ct116: {sum(out[q] != a116[q] for q in a116)},
-scripts/m_series/m223_build.py	d7eab8231e7c9b1f	largest expected score under the exact update of M222 (both 
 scripts/m_series/m33_protocol_check.py	52ce014830aafad0	directories; player_contrast 0.1; the same parameter count (
 scripts/m_series/m33_protocol_check.py	6312e8cbd98de930	"""M33 protocol check (compute node; after training, before 
 scripts/m_series/m33_protocol_check.py	7cdbac0013e4ee98	twin -- same training questions, held-out players, inner que
@@ -255,12 +222,6 @@ scripts/m_series/m43_gate.py	27566381c50c27f4	Against ct9's decision: paired pla
 scripts/m_series/m43_gate.py	432be854e7921a4a	For seed set S (0 1 2 = ct9, or 3 4 5): P = mean of C/T-pc-f
 scripts/m_series/m43_gate.py	9c2d92e0cb7e8690	f"{(val_decision != val_truth).mean():.3f}; bayes changes {(
 scripts/m_series/m43_gate.py	a6a5536c9f95de1e	Features X: log P (10), entropy, top-2 margin, n_games, and 
-scripts/m_series/m53_write_probe.py	02030f58c0491efb	f"base questions decided {args.push[0]}: {int((d_base == fro
-scripts/m_series/m53_write_probe.py	0ba5a7c235fa626c	python -I scripts/m_series/m53_write_probe.py --base submiss
-scripts/m_series/m53_write_probe.py	327f67dc40573664	(so probes compose: each file = the previous accepted file +
-scripts/m_series/m53_write_probe.py	38fc5bd19032c7e9	The push is computed on ct9's test posteriors (submission_ra
-scripts/m_series/m53_write_probe.py	7faca058d751ff5c	kept and P'(j) = m r P(j) / (r P(j) + P(i)); a question chan
-scripts/m_series/m53_write_probe.py	80baf7eb5257ad14	"""Section 4M M53 probe files (2026-11-07): one bias-only pu
 scripts/m_series/m58_decode.py	0e31c7846e0c41ec	as the log-prior objective. Report: the MAP truths, which qu
 scripts/m_series/m58_decode.py	1a0a5ca97508b5ee	"""Section 4M M58: the Public ledger. Every upload's exact P
 scripts/m_series/m58_decode.py	80af46417a4779cb	differs from the reference file (ct9). All uploads are decod
@@ -583,8 +544,6 @@ scripts/trunk_seq_check.py	e8590534e067e6ca	"""One draw of training questions wi
 scripts/trunk_seq_check.py	e9d549dcde175e79	Section 4M (2026-11-04) data-axis arms, same trainer: --trai
 scripts/trunk_seq_check.py	f45af39f30a3b417	Section 4M M4: --pooling pma (tag -pma) replaces both mean/s
 scripts/trunk_seq_check.py	fdfa800958ca99fb	"""The opponent-HSL table directory of extra level k (0: the
-scripts/verify_final_chain.py	13e38d7cde890cae	"""Rows of a submission file; every format rule of the compe
-scripts/verify_final_chain.py	a275e0feb69fc123	"Private: the 4D -> 5D push unlocked (6 questions back to 4D
 src/aicup/attnfeat.py	935190e9f5b0b829	"""[Q, 20]: per question the mean and the std over its games
 src/aicup/attnfeat.py	9ebb38d9c4ea9d66	"""Section 4M M36: per-game log-softmax of the cross-fitted 
 src/aicup/attnfeat.py	c882d583eebfcfad	as question-level R columns. Head A trained on folds 1-2, he

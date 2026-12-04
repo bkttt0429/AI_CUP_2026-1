@@ -80,17 +80,7 @@ scripts/m_series/m163_pool.py:main.lookalike
 scripts/m_series/m164_ident.py:<module>
 scripts/m_series/m164_ident.py:fit_w
 scripts/m_series/m164_select.py:<module>
-scripts/m_series/m206_decode.py:<module>
-scripts/m_series/m208_ledger_probe.py:<module>
-scripts/m_series/m208_ledger_probe.py:solve
-scripts/m_series/m210_profile_all.py:<module>
-scripts/m_series/m211_ledger_ct116.py:<module>
-scripts/m_series/m220_local.py:<module>
-scripts/m_series/m220_resolve.py:<module>
-scripts/m_series/m222_update.py:<module>
-scripts/m_series/m223_build.py:<module>
 scripts/m_series/m33_protocol_check.py:<module>
-scripts/m_series/m53_write_probe.py:<module>
 scripts/m_series/m58_decode.py:<module>
 scripts/m_series/m58_decode.py:build
 scripts/m_series/m58_decode.py:determined
@@ -231,9 +221,6 @@ scripts/trunk_seq_check.py:train.ext_logits
 scripts/trunk_seq_check.py:train.prep
 scripts/trunk_seq_check.py:training_folds
 scripts/trunk_seq_check.py:vec_tag
-scripts/verify_final_chain.py:<module>
-scripts/verify_final_chain.py:apply
-scripts/verify_final_chain.py:parse
 src/aicup/aggregators.py:<module>
 src/aicup/aggregators.py:CTM
 src/aicup/aggregators.py:DeepSets
