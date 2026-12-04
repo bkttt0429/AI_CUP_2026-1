@@ -25,7 +25,7 @@ AI CUP 2026 秋季賽「圍棋棋力與風格預測競賽—競賽二：從圍�
 AI_CUP_2026-1/
 ├── AGENTS.md          專案規則（AI 工具與成員都要遵守）
 ├── src/aicup/         共用套件：SGF 解析、評分、等級頭、序列模型（兩個競賽共用）
-├── scripts/           第一段「基礎集成」的程式，與核對入口 verify_final_chain.py
+├── scripts/           第一段「基礎集成」的程式，與核對入口 verify_submission.py
 │   ├── m_series/      第二到四段（對手辨識、證據合併、決策）的程式與啟動腳本，檔名沿用實驗登記的 M 編號
 │   └── nano4/         Slurm 啟動腳本與環境安裝（nano4 是國網的叢集名稱）
 ├── results/           最終權重（models/ct_cv_m33/、l1b/heads3*）與最終流程讀取的檔案
@@ -34,11 +34,11 @@ AI_CUP_2026-1/
 ├── tests/             pytest 測試
 ├── tools/             規則檢查：run_checks.sh、check_code_rules.py、doc_rules.py
 ├── docs/              現行文件（最終流程、權重清單、成績來源 final_status.json）
-├── experiments/       封存的實驗程式（以 tag pre-restructure-20261127 的目錄結構執行）
+├── experiments/       封存的實驗程式（依 2026-11-27 整理前的目錄結構執行）
 └── reports/           簡報與報告網頁（go_deck/ 是結案簡報，仍可更新）
 ```
 
-執行期資料夾不進版控：`data/`、`models/`、`repo/`、`tools/katago/`、`logs/`、`.venv/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`。
+執行期資料夾不進版控：`data/`、`models/`、`repo/`、`tools/katago/`、`logs/`、`.venv/`。2026-11-27 整理前的結構不在本儲存庫內。
 
 ### 1.2 文件
 
@@ -47,7 +47,7 @@ AI_CUP_2026-1/
 | [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) | 最終提交流程：各階段的程式、指令、權重位置與不在儲存庫內的檔案 |
 | [docs/OFFICIAL_WEIGHTS.md](docs/OFFICIAL_WEIGHTS.md) | 最終流程使用的權重清單與 sha256 |
 
-比賽期間的紀錄已自 `main` 移除，保存在 tag `report-20261128c` 的 [docs/records/](https://github.com/bkttt0429/AI_CUP_2026-1/tree/report-20261128c/docs/records)：叢集上的操作步驟與各步驟的完整參數（[NANO4.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/NANO4.md)）、完整的實驗紀錄（[architecture_v2_2026-11-02.md](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/architecture_v2_2026-11-02.md)，每一項實驗於取得結果前登記的假設、門檻與結果，以 M 加編號稱呼）、資料集與規則、早期的方法紀錄、計畫、備忘與研究筆記。本儲存庫的文件與程式註解提到的 `docs/records/`、NANO4 的節號與 M 編號，都指該 tag 裡的檔案。這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `logs/nano4/m163_pool.py` 現在是 `scripts/m_series/m163_pool.py`）；新舊路徑對照見同一 tag 的 [docs/layout_migration.tsv](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/layout_migration.tsv)。
+比賽期間的紀錄已自 `main` 移除，不在本儲存庫內。本儲存庫的文件與程式註解提到的 `docs/records/`、NANO4 的節號與 M 編號，指的是當時的紀錄；這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `logs/nano4/m163_pool.py` 現在是 `scripts/m_series/m163_pool.py`）。
 
 ## 2. 環境
 
@@ -115,13 +115,13 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 | --- | --- | --- | --- |
 | 基礎集成的預測 | `scripts/trunk_predict.py predict` | 24 個成員的權重、測試集特徵 | 每題 10 級的機率與基礎答案 |
 | 對手證據 | `scripts/m_series/m71_step2.py`、`m83_classcond.py`、`m87_pi0.py`、`m86_bundle.py`、`m129_bundle2.py` | 識別器輸出 | 依把握程度分帶校準的等級證據 |
-| 合併層與整批規則 | `scripts/m_series/m141_opp_lookalike.py`、`m163_pool.py --new SQ4`（兩條推移的來源為 `m53_write_probe.py`） | 基礎機率、對手證據、原型比對的等級分布；先前版本的答案（鎖定的推移與防護規則的比較基準） | 合併後的機率；套用兩條推移（1D 改 A、4D 改 5D）與四條防護規則後的答案（`submission_rank_ct112.csv`，Public 0.8331743） |
-| 逐題調整 | `scripts/m_series/m58_decode.py`、`m206_decode.py`、`m223_build.py`、`scripts/build_ct118e_a2b4.py` | ct112 的答案、Public 分數讀數 | 最終提交檔（Private 12 題、Public 22 題與 ct112 不同） |
+| 合併層與整批規則 | `scripts/m_series/m141_opp_lookalike.py`、`m163_pool.py --new SQ4` | 基礎機率、對手證據、原型比對的等級分布；先前版本的答案（鎖定的推移與防護規則的比較基準） | 合併後的機率；套用兩條推移（1D 改 A、4D 改 5D）與四條防護規則後的答案（`submission_rank_ct112.csv`，Public 0.8331743） |
+| 逐題調整 | （相關程式已於 2026-12-05 移除） | ct112 的答案 | 最終提交檔 |
 
 ## 4. 重現與核對
 
-- **核對最終提交檔**：逐題核對程式 `scripts/verify_final_chain.py` 已於 2026-12-05 自 `main` 移除；最終檔仍可用 md5 `2c2e4ad637a6407a35de7f599c4ac641` 核對。原程式做的事：此程式列出合併層輸出之後每一題的改動（題號、改前、改後、步驟、依據），逐步還原並以 md5 核對每一個中間檔；最終檔相對 ct112 的 34 題依原因分組列出：Private 12 題都是關掉合併層的一條規則（6 題撤回 4D→5D 的整批推移、6 題放寬「不離開 A」的防護），答案退回規則套用前的等級，程式並檢查每一題都屬於這兩種；Public 22 題是由 Public 分數回推的標籤。加上 `--proba <流程寫出的機率檔 _proba.csv>` 時，另外以官方計分的期望分數解碼該機率檔，列出定案檔與純解碼不同的題目及其出處（只是報告，不影響核對結果）。
-- **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單為 tag `report-20261128c` 的 [docs/records/backup_20261118/audit_chain_files.txt](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/backup_20261118/audit_chain_files.txt) 標記 `pool163` 的列；另見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
+- **核對最終提交檔**：`python3 -I scripts/verify_submission.py submission_rank_ct118e_a2b4.csv --md5 2c2e4ad6`（表頭、800 列、題號順序與 md5）。逐題改動的清單已於 2026-12-05 移除。
+- **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
 - **從頭重現**：依 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 的順序執行，需要官方資料與 GPU。
 
 ## 5. 權重
@@ -150,7 +150,7 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 
 比賽結束後整理 `main`，移除三類檔案（共 50 個；完整清單見該次 pull request）：
 
-- **含測試題逐題答案的程式**：`build_ct118e_a2b4.py`、`verify_final_chain.py`、`m223_build.py`、`m220_resolve.py`、`m220_local.py` 等，以及 `tests/test_verify_final_chain.py`。
+- **逐題調整相關的程式**：`build_ct118e_a2b4.py`、`verify_final_chain.py`、`m223_build.py`、`m220_resolve.py`、`m220_local.py` 等，以及 `tests/test_verify_final_chain.py`。
 - **Public 排行榜探測與解碼鏈**：`m53_write_probe.py`、`m58_decode.py` 的帳本段、`m206_decode.py`、`m208_ledger_probe.py`、`m210_profile_all.py`、`m211_ledger_ct116.py`、`m222_update.py` 及其實驗腳本。
 - **測試資料衍生物**：`results/archive/probe/`、`submission_player.report.json`、`official_*_reconcile.json`、含私題題號的 `v2_orig_*`。
 

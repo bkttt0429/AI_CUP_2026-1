@@ -27,7 +27,7 @@
 
 - 先定義怎麼算完成，再反覆驗證到通過。
 - 重構前後都要跑測試；會影響輸出的程式，要比對輸出是否一致。
-- 動到最終流程時，`python -I scripts/verify_final_chain.py <最終提交檔>` 必須仍然通過（逐位元核對各中間版本）。
+- 動到最終流程時，`python -I scripts/verify_submission.py <最終提交檔> --md5 <md5>` 必須仍然通過（表頭、順序與 md5 核對）。
 - 只加註解或只改路徑的修改，要以語法樹比對證明行為不變。
 
 ## 5. 不重複、不冗餘
@@ -78,7 +78,7 @@ bash tools/run_checks.sh --all
 1. **每個事實只有一個來源。** 最終提交檔、md5 與成績一律來自 `docs/final_status.json`；`README.md` 的成績表由 `python -I tools/doc_rules.py --update` 依它產生，不要手動改，其他地方要提這些數字時改用連結。
 2. **所有變更都走 pull request。** 沒有可以直接 push 到 `main` 的檔案；`README.md`、`AGENTS.md` 和 `docs/` 底下的文件不可以為了回報進度而修改，計畫和進度寫在 pull request 的說明裡。
 3. **不要新增其他文件。** 允許的文件清單在 `tools/doc_rules.py`。工具自動產生的 `PLAN.md` 等檔案不要提交。
-4. **封存的紀錄保持原樣。** `experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改；`reports/` 既有的頁面引用的也是當時的路徑。比賽期間的文字紀錄（`docs/records/`）與新舊路徑對照（`docs/layout_migration.tsv`）已自 `main` 移除，保存在 tag `report-20261128c`。
+4. **封存的紀錄保持原樣。** `experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改；`reports/` 既有的頁面引用的也是當時的路徑。比賽期間的文字紀錄（`docs/records/`）與新舊路徑對照（`docs/layout_migration.tsv`）已自 `main` 移除，不在本儲存庫內。
 
 `tools/check_code_rules.py` 和 GitHub Actions 會檢查文件位置、現行文件的內部連結和成績表格；直接推到 `main` 的 commit（pull request 的一般合併除外），GitHub Actions 也會失敗。`main` 沒有分支保護，所以失敗只會顯示紅叉，不會真的擋下來。
 
@@ -88,13 +88,13 @@ bash tools/run_checks.sh --all
 - 計算：國網 nano4 的所有計算（含 pytest、分析與語法樹比對）一律以 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；登入節點只做編輯、送件與查詢。`scripts/m_series/` 少數程式與啟動腳本的預設路徑是本隊叢集上的位置；每個檔只在開頭定義一次，在其他環境執行時用環境變數覆寫：`AICUP_WORK`（檢查點等大型檔案的根目錄，預設 `/work/u2507115`）、`AICUP1_ROOT`（本儲存庫，預設 `/home/u2507115/BK_AICUP_2026-1`）。新程式不要再把叢集的絕對路徑寫在程式中間。
 - 目錄：
   - `src/aicup/`：共用套件（SGF 解析、評分、等級頭、序列模型等），兩個競賽共用。
-  - `scripts/`：第一段「基礎集成」的程式與核對入口（`verify_final_chain.py`）。
+  - `scripts/`：第一段「基礎集成」的程式與核對入口（`verify_submission.py`）。
   - `scripts/m_series/`：第二到四段（對手辨識、證據合併、決策）的程式與啟動腳本，檔名沿用實驗登記的 M 編號。
   - `scripts/nano4/`：Slurm 啟動腳本與環境安裝。
   - `tests/`：pytest 測試；部分測試以 `experiments/` 的封存程式為對象。
   - `tools/`：檢查工具與其基準檔。
-  - `docs/`：最終流程需要的現行文件（最終流程、權重清單、成績來源）。比賽期間的紀錄（方法紀錄、實驗登記、計畫、備忘）保存在 tag `report-20261128c` 的 `docs/records/`。
-  - `experiments/`：封存的實驗程式，維持原目錄深度；要執行時以 tag `pre-restructure-20261127` 的目錄結構為準。
+  - `docs/`：最終流程需要的現行文件（最終流程、權重清單、成績來源）。比賽期間的紀錄（方法紀錄、實驗登記、計畫、備忘）已自本儲存庫移除。
+  - `experiments/`：封存的實驗程式，維持原目錄深度；要執行時以 2026-11-27 整理前的目錄結構為準。
   - `reports/`：簡報與報告網頁；`go_deck/` 是結案簡報，仍可更新（走 pull request）。
   - `results/`：最終權重與最終流程讀取的檔案；`results/archive/` 是封存的實驗結果。
   - `splits/`：玩家分折。
