@@ -147,6 +147,6 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 
 ## 7. 2026-12-05 移除紀錄
 
-比賽結束後整理 `main`，移除決策層的探測與逐題調整程式，以及測試資料衍生物。
+比賽結束後整理 `main`，移除實驗程式與測試資料衍生物。
 
 最終提交檔不變，仍可用 md5 `2c2e4ad637a6407a35de7f599c4ac641` 核對。
