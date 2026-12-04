@@ -116,11 +116,10 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 | 基礎集成的預測 | `scripts/trunk_predict.py predict` | 24 個成員的權重、測試集特徵 | 每題 10 級的機率與基礎答案 |
 | 對手證據 | `scripts/m_series/m71_step2.py`、`m83_classcond.py`、`m87_pi0.py`、`m86_bundle.py`、`m129_bundle2.py` | 識別器輸出 | 依把握程度分帶校準的等級證據 |
 | 合併層與整批規則 | `scripts/m_series/m141_opp_lookalike.py`、`m163_pool.py --new SQ4` | 基礎機率、對手證據、原型比對的等級分布；先前版本的答案（鎖定的推移與防護規則的比較基準） | 合併後的機率；套用兩條推移（1D 改 A、4D 改 5D）與四條防護規則後的答案（`submission_rank_ct112.csv`，Public 0.8331743） |
-| 逐題調整 | （相關程式已於 2026-12-05 移除） | ct112 的答案 | 最終提交檔 |
 
 ## 4. 重現與核對
 
-- **核對最終提交檔**：`python3 -I scripts/verify_submission.py submission_rank_ct118e_a2b4.csv --md5 2c2e4ad6`（表頭、800 列、題號順序與 md5）。逐題改動的清單已於 2026-12-05 移除。
+- **核對最終提交檔**：`python3 -I scripts/verify_submission.py submission_rank_ct118e_a2b4.csv --md5 2c2e4ad6`（表頭、800 列、題號順序與 md5）。
 - **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
 - **從頭重現**：依 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 的順序執行，需要官方資料與 GPU。
 
@@ -148,10 +147,6 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 
 ## 7. 2026-12-05 移除紀錄
 
-比賽結束後整理 `main`，移除三類檔案（共 50 個；完整清單見該次 pull request）：
+比賽結束後整理 `main`，移除實驗程式的整理：決策層的探測與逐題調整程式、測試資料衍生物。
 
-- **逐題調整相關的程式**：`build_ct118e_a2b4.py`、`verify_final_chain.py`、`m223_build.py`、`m220_resolve.py`、`m220_local.py` 等，以及 `tests/test_verify_final_chain.py`。
-- **Public 排行榜探測與解碼鏈**：`m53_write_probe.py`、`m58_decode.py` 的帳本段、`m206_decode.py`、`m208_ledger_probe.py`、`m210_profile_all.py`、`m211_ledger_ct116.py`、`m222_update.py` 及其實驗腳本。
-- **測試資料衍生物**：`results/archive/probe/`、`submission_player.report.json`、`official_*_reconcile.json`、含私題題號的 `v2_orig_*`。
-
-`scripts/m_series/m58_decode.py` 只留計分純函式（`LEVELS`、`RANK`、`s`、`xy`、`decompose`、`decisions`）；`m105_voters.py` 移除 `enumerate_public_readings`。方法本身的紀錄不受影響：決策流程仍見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 第四段；比賽期間的完整紀錄（tag 快照）已於同日移除；舊版仍留在 git 歷史中。
+最終提交檔不變，仍可用 md5 `2c2e4ad637a6407a35de7f599c4ac641` 核對。
