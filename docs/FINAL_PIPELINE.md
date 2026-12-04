@@ -61,6 +61,9 @@
 
 ## 第四段：決策層的調整
 
+> 2026-12-05：本節提到的排行榜探測與逐題修正程式（`m53_write_probe.py`、`m58_decode.py` 的帳本段、`m206_decode.py`、`m208_ledger_probe.py`、`m210_profile_all.py`、`m211_ledger_ct116.py`、`m220_resolve.py`、`m222_update.py`、`m223_build.py`、`scripts/build_ct118e_a2b4.py`、`scripts/verify_final_chain.py`）已自 `main` 移除，原因與清單見 README 第 7 節。
+
+
 - **兩條由 Public 讀數選出的推移**（1D→A、4D→5D）：`m53_write_probe.py`；每次上傳的精確分數以 `m58_decode.py`、`m206_decode.py` 解成「完全正確、差一級以內」各變動幾題。
 - **ct116**＝ct112 加上參賽者決定的 8 題 Private（解除 6 題 4D→5D 的鎖定、2 題 A→B；M209），以及 7 題依 Public 讀數修正的 Public 答案（`m210_profile_all.py`、`m211_ledger_ct116.py`）。
 - **ct118e**＝ct116 的 Private，加上依後續讀數修正的 Public 答案（`m220_resolve.py`、`m222_update.py`、`m223_build.py`）；中間經過 ct117（M212，Public 12 題，沒上傳）與 ct118d（M220，再改 Public 6 題）。各步的逐題改動見 `scripts/verify_final_chain.py`。

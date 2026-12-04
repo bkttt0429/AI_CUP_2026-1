@@ -120,7 +120,7 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 
 ## 4. 重現與核對
 
-- **核對最終提交檔**（僅需標準函式庫）：`python3 -I scripts/verify_final_chain.py submission_rank_ct118e_a2b4.csv`。此程式列出合併層輸出之後每一題的改動（題號、改前、改後、步驟、依據），逐步還原並以 md5 核對每一個中間檔；最終檔相對 ct112 的 34 題依原因分組列出：Private 12 題都是關掉合併層的一條規則（6 題撤回 4D→5D 的整批推移、6 題放寬「不離開 A」的防護），答案退回規則套用前的等級，程式並檢查每一題都屬於這兩種；Public 22 題是由 Public 分數回推的標籤。加上 `--proba <流程寫出的機率檔 _proba.csv>` 時，另外以官方計分的期望分數解碼該機率檔，列出定案檔與純解碼不同的題目及其出處（只是報告，不影響核對結果）。
+- **核對最終提交檔**：逐題核對程式 `scripts/verify_final_chain.py` 已於 2026-12-05 自 `main` 移除（歷史見 commit `d953102`）；最終檔仍可用 md5 `2c2e4ad637a6407a35de7f599c4ac641` 核對。原程式做的事：此程式列出合併層輸出之後每一題的改動（題號、改前、改後、步驟、依據），逐步還原並以 md5 核對每一個中間檔；最終檔相對 ct112 的 34 題依原因分組列出：Private 12 題都是關掉合併層的一條規則（6 題撤回 4D→5D 的整批推移、6 題放寬「不離開 A」的防護），答案退回規則套用前的等級，程式並檢查每一題都屬於這兩種；Public 22 題是由 Public 分數回推的標籤。加上 `--proba <流程寫出的機率檔 _proba.csv>` 時，另外以官方計分的期望分數解碼該機率檔，列出定案檔與純解碼不同的題目及其出處（只是報告，不影響核對結果）。
 - **由保存的輸出重建合併層的答案**（不需 GPU）：`python -I scripts/m_series/m163_pool.py --new SQ4 --control SPALm --name ctverify`，結果與上傳的 `submission_rank_ct112.csv` 逐位元相同。所需的模型輸出（`results/r_variants/`、`results/m77/`、`results/trunk_seq/`、`results/m84_cache/` 等）、四個先前的提交檔（`submission_rank_ct9.csv`、`submission_rank_ct28.csv`、`submission_rank_ct104b.csv`、`submission_rank_ct106.csv`）與 ct9 的機率檔 `submission_rank_ct9_proba.csv`（這五個檔置於儲存庫根目錄）都不在儲存庫內，保存於本隊的本地備份；放回原位置後，從儲存庫根目錄執行。其中 `results/m84_cache/` 的 `queries.npz`、`var_S4e.npz` 在備份的 `AICUP1_MOVE_20261121_work/work/aicup1_moved/m84_cache/`（比賽時 `results/m84_cache` 是指向 `/work` 的符號連結），要放進實際的 `results/m84_cache/` 資料夾（逐檔清單為 tag `report-20261128c` 的 [docs/records/backup_20261118/audit_chain_files.txt](https://github.com/bkttt0429/AI_CUP_2026-1/blob/report-20261128c/docs/records/backup_20261118/audit_chain_files.txt) 標記 `pool163` 的列；另見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md)「不在 repo 的檔案」）。
 - **從頭重現**：依 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 的順序執行，需要官方資料與 GPU。
 
@@ -142,7 +142,17 @@ python -I scripts/trunk_seq_check.py train --arm $arm --val-fold $v --seed $s --
 - KataGo 與其 Human SL 網路 `b18c384nbt-humanv0`（<https://github.com/lightvector/KataGo>）：逐手特徵與等級頭的基礎。`kata1-b18c384nbt-s9996604416` 僅用於未採用的實驗。
 - Fox Go Dataset（<https://github.com/featurecat/go-dataset>，GPL-3.0）：9,685 個帳號、193,700 局，用於一個辨識網路的訓練；帳號名稱僅以加鹽雜湊使用，未與競賽資料比對身分。
 - 本隊於競賽一撰寫的統計成分程式，以本競賽訓練資料重新擬合。
-- Public 排行榜分數的使用：兩條整批推移與四條防護規則經 Public 驗證後採用；Private 有 12 題答案由隊員依 Public 讀數決定；Public 有 22 題為從 Public 分數回推生成的標籤。逐題清單見 `scripts/verify_final_chain.py`。
+- Public 排行榜分數的使用：兩條整批推移與四條防護規則經 Public 驗證後採用；Private 有 12 題答案由隊員依 Public 讀數決定；Public 有 22 題為從 Public 分數回推生成的標籤。逐題清單已隨該程式於 2026-12-05 自 `main` 移除（歷史見 commit `d953102`）。
 - 生成式 AI：程式撰寫、實驗執行與紀錄整理使用 Anthropic Claude（Claude Code），並曾使用 OpenAI 的 GPT 與 Codex、Google 的 Gemini 審閱設計構想及處理部分實驗；採用與上傳的決定由隊員做成。
 
 官方資料、KataGo 權重與引擎、虛擬環境與提交檔均不進版控（見 `.gitignore`）。競賽資料僅供本競賽使用，不得用於識別真實使用者。
+
+## 7. 2026-12-05 移除紀錄
+
+比賽結束後整理 `main`，移除三類檔案（共 50 個；完整清單見該次 pull request）：
+
+- **含測試題逐題答案的程式**：`build_ct118e_a2b4.py`、`verify_final_chain.py`、`m223_build.py`、`m220_resolve.py`、`m220_local.py` 等，以及 `tests/test_verify_final_chain.py`。
+- **Public 排行榜探測與解碼鏈**：`m53_write_probe.py`、`m58_decode.py` 的帳本段、`m206_decode.py`、`m208_ledger_probe.py`、`m210_profile_all.py`、`m211_ledger_ct116.py`、`m222_update.py` 及其實驗腳本。
+- **測試資料衍生物**：`results/archive/probe/`、`submission_player.report.json`、`official_*_reconcile.json`、含私題題號的 `v2_orig_*`。
+
+`scripts/m_series/m58_decode.py` 只留計分純函式（`LEVELS`、`RANK`、`s`、`xy`、`decompose`、`decisions`）；`m105_voters.py` 移除 `enumerate_public_readings`。方法本身的紀錄不受影響：決策流程仍見 [docs/FINAL_PIPELINE.md](docs/FINAL_PIPELINE.md) 第四段；比賽期間的完整紀錄仍在 tag `report-20261128c`（`07c58c6a`）、`pre-restructure-20261127`（`cf9edefa`）、`report-weights-20261127`（`14e28141`）。
