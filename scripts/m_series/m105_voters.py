@@ -286,13 +286,6 @@ def main():  # 命令列進入點
     md5 = hashlib.md5(raw).hexdigest()[:12]  # 計算 md5，取前 12 碼
     (ROOT / "upload_next" / submission_path.name).write_bytes(raw)  # 複製一份到待上傳資料夾 upload_next
     print(f"{submission_path.name} written, md5 {md5}; thresholds {final}")  # 回報檔名、md5 與採用的門檻
-    L = [f"# `submission_rank_{NAME}.csv` 的 Public 讀數對照表（自動產生）", "", f"檔案 md5 `{md5}`：ct75s 的規則，加上十個配方中至少 {final[0]} "  # 解讀表的開頭
-        f"個同意才改掉 ct44 的答案、至少 {final[1]} 個同意才動邊界區以外的題。與 ct75u 不同的 Public 題 {k} 題。ct75u 是 0.8101304。",  # 說明文字後半：兩個票數門檻、不同題數與 ct75u 分數
-        "", "| Public 讀數 | 對 ct75u：完全正確 | 差一級以內 | 分數差 | 粗估可能性 |", "|---|---|---|---|---|"]  # 空行與表格的表頭、分隔列
-    L += [f"| {r['score']:.7f} | {r['a']:+d} | {r['b']:+d} | {r['points']:+.2f} | {r['weight']:.2f} |"  # 每個讀數一列，最後附事先寫下的規則
-        for r in rows] + ["", f"事先寫下的規則：讀數 ≥ 0.8101304 → 最終檔改用 {NAME}；低於 → 傳回 ct75u。"]  # 走過各讀數，並附上事先寫下的採用規則
-    (ROOT / f"upload_next/{NAME}_decode.md").write_text("\n".join(L) + "\n")  # 寫出解讀表到 upload_next
-    print("written")  # 回報已寫出
 
 
 if __name__ == "__main__":  # 直接執行時
