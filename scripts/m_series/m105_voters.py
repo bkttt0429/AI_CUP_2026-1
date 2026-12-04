@@ -186,40 +186,6 @@ def print_vote_count_tables(tabR, tabO, nq):  # 依票數印出兩類改動的�
                     f"{float((g_[selected] > 0).mean()):.3f}, worse {float((g_[selected] < 0).mean()):.3f}; mean gain {float(g_[selected].mean()):+.3f}; total {float(g_[selected].sum()):+.1f}")  # 訊息後半：改對、改錯比例、平均與總得失
 
 
-def enumerate_public_readings(submission_path, c75u, fin, pub):  # 列舉新檔可行的 Public 讀數
-    """main 的帳本回測段：用 Public 帳本列舉新檔相對 ct75u 所有可行的讀數，依先驗成本估出各讀數的權重並印出；回傳與 ct75u 不同的 Public 題數 k 與可行讀數清單 rows。"""
-    ledger = json.load(open(led.LEDGER))  # 讀入 Public 帳本
-    upload_scores = {**led.KNOWN_SCORES, **ledger}  # 帳本建立前已知的分數與帳本合併成全部上傳
-    prior = led.prior_from_ct9()  # 以 ct9 的測試後驗當先驗
-    qs, cand, obs = led.build(upload_scores, prior)  # 由全部上傳建立聯合解碼的問題
-    ou = next(o for o in obs if o["name"] == "submission_rank_ct75u.csv")  # ct75u 那次上傳的觀測
-    ct75u_score = upload_scores["submission_rank_ct75u.csv"]  # ct75u 的 Public 分數
-    dnew = led.decisions(submission_path.name)  # 新檔的每題決策
-    k = int(((fin != c75u) & pub).sum())  # 新檔與 ct75u 不同的 Public 題數
-    rows = []  # 新檔可能的 Public 讀數清單
-    for a in range(-k, k + 1):  # 完全正確題數的淨變動
-        for bb in range(-k, k + 1):  # 差一級以內題數的淨變動
-            if abs(a - bb) > k:  # 不可能的組合
-                continue  # 略過
-            qs2, cand2, obs2 = led.build(upload_scores, prior, [(dnew, ou["X"] + a, ou["Y"] + bb)])  # 假設新檔得到此讀數，加進觀測重建問題
-            sol = led.solve(qs2, cand2, obs2, prior, time_limit=20)  # 求解，檢查此讀數與全部上傳是否相容
-            if sol is not None and sol != "timeout":  # 可行的讀數
-                rows.append({"a": a, "b": bb, "score": ct75u_score + ((1 - E1) * a + E1 * bb) / 400,  # 讀數、分數差與先驗成本
-                        "points": (1 - E1) * a + E1 * bb,  # 相對 ct75u 的得分點數
-                        "cost": float(sum(-math.log(max(prior[q][c], 1e-6)) for q, c in sol.items()))})  # 此解的先驗成本（負對數機率加總）
-    cmin = min(r["cost"] for r in rows)  # 可行讀數中最小的先驗成本，當作相減的基準
-    z = sum(math.exp(-(r["cost"] - cmin)) for r in rows)  # 正規化常數：各讀數未正規化權重的總和
-    for r in rows:  # 每個可行讀數
-        r["weight"] = math.exp(-(r["cost"] - cmin)) / z  # 粗估的可能性
-    rows.sort(key=lambda r: -r["score"])  # 可行讀數依分數由高到低排序
-    print(f"feasible Public readings of {NAME}: {len(rows)} ({k} Public questions differ from ct75u); rough "  # 印出可行讀數的個數與不低於 ct75u 的機率
-        f"probability of a reading not below ct75u: {sum(r['weight'] for r in rows if r['score'] >= ct75u_score - 1e-9):.2f}")  # 訊息後半：讀數不低於 ct75u 的權重和
-    for r in sorted(rows, key=lambda r: -r["weight"])[:10]:  # 可能性最高的 10 個讀數
-        print(f"    reading {r['score']:.7f}  exact {r['a']:+d}, within one {r['b']:+d} ({r['points']:+.2f} points vs "  # 讀數與對應的題數變動
-            f"ct75u)  weight {r['weight']:.3f}")  # 訊息後半：此讀數的權重
-    return k, rows  # 交回不同題數與可行讀數清單
-
-
 def main():  # 命令列進入點
     args, fold_data, test_outputs, val_outputs = load_sources_and_fold_evidence()  # 解析參數、載入來源與各折證據
     half = (list(FOLDS[:2]), list(FOLDS[2:]))  # 交叉擬合的兩半折
@@ -321,14 +287,6 @@ def main():  # 命令列進入點
     md5 = hashlib.md5(raw).hexdigest()[:12]  # 計算 md5，取前 12 碼
     (ROOT / "upload_next" / submission_path.name).write_bytes(raw)  # 複製一份到待上傳資料夾 upload_next
     print(f"{submission_path.name} written, md5 {md5}; thresholds {final}")  # 回報檔名、md5 與採用的門檻
-    k, rows = enumerate_public_readings(submission_path, c75u, fin, pub)  # 以帳本推估新檔可能的讀數
-    L = [f"# `submission_rank_{NAME}.csv` 的 Public 讀數對照表（自動產生）", "", f"檔案 md5 `{md5}`：ct75s 的規則，加上十個配方中至少 {final[0]} "  # 解讀表的開頭
-        f"個同意才改掉 ct44 的答案、至少 {final[1]} 個同意才動邊界區以外的題。與 ct75u 不同的 Public 題 {k} 題。ct75u 是 0.8101304。",  # 說明文字後半：兩個票數門檻、不同題數與 ct75u 分數
-        "", "| Public 讀數 | 對 ct75u：完全正確 | 差一級以內 | 分數差 | 粗估可能性 |", "|---|---|---|---|---|"]  # 空行與表格的表頭、分隔列
-    L += [f"| {r['score']:.7f} | {r['a']:+d} | {r['b']:+d} | {r['points']:+.2f} | {r['weight']:.2f} |"  # 每個讀數一列，最後附事先寫下的規則
-        for r in rows] + ["", f"事先寫下的規則：讀數 ≥ 0.8101304 → 最終檔改用 {NAME}；低於 → 傳回 ct75u。"]  # 走過各讀數，並附上事先寫下的採用規則
-    (ROOT / f"upload_next/{NAME}_decode.md").write_text("\n".join(L) + "\n")  # 寫出解讀表到 upload_next
-    print("written")  # 回報已寫出
 
 
 if __name__ == "__main__":  # 直接執行時
